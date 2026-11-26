@@ -1,0 +1,249 @@
+import { ONBOARDING_COMPLETE } from "../shared/types.js";
+import type { Lane, Provider, QueueItem, Snapshot } from "../shared/types.js";
+import { lanes, now, type Store } from "./store.js";
+import { ModelFailure, type SessionRunner } from "./subscription.js";
+import { sortJob } from "./decisions.js";
+import { collectSource, type Transport } from "./sources.js";
+
+type Handler = (item: QueueItem) => Promise<void | { wait: string }>;
+
+export class Engine {
+  private readonly running = new Map<Lane, number>();
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private searchRunning = false;
+  constructor(
+    readonly store: Store,
+    private readonly handlers: Pick<
+      Record<Lane, Handler>,
+      "tailoring" | "applying"
+    >,
+    private readonly options: {
+      credential: () => string | null;
+      paid: boolean;
+      transport?: Transport;
+      runner?: SessionRunner;
+    },
+  ) {}
+
+  start() {
+    if (this.timer) return;
+    this.store.recover();
+    this.timer = setInterval(() => {
+      this.tick();
+      const { step, preferences } = this.store.settings();
+      if (
+        step < ONBOARDING_COMPLETE ||
+        this.searchRunning ||
+        this.store.get("searchPaused", false)
+      )
+        return;
+      const previous = this.store.searches()[0];
+      if (
+        previous &&
+        (!previous.finished ||
+          Date.now() - Date.parse(previous.started) >=
+            preferences.intervalMinutes * 60_000)
+      ) {
+        void this.search().catch(() =>
+          this.store.event(
+            "The scheduled search stopped. See Sources and try again.",
+            true,
+          ),
+        );
+      }
+    }, 1000);
+    this.tick();
+  }
+
+  stop() {
+    clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  pause(lane: Lane, paused: boolean) {
+    this.store.set("paused", { ...this.store.paused(), [lane]: paused });
+    if (lane === "sorting") this.store.set("searchPaused", paused);
+    this.store.event(
+      `${lane[0].toUpperCase() + lane.slice(1)} ${paused ? "paused" : "resumed"}.`,
+    );
+    this.tick();
+  }
+
+  providerPause() {
+    const settings = this.store.settings();
+    const current = this.store.get<Partial<Record<Provider, string>>>(
+      "providerPause",
+      {},
+    );
+    const until = current[settings.provider];
+    return until && Date.parse(until) > Date.now() ? until : null;
+  }
+
+  async search() {
+    if (this.searchRunning) return;
+    if (this.store.get("searchPaused", false))
+      throw new Error("Resume sorting to start the search.");
+    const settings = this.store.settings();
+    const sources = settings.sources.filter((source) => source.enabled);
+    const last = this.store.searches()[0];
+    if ((!last || last.finished) && !sources.length)
+      throw new Error("Enable at least one source first.");
+    this.searchRunning = true;
+    try {
+      if (!last || last.finished)
+        this.store.startSearch(
+          settings.preferences,
+          sources.map((source) => ({
+            source: source.id,
+            state: "pending",
+            count: 0,
+            pages: 0,
+            message: "",
+          })),
+        );
+      const current = this.store.searches()[0];
+      if (!current) throw new Error("The search could not be created.");
+      this.store.event("Search started.");
+      await Promise.all(
+        current.results.map(async (result) => {
+          if (!["pending", "running"].includes(result.state)) return;
+          const source = settings.sources.find(
+            (source) => source.id === result.source,
+          );
+          if (!source) return;
+          await collectSource(
+            source,
+            current.criteria,
+            (posting) => {
+              this.store.atomic(() => {
+                const { jobId, added } = this.store.ingest(posting);
+                const job = this.store.job(jobId);
+                if (added || (!job.decision && job.complete && !job.review))
+                  this.store.enqueue("sorting", jobId, { runId: current.id });
+              });
+            },
+            (progress) => {
+              Object.assign(result, progress);
+              this.store.updateSearch(current);
+            },
+            {
+              apify: source.paid ? this.options.credential() : null,
+              allowPaid: this.options.paid,
+              fetch: this.options.transport,
+            },
+          );
+        }),
+      );
+      current.finished = now();
+      this.store.updateSearch(current);
+      this.store.event(
+        `Search finished. ${current.results.reduce((sum, source) => sum + source.count, 0)} open source results.`,
+      );
+    } finally {
+      this.searchRunning = false;
+      this.tick();
+    }
+  }
+
+  recheck() {
+    const jobs = this.store
+      .jobs()
+      .filter((job) => job.decision?.method !== "user");
+    for (const job of jobs) this.store.enqueue("sorting", job.id);
+    this.store.event(`Queued ${jobs.length} existing postings for review.`);
+    this.tick();
+  }
+
+  tick() {
+    const settings = this.store.settings();
+    const paused = this.store.paused();
+    for (const lane of lanes) {
+      if (paused[lane] || (lane !== "applying" && this.providerPause()))
+        continue;
+      const capacity = lane === "sorting" ? settings.concurrency : 1;
+      while ((this.running.get(lane) ?? 0) < capacity) {
+        const task = this.store.claim(lane);
+        if (!task) break;
+        this.running.set(lane, (this.running.get(lane) ?? 0) + 1);
+        void this.perform(task);
+      }
+    }
+  }
+
+  private async perform(task: QueueItem) {
+    try {
+      const settings = this.store.settings();
+      const recorded = task.payload.runId
+        ? this.store.search(task.payload.runId)
+        : null;
+      const result =
+        task.lane === "sorting"
+          ? await sortJob(
+              this.store,
+              task.jobId,
+              settings,
+              recorded?.criteria ?? settings.preferences,
+              this.options.runner,
+            )
+          : await this.handlers[task.lane](task);
+      if (result?.wait)
+        this.store.settle(
+          task.id,
+          "waiting",
+          result.wait,
+          new Date(Date.now() + 4000).toISOString(),
+        );
+      else this.store.settle(task.id, "done");
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "The background task failed.";
+      if (
+        error instanceof ModelFailure &&
+        error.rateLimited &&
+        this.providerPause()
+      ) {
+        this.store.settle(task.id, "waiting", message, this.providerPause()!);
+      } else {
+        if (task.lane === "sorting") {
+          const job = this.store.job(task.jobId);
+          this.store.decide(job.id, job.decision, message);
+        }
+        if (task.lane === "applying") {
+          const application = this.store.application(task.jobId);
+          if (application?.state === "queued")
+            this.store.saveApplication({
+              ...application,
+              state: "needs-input",
+              details: message,
+            });
+        }
+        this.store.settle(task.id, "failed", message);
+      }
+      this.store.event(message, true);
+    } finally {
+      this.running.set(task.lane, (this.running.get(task.lane) ?? 1) - 1);
+      this.tick();
+    }
+  }
+
+  snapshot(reminders: number[]): Snapshot {
+    return {
+      settings: this.store.settings(),
+      jobs: this.store.jobs(),
+      drafts: this.store.drafts(),
+      applications: this.store.applications(),
+      queues: this.store.queues(),
+      paused: this.store.paused(),
+      providerPause: this.providerPause(),
+      documents: this.store.documents(),
+      connections: this.store.connections(),
+      providers: this.store.get("providers", {}),
+      browser: this.store.get<Snapshot["browser"]>("browser", null),
+      quota: this.store.get("quota", null),
+      activity: this.store.activity(),
+      sessions: this.store.sessions(),
+      searches: this.store.searches(),
+      reminders,
+    };
+  }
+}
