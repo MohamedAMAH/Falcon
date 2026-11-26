@@ -1,16 +1,13 @@
 import { useState, type DragEvent } from "react";
-import { FileText, RefreshCw, Upload } from "lucide-react";
+import { FileText, LoaderCircle, RefreshCw, Upload } from "lucide-react";
 import type { Language, Snapshot } from "../shared/types";
-import {
-  ATTACHMENT_KINDS,
-  kindLabel,
-  type DocumentKind,
-} from "../shared/documents";
+import { ATTACHMENT_KINDS, type DocumentKind } from "../shared/documents";
 import { Dropdown } from "./dropdown";
 import { MasterEditor } from "./settings";
 import { languageName, type Run } from "./ui";
 
 const ANALYZING = "Analyzing your CV";
+const UPLOADING_ATTACHMENT = "Uploading document";
 
 export function SetupDocuments({
   data,
@@ -28,20 +25,28 @@ export function SetupDocuments({
   const { profile } = data.settings;
   const [cvId, selectCv] = useState<string>();
   const [readFailed, setReadFailed] = useState(false);
-  const [edit, setEdit] = useState(false);
+  const [translateFailed, setTranslateFailed] = useState(false);
+  const [review, setReview] = useState<"original" | "translation">();
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState("");
-  const [attachmentKind, setAttachmentKind] =
-    useState<DocumentKind>("recommendation");
+  const [attachmentKind, setAttachmentKind] = useState<DocumentKind>(
+    () =>
+      data.documents.find((item) => item.kind !== "cv")?.kind ??
+      "recommendation",
+  );
   const cvs = data.documents.filter((item) => item.kind === "cv");
   const cv = cvs.find((item) => item.id === cvId) ?? cvs[0];
-  const attachments = data.documents.filter((item) => item.kind !== "cv");
+  const attachment = data.documents.find(
+    (item) => item.kind === attachmentKind,
+  );
+  const uploadingAttachment = busy === UPLOADING_ATTACHMENT;
   const original = profile.originalLanguage;
   const second: Language = original === "en" ? "de" : "en";
   const details = cv ? profile.masters[original] : undefined;
   const approved = Boolean(profile.approved[original]);
   const canTranslate = approved && Boolean(details);
-  const versions = [details, details ? profile.masters[second] : undefined];
+  const translation = profile.masters[second];
+  const reviewed = review === "translation" ? translation : details;
 
   async function perform(label: string, action: () => Promise<boolean>) {
     if (busy) return false;
@@ -62,7 +67,7 @@ export function SetupDocuments({
       run({ type: "extract", ...(id ? { id } : {}) }),
     );
     setReadFailed(!read);
-    if (read) setEdit(true);
+    if (read) setReview("original");
   }
 
   async function chooseCv() {
@@ -95,15 +100,27 @@ export function SetupDocuments({
     void run({ type: "open-file", group: "originals", id });
   }
 
-  function prepareTranslation() {
-    void perform(
-      `Translating CV details into ${languageName[second]}`,
-      async () => {
-        const prepared = await run({ type: "translate" });
-        if (prepared) setEdit(true);
-        return prepared;
-      },
+  /* Runs right after the original details are confirmed. */
+  async function translate() {
+    setTranslateFailed(false);
+    const prepared = await perform(
+      `Translating your CV into ${languageName[second]}`,
+      () => run({ type: "translate" }),
     );
+    setTranslateFailed(!prepared);
+    if (prepared) setReview("translation");
+  }
+
+  async function openReview(version: "original" | "translation") {
+    if (
+      details?.sections.some((section) =>
+        section.entries.some((entry) => entry.paragraphIndexes === undefined),
+      )
+    )
+      await perform("Checking your CV format", () =>
+        run({ type: "refresh-cv-format" }),
+      );
+    setReview(version);
   }
 
   return (
@@ -229,7 +246,7 @@ export function SetupDocuments({
         )}
       </div>
 
-      {details && busy !== ANALYZING && (
+      {details && !review && busy !== ANALYZING && (
         <div className={`sp-master${approved ? " is-approved" : ""}`}>
           <div className="sp-master-head">
             <span>
@@ -243,30 +260,27 @@ export function SetupDocuments({
             <button
               type="button"
               className="sp-quiet"
-              aria-expanded={edit}
               disabled={!!busy}
-              onClick={() => setEdit(!edit)}
+              onClick={() => void openReview("original")}
             >
-              {edit ? "Close review" : "Review CV details"}
+              Review CV details
             </button>
           </div>
-          {!edit && (
-            <ul>
-              {details.sections.map((section, index) => (
-                <li key={index}>
-                  <span>{section.heading}</span>
-                  <small>
-                    {section.entries.length}{" "}
-                    {section.entries.length === 1 ? "entry" : "entries"}
-                  </small>
-                </li>
-              ))}
-            </ul>
-          )}
+          <ul>
+            {details.sections.map((section, index) => (
+              <li key={index}>
+                <span>{section.heading}</span>
+                <small>
+                  {section.entries.length}{" "}
+                  {section.entries.length === 1 ? "entry" : "entries"}
+                </small>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
-      {canTranslate && (
+      {canTranslate && !review && (
         <div className="sp-row">
           <span>
             <strong>{languageName[second]} version</strong>
@@ -275,114 +289,133 @@ export function SetupDocuments({
                 ? "Confirmed for applications."
                 : profile.masters[second]
                   ? "Review and confirm the translation before Falcon uses it."
-                  : "For postings written in the other language."}
+                  : translateFailed
+                    ? "Falcon couldn’t translate your CV. Try again."
+                    : `Falcon translates your CV into ${languageName[second]} for postings in that language.`}
             </small>
           </span>
-          {profile.masters[second] ? (
-            <div className="sp-actions">
-              <button
-                type="button"
-                className="sp-quiet"
-                disabled={!!busy}
-                onClick={() => setEdit(true)}
-              >{`Review ${languageName[second]} CV details`}</button>
-              <button
-                type="button"
-                className="sp-quiet"
-                disabled={!!busy}
-                onClick={prepareTranslation}
-              >
-                Prepare again
-              </button>
-            </div>
-          ) : (
+          {translateFailed && (
             <button
               type="button"
               className="sp-quiet"
               disabled={!!busy}
-              onClick={prepareTranslation}
-            >{`Translate to ${languageName[second]}`}</button>
+              onClick={() => void translate()}
+            >
+              <RefreshCw size={14} aria-hidden="true" /> Try again
+            </button>
+          )}
+          {translation && !translateFailed && (
+            <button
+              type="button"
+              className="sp-quiet"
+              disabled={!!busy}
+              onClick={() => void openReview("translation")}
+            >{`Review ${languageName[second]} CV details`}</button>
           )}
         </div>
       )}
 
-      {edit && details && (
+      {review && reviewed && busy !== ANALYZING && (
         <div className="sp-document-editor">
-          {versions.map(
-            (resume) =>
-              resume && (
-                <MasterEditor
-                  key={resume.language + JSON.stringify(resume)}
-                  value={resume}
-                  approved={!!profile.approved[resume.language]}
-                  appearance="setup"
-                  disabled={!!busy}
-                  onSave={async (resume, nextApproved) => {
-                    await perform("Saving your CV details", () =>
-                      run({
-                        type: "save-master",
-                        resume,
-                        approved: nextApproved,
-                      }),
-                    );
-                  }}
-                />
-              ),
-          )}
+          <MasterEditor
+            key={reviewed.language + JSON.stringify(reviewed)}
+            value={reviewed}
+            approved={!!profile.approved[reviewed.language]}
+            reviewTitle={
+              review === "original"
+                ? "Review your CV"
+                : `Review the ${languageName[second]} translation`
+            }
+            disabled={!!busy}
+            onSave={async (resume, nextApproved) => {
+              const saved = await perform("Saving your CV details", () =>
+                run({
+                  type: "save-master",
+                  resume,
+                  approved: nextApproved,
+                }),
+              );
+              if (!saved) return;
+              setReview(undefined);
+              if (review === "original") {
+                const changed =
+                  JSON.stringify(resume) !== JSON.stringify(details);
+                if (!translation || changed) await translate();
+                else if (!profile.approved[second]) setReview("translation");
+              }
+            }}
+          />
         </div>
       )}
 
       <section
         className="sp-stack sp-attachments"
-        aria-label="Optional attachments"
+        aria-label="Additional documents"
       >
-        <h2>Optional attachments</h2>
-        <div className="sp-field">
-          <span className="sp-field-label">Document type</span>
-          <div className="sp-upload-row">
+        <h2>Additional documents</h2>
+        <div className="sp-upload-row">
+          <div className="sp-field">
+            <span className="sp-field-label">Document type</span>
             <Dropdown
               appearance="setup"
               label="Document type"
               value={attachmentKind}
-              options={[...ATTACHMENT_KINDS]}
+              options={ATTACHMENT_KINDS.map((option) => ({
+                ...option,
+                disabled: uploadingAttachment,
+              }))}
               onChange={setAttachmentKind}
             />
-            <button
-              type="button"
-              className="sp-primary sp-small"
-              disabled={!!busy}
-              onClick={() =>
-                void perform("Uploading documents", () =>
-                  run({ type: "import", kind: attachmentKind }),
-                )
-              }
-            >
-              <Upload size={15} aria-hidden="true" /> Upload PDF
-            </button>
           </div>
-          <small>
-            Falcon attaches these when an employer asks for that kind of
-            document.
-          </small>
+          <div className="sp-field">
+            <span className="sp-field-label">File</span>
+            <div aria-live="polite">
+              {attachment ? (
+                <button
+                  type="button"
+                  className="sp-upload-filename"
+                  aria-label={`Open ${attachment.filename}`}
+                  title={attachment.filename}
+                  onClick={() => openOriginal(attachment.id)}
+                >
+                  <FileText size={16} aria-hidden="true" />
+                  <span>{attachment.filename}</span>
+                </button>
+              ) : (
+                <span className="sp-upload-filename is-empty">
+                  No file selected
+                </span>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="sp-primary sp-small"
+            disabled={!!busy}
+            onClick={() =>
+              void perform(UPLOADING_ATTACHMENT, () =>
+                run({ type: "import", kind: attachmentKind, multiple: false }),
+              )
+            }
+          >
+            {uploadingAttachment ? (
+              <LoaderCircle className="sp-spin" size={15} aria-hidden="true" />
+            ) : (
+              <Upload size={15} aria-hidden="true" />
+            )}
+            {uploadingAttachment
+              ? "Uploading…"
+              : attachment
+                ? "Choose another file"
+                : "Upload PDF"}
+          </button>
         </div>
-        {attachments.map((item) => (
-          <div className="sp-file sp-file-soft" key={item.id}>
-            <FileText size={18} aria-hidden="true" />
-            <span>
-              <strong>{item.filename}</strong>
-              <small>{kindLabel(item.kind)}</small>
-            </span>
-            <button
-              type="button"
-              className="sp-quiet"
-              onClick={() => openOriginal(item.id)}
-            >
-              Open PDF
-            </button>
-          </div>
-        ))}
+        <small>
+          Falcon attaches these when its necessary or when an employer asks for
+          that kind of document.
+        </small>
       </section>
-      {busy && busy !== ANALYZING && (
+      {busy && busy !== ANALYZING && !uploadingAttachment && (
         <p className="sp-busy" role="status">
           <RefreshCw size={15} className="sp-spin" aria-hidden="true" />
           {busy}…

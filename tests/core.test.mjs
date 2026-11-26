@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
 import { collectSource, inspectHtml } from "../dist/desktop/main/sources.js";
 import { deterministic, sortJob } from "../dist/desktop/main/decisions.js";
-import { condense } from "../dist/desktop/main/documents.js";
+import {
+  condense,
+  importDocuments,
+  refreshCvFormat,
+  resumeHtml,
+} from "../dist/desktop/main/documents.js";
 import {
   addBusinessDays,
   chooseAttachments,
@@ -427,6 +433,73 @@ test("search holds one run and saves the exact criteria used for each", async ()
     store.searches().map((run) => run.criteria.occupations),
     [["Second"], ["First"]],
   );
+});
+
+test("opening a previously extracted CV recovers its name and body formatting from the original PDF", async () => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-cv-format-"));
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage();
+  const body = [
+    "Builds data products",
+    "with Python.",
+    "• Published a dashboard.",
+  ];
+  ["Alex Example", ...body].forEach((line, index) =>
+    page.drawText(line, { font, x: 50, y: 760 - index * 20, size: 12 }),
+  );
+  const filename = join(root, "cv.pdf");
+  await writeFile(filename, await pdf.save());
+  const store = new Store(join(root, "falcon.sqlite"));
+  try {
+    const [document] = await importDocuments(store, root, [filename], "cv");
+    const settings = store.settings();
+    const resume = sampleProfile().masters.en;
+    resume.firstName = "Alex Example";
+    resume.lastName = "";
+    resume.sections = [
+      {
+        heading: "Profile",
+        kind: "other",
+        entries: [
+          {
+            ...resume.sections[0].entries[0],
+            title: "",
+            subtitle: "",
+            bullets: [
+              "Builds data products with Python.",
+              "Published a dashboard.",
+            ],
+          },
+        ],
+      },
+    ];
+    store.set("settings", {
+      ...settings,
+      profile: {
+        ...settings.profile,
+        source: document.id,
+        masters: { en: resume },
+      },
+    });
+    await refreshCvFormat(store, root);
+    const profile = store.settings().profile;
+    const updated = profile.masters.en;
+    assert.equal(updated.firstName, "Alex");
+    assert.equal(updated.lastName, "Example");
+    assert.deepEqual(updated.sections[0].entries[0].paragraphIndexes, [0]);
+    assert.deepEqual(
+      updated.sections[0].entries[0].bullets,
+      resume.sections[0].entries[0].bullets,
+    );
+    assert.equal(Boolean(profile.approved.en), false);
+    assert.match(
+      resumeHtml(updated, updated.sections, ""),
+      /<p>Builds data products with Python\.<\/p><ul><li>Published a dashboard\.<\/li><\/ul>/,
+    );
+  } finally {
+    store.db.close();
+  }
 });
 
 test("CV fitting condenses projects first and leaves locked and mandatory entries", () => {

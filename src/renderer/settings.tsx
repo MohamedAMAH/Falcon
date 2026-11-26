@@ -8,6 +8,7 @@ import {
   Upload,
 } from "lucide-react";
 import { DOCUMENT_KINDS, kindLabel } from "../shared/documents";
+import { entryTextRuns } from "../shared/resume";
 import { BROWSEROS_DOWNLOAD_URL } from "../shared/types";
 import type {
   Connection,
@@ -723,176 +724,162 @@ export function SourceSettings({ data, run, onContinue }: SetupFormProps) {
   );
 }
 
-const makeEntry = () => ({
-  id: crypto.randomUUID(),
-  title: "",
-  subtitle: "",
-  bullets: [],
-  links: [],
-  locked: false,
-  mandatory: false,
-});
-
+/* The CV details are shown as found in the PDF. Every value can be corrected,
+   but nothing can be added or removed. */
 function LinkRows({
   value,
   change,
-  addLabel,
+  label,
 }: {
   value: Link[];
   change: (links: Link[]) => void;
-  addLabel: string;
+  label: string;
 }) {
+  if (!value.length) return null;
   const edit = (index: number, patch: Partial<Link>) =>
     change(
       value.map((link, i) => (i === index ? { ...link, ...patch } : link)),
     );
   return (
-    <div className="link-rows">
+    <div className="cv-links" role="group" aria-label={label}>
+      <span className="cv-label">{label}</span>
       {value.map((link, index) => (
-        <div className="link-row" key={index}>
+        <div className="cv-link" key={index}>
           <input
             aria-label="Link name"
-            placeholder="Name, such as GitHub"
             value={link.label}
             onChange={(event) => edit(index, { label: event.target.value })}
           />
           <input
             type="url"
             aria-label="Link address"
-            placeholder="https://"
             value={link.url}
             onChange={(event) => edit(index, { url: event.target.value })}
           />
-          <button
-            type="button"
-            aria-label={`Remove ${link.label || "link"}`}
-            onClick={() => change(value.filter((_, i) => i !== index))}
-          >
-            <Trash2 size={15} />
-          </button>
         </div>
       ))}
-      <div>
-        <button
-          type="button"
-          onClick={() => change([...value, { label: "", url: "" }])}
-        >
-          <Plus size={15} /> {addLabel}
-        </button>
-      </div>
     </div>
   );
 }
 
-function Sections({
+function EntryText({
   value,
+  index,
+  paragraph,
   change,
-  appearance,
 }: {
-  value: Section[];
-  change: (sections: Section[]) => void;
-  appearance?: "setup";
+  value: string;
+  index: number;
+  paragraph: boolean;
+  change: (value: string) => void;
 }) {
   return (
-    <div className="stack">
-      {value.map((item, index) => {
+    <textarea
+      className="cv-body-text"
+      rows={1}
+      aria-label={`${paragraph ? "Paragraph" : "Bullet"} ${index + 1}`}
+      value={value}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.preventDefault();
+      }}
+      onChange={(event) =>
+        change(event.target.value.replace(/\s*\n+\s*/g, " "))
+      }
+    />
+  );
+}
+
+function Sections({
+  original,
+  value,
+  change,
+}: {
+  original: Section[];
+  value: Section[];
+  change: (sections: Section[]) => void;
+}) {
+  return (
+    <div className="cv-sections">
+      {value.map((section, index) => {
         const update = (next: Section) =>
-          change(value.map((section, i) => (i === index ? next : section)));
+          change(value.map((item, i) => (i === index ? next : item)));
         return (
-          <fieldset key={index}>
-            <legend>{item.heading || "CV section"}</legend>
-            <div className="fields">
-              <Field
-                label="Heading"
-                note="Use the heading you want on the CV, such as Work experience."
-              >
-                <input
-                  value={item.heading}
-                  onChange={(event) =>
-                    update({ ...item, heading: event.target.value })
-                  }
-                />
-              </Field>
-              <Field
-                label="Section type"
-                note="Choose Projects for entries Falcon can shorten first to fit the page limit."
-              >
-                <Dropdown
-                  value={item.kind}
-                  appearance={appearance}
-                  options={[
-                    { value: "experience", label: "Experience" },
-                    { value: "projects", label: "Projects" },
-                    { value: "other", label: "Other" },
-                  ]}
-                  onChange={(kind) => update({ ...item, kind })}
-                />
-              </Field>
-            </div>
-            {item.entries.map((entry) => {
-              const edit = (change: Partial<typeof entry>) =>
+          <section className="cv-section" key={index}>
+            <input
+              className="cv-heading"
+              aria-label="Heading"
+              value={section.heading}
+              onChange={(event) =>
+                update({ ...section, heading: event.target.value })
+              }
+            />
+            {section.entries.map((entry, entryIndex) => {
+              const source = original[index].entries[entryIndex];
+              const edit = (patch: Partial<typeof entry>) =>
                 update({
-                  ...item,
-                  entries: item.entries.map((row) =>
-                    row.id === entry.id ? { ...row, ...change } : row,
+                  ...section,
+                  entries: section.entries.map((row) =>
+                    row.id === entry.id ? { ...row, ...patch } : row,
                   ),
                 });
               return (
-                <div className="entry-editor" key={entry.id}>
-                  <div className="fields">
-                    <Field
-                      label="Title"
-                      note="Use the role or project name as it should appear on the CV."
-                    >
-                      <input
-                        value={entry.title}
-                        onChange={(event) =>
-                          edit({ title: event.target.value })
-                        }
-                      />
-                    </Field>
-                    <Field
-                      label="Employer, dates or context"
-                      note="Add the details that belong on the line below the title."
-                    >
-                      <input
-                        value={entry.subtitle}
-                        onChange={(event) =>
-                          edit({ subtitle: event.target.value })
-                        }
-                      />
-                    </Field>
-                  </div>
-                  <Field
-                    label="Bullets"
-                    note="Add one achievement or responsibility per line."
-                  >
-                    <textarea
-                      className="bullets"
-                      rows={3}
-                      defaultValue={entry.bullets.join("\n")}
+                <article className="cv-entry" key={entry.id}>
+                  {source.title && (
+                    <input
+                      className="cv-title"
+                      aria-label="Title"
+                      value={entry.title}
+                      onChange={(event) => edit({ title: event.target.value })}
+                    />
+                  )}
+                  {source.subtitle && (
+                    <input
+                      className="cv-subtitle"
+                      aria-label="Employer, dates or context"
+                      value={entry.subtitle}
                       onChange={(event) =>
-                        edit({ bullets: lines(event.target.value) })
+                        edit({ subtitle: event.target.value })
                       }
                     />
-                  </Field>
-                  <div
-                    className="field"
-                    role="group"
-                    aria-label="Links in this entry"
-                  >
-                    <span>Links in this entry</span>
-                    <LinkRows
-                      value={entry.links}
-                      change={(links) => edit({ links })}
-                      addLabel="Add a link"
-                    />
-                    <small>
-                      Such as the project&apos;s repository, a demo or the
-                      company website.
-                    </small>
-                  </div>
-                  <div className="actions">
+                  )}
+                  {entryTextRuns(entry).map(({ paragraph, lines }) => {
+                    const Group = paragraph ? "div" : "ul";
+                    const Line = paragraph ? "div" : "li";
+                    return (
+                      <div className="cv-body-group" key={lines[0].index}>
+                        {!paragraph && (
+                          <span className="cv-label">Bullets</span>
+                        )}
+                        <Group
+                          className={paragraph ? "cv-prose" : "cv-bullets"}
+                          aria-label={paragraph ? undefined : "Bullets"}
+                        >
+                          {lines.map(({ text, index }) => (
+                            <Line key={index}>
+                              <EntryText
+                                value={text}
+                                index={index}
+                                paragraph={paragraph}
+                                change={(updated) =>
+                                  edit({
+                                    bullets: entry.bullets.map((item, i) =>
+                                      i === index ? updated : item,
+                                    ),
+                                  })
+                                }
+                              />
+                            </Line>
+                          ))}
+                        </Group>
+                      </div>
+                    );
+                  })}
+                  <LinkRows
+                    value={entry.links}
+                    change={(links) => edit({ links })}
+                    label="Links in this entry"
+                  />
+                  <div className="cv-options">
                     <label className="check">
                       <input
                         type="checkbox"
@@ -913,80 +900,81 @@ function Sections({
                       />
                       Always include
                     </label>
-                    <button
-                      type="button"
-                      aria-label="Remove entry"
-                      onClick={() =>
-                        update({
-                          ...item,
-                          entries: item.entries.filter(
-                            (row) => row.id !== entry.id,
-                          ),
-                        })
-                      }
-                    >
-                      <Trash2 size={15} />
-                    </button>
                   </div>
-                </div>
+                </article>
               );
             })}
-            <div className="actions">
-              <button
-                type="button"
-                onClick={() =>
-                  update({ ...item, entries: [...item.entries, makeEntry()] })
-                }
-              >
-                <Plus size={15} /> Add entry
-              </button>
-              <button
-                type="button"
-                onClick={() => change(value.filter((_, i) => i !== index))}
-              >
-                Remove section
-              </button>
-            </div>
-          </fieldset>
+          </section>
         );
       })}
-      <div>
-        <button
-          type="button"
-          onClick={() =>
-            change([
-              ...value,
-              { heading: "", kind: "other", entries: [makeEntry()] },
-            ])
-          }
-        >
-          <Plus size={15} /> Add section
-        </button>
-      </div>
     </div>
   );
 }
+
+function Detail({
+  label,
+  value,
+  change,
+  type = "text",
+  autoComplete,
+}: {
+  label: string;
+  value: string;
+  change: (value: string) => void;
+  type?: string;
+  autoComplete?: string;
+}) {
+  return (
+    <label className="cv-detail">
+      <span className="cv-label">{label}</span>
+      <input
+        type={type}
+        value={value}
+        autoComplete={autoComplete}
+        onChange={(event) => change(event.target.value)}
+      />
+    </label>
+  );
+}
+
+const cvDetails = [
+  ["firstName", "First name", "given-name", "text"],
+  ["lastName", "Last name", "family-name", "text"],
+  ["email", "Email", "email", "email"],
+  ["phone", "Phone", "tel", "tel"],
+  ["location", "City and country", "address-level2", "text"],
+] as const;
 
 export function MasterEditor({
   value,
   approved,
   onSave,
   disabled,
-  appearance,
+  reviewTitle,
 }: {
   value: Resume;
   approved: boolean;
   onSave: (value: Resume, approve: boolean) => Promise<void>;
   disabled?: boolean;
-  appearance?: "setup";
+  reviewTitle?: string;
 }) {
   const [form, set] = useState(value);
   const language = languageName[value.language];
+  const clean = (resume: Resume): Resume => ({
+    ...resume,
+    sections: resume.sections.map((section) => ({
+      ...section,
+      entries: section.entries.map((entry) => ({
+        ...entry,
+        bullets: entry.bullets.map((bullet) => bullet.trim()),
+      })),
+    })),
+  });
   return (
-    <section className="master">
+    <section className="master cv-display">
       <header className="panel-heading">
-        <h3>{language} CV details</h3>
-        {approved && (
+        <h3>{reviewTitle ?? `${language} CV details`}</h3>
+        {approved && !reviewTitle && (
           <span className="tag">
             <Check size={13} /> Confirmed
           </span>
@@ -996,127 +984,53 @@ export function MasterEditor({
         className="stack"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!disabled) void onSave(form, true);
+          if (!disabled) void onSave(clean(form), true);
         }}
       >
-        <div className="fields">
-          <Field label="First name">
-            <input
-              value={form.firstName}
-              autoComplete="given-name"
-              onChange={(event) =>
-                set({ ...form, firstName: event.target.value })
-              }
-              required
-            />
-          </Field>
-          <Field label="Last name">
-            <input
-              value={form.lastName}
-              autoComplete="family-name"
-              onChange={(event) =>
-                set({ ...form, lastName: event.target.value })
-              }
-            />
-          </Field>
+        <div className="cv-person">
+          {cvDetails
+            .filter(([key]) => value[key].trim())
+            .map(([key, label, autoComplete, type]) => (
+              <Detail
+                key={key}
+                label={label}
+                value={form[key]}
+                autoComplete={autoComplete}
+                type={type}
+                change={(text) => set({ ...form, [key]: text })}
+              />
+            ))}
         </div>
-        <div className="fields">
-          <Field label="Email">
-            <input
-              type="email"
-              value={form.email}
-              autoComplete="email"
-              onChange={(event) => set({ ...form, email: event.target.value })}
-            />
-          </Field>
-          <Field label="Phone">
-            <input
-              type="tel"
-              value={form.phone}
-              autoComplete="tel"
-              onChange={(event) => set({ ...form, phone: event.target.value })}
-            />
-          </Field>
-        </div>
-        <Field label="City and country" note="For example Dortmund, Germany.">
-          <input
-            value={form.location}
-            autoComplete="address-level2"
-            onChange={(event) => set({ ...form, location: event.target.value })}
-          />
-        </Field>
-        <div className="field" role="group" aria-label="Profile links">
-          <span>Profile links</span>
-          <LinkRows
-            value={form.links}
-            change={(links) => set({ ...form, links })}
-            addLabel="Add a profile link"
-          />
-          <small>
-            Your own pages, such as LinkedIn, GitHub or a portfolio. Project
-            links belong to their entry below.
-          </small>
-        </div>
-        <div className="fields">
-          <Field
-            label="Margins in millimetres"
-            note="Use 10–28 mm of space around the page."
-          >
-            <input
-              type="number"
-              min="10"
-              max="28"
-              value={form.layout.marginMm}
-              onChange={(event) =>
-                set({
-                  ...form,
-                  layout: {
-                    ...form.layout,
-                    marginMm: Number(event.target.value),
-                  },
-                })
-              }
-            />
-          </Field>
-          <Field
-            label="Font size in points"
-            note="Set the CV body text to 8–14 points."
-          >
-            <input
-              type="number"
-              min="8"
-              max="14"
-              step=".1"
-              value={form.layout.fontPt}
-              onChange={(event) =>
-                set({
-                  ...form,
-                  layout: {
-                    ...form.layout,
-                    fontPt: Number(event.target.value),
-                  },
-                })
-              }
-            />
-          </Field>
-        </div>
+        <LinkRows
+          value={form.links}
+          change={(links) => set({ ...form, links })}
+          label="Profile links"
+        />
         <Sections
+          original={value.sections}
           value={form.sections}
           change={(sections) => set({ ...form, sections })}
-          appearance={appearance}
         />
-        <div className="actions">
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => void onSave(form, false)}
-          >
-            Save for review
-          </button>
-          <button type="submit" className="primary" disabled={disabled}>
-            Confirm {language} CV details
-          </button>
-        </div>
+        {reviewTitle ? (
+          <div className="cv-review-actions">
+            <button type="submit" className="primary" disabled={disabled}>
+              Save
+            </button>
+          </div>
+        ) : (
+          <div className="actions">
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={() => void onSave(clean(form), false)}
+            >
+              Save for review
+            </button>
+            <button type="submit" className="primary" disabled={disabled}>
+              Confirm {language} CV details
+            </button>
+          </div>
+        )}
       </form>
     </section>
   );
@@ -1238,7 +1152,9 @@ export function ProfileSettings({
           <Panel
             title="CV details"
             action={
-              profile.approved[original] ? (
+              profile.approved[original] &&
+              !profile.masters[second] &&
+              busy !== "translate" ? (
                 <button
                   disabled={!!busy}
                   onClick={async () => {
@@ -1247,9 +1163,7 @@ export function ProfileSettings({
                     setBusy("");
                   }}
                 >
-                  {busy === "translate"
-                    ? "Preparing…"
-                    : `Translate to ${languageName[second]}`}
+                  {`Translate to ${languageName[second]} again`}
                 </button>
               ) : undefined
             }
@@ -1279,6 +1193,11 @@ export function ProfileSettings({
                             setMessage(
                               `${languageName[value.language]} CV details ${approved ? "confirmed" : "saved for review"}.`,
                             );
+                            if (approved && value.language === original) {
+                              setBusy("translate");
+                              await run({ type: "translate" });
+                              setBusy("");
+                            }
                           }
                         }}
                       />
@@ -1286,7 +1205,12 @@ export function ProfileSettings({
                 )}
               </div>
             )}
-            {message && (
+            {busy === "translate" && (
+              <p role="status" className="muted">
+                Translating your CV into {languageName[second]}…
+              </p>
+            )}
+            {message && busy !== "translate" && (
               <p role="status" className="muted">
                 {message}
               </p>
@@ -1382,7 +1306,11 @@ function Library({
             />
           </Field>
         </div>
-        <Sections value={library} change={setLibrary} />
+        <Sections
+          original={profile.library}
+          value={library}
+          change={setLibrary}
+        />
         {!onContinue && (
           <div>
             <button className="primary" type="submit">

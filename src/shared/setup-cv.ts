@@ -7,6 +7,6 @@ export function cvSetupIssue(documents: DocumentRecord[], profile: Profile) {
   if (!profile.masters[language])
     return "Wait until Falcon finishes analyzing your CV.";
   if (!profile.approved[language])
-    return "Review and confirm your CV details to continue.";
+    return "Review and save your CV details to continue.";
   return "";
 }

@@ -18,6 +18,11 @@ const data = join(sandbox, "data");
 await mkdir(join(data, "workspace"), { recursive: true });
 const filename = join(data, "workspace", "falcon.sqlite");
 const source = new Store(filename);
+source.set("settings", {
+  ...source.settings(),
+  concurrency: 3,
+  contextChars: 170_000,
+});
 source.set("providers", {
   codex: {
     installed: true,
@@ -67,12 +72,22 @@ await writeFile(
 const cvPath = join(sandbox, "sample-cv.pdf");
 const pdf = await PDFDocument.create();
 const pdfPage = pdf.addPage();
-pdfPage.drawText("Alex Example", {
-  x: 50,
-  y: 760,
-  size: 14,
-  font: await pdf.embedFont(StandardFonts.Helvetica),
-});
+const font = await pdf.embedFont(StandardFonts.Helvetica);
+[
+  "Alex Example",
+  "WORK EXPERIENCE",
+  "Data Engineering Intern",
+  "• Built a public dashboard in Python.",
+  "Profile",
+  "Builds data products with Python.",
+  "Education",
+  "Example University",
+  "M.Sc. in Data Science, 2024.",
+  "• Database Systems coursework.",
+  "Graduated with distinction.",
+].forEach((line, index) =>
+  pdfPage.drawText(line, { x: 50, y: 760 - index * 20, size: 14, font }),
+);
 await writeFile(cvPath, await pdf.save());
 const blankPath = join(sandbox, "image-only.pdf");
 const blank = await PDFDocument.create();
@@ -238,18 +253,12 @@ try {
   await expect(picker).toHaveText("Other model");
   await expect(applyPicker).toHaveText("GPT-6.2-Sol");
   await expect(picker).toBeFocused();
-  await button(page, "More sessions").click();
-  await button(page, "More capacity").click();
-  await expect(
-    page
-      .getByRole("group", { name: "Sessions", exact: true })
-      .locator("output"),
-  ).toHaveText("3 sessions");
-  await expect(
-    page
-      .getByRole("group", { name: "Capacity", exact: true })
-      .locator("output"),
-  ).toHaveText("170,000 characters");
+  await expect(page.getByText("Sessions at once", { exact: true })).toHaveCount(
+    0,
+  );
+  await expect(page.getByText("Request capacity", { exact: true })).toHaveCount(
+    0,
+  );
   await button(page, "Continue").click();
   await heading(page, "Connect the browser");
   await expect(page.getByText("BrowserOS Neo was not detected")).toBeVisible();
@@ -327,6 +336,13 @@ try {
     input.remove();
   });
   await expect(page.locator(".sp-cv-file")).toContainText("sample-cv.pdf");
+  const review = page.locator(".sp-document-editor");
+  await expect(
+    review.getByRole("heading", { name: "Review your CV" }),
+  ).toBeVisible();
+  await expect(page.locator(".sp-master")).toHaveCount(0);
+  await expect(button(page, "Close review")).toHaveCount(0);
+  await expect(review.getByRole("button")).toHaveText(["Save"]);
   await expect(page.getByLabel("First name", { exact: true })).toHaveValue(
     "Alex",
   );
@@ -336,21 +352,59 @@ try {
   await expect(page.getByLabel("Email", { exact: true })).toHaveValue(
     "alex@example.test",
   );
-  await expect(page.getByLabel("Heading", { exact: true })).toHaveValue(
-    "Experience",
+  const [experience, profile, education] = await review
+    .locator(".cv-section")
+    .all();
+  await expect(experience.getByLabel("Heading", { exact: true })).toHaveValue(
+    "WORK EXPERIENCE",
   );
-  await page.getByLabel("Title", { exact: true }).fill("Data Engineer");
-  await page.getByLabel("Lock wording").check();
+  await expect(experience.getByLabel("Heading", { exact: true })).toHaveCSS(
+    "text-transform",
+    "none",
+  );
+  await expect(experience.getByText("Bullets", { exact: true })).toBeVisible();
+  await expect(experience.locator("li textarea")).toHaveValue(
+    "Built a public dashboard in Python.",
+  );
+  await expect(profile.getByRole("list")).toHaveCount(0);
+  await expect(profile.getByText("Bullets", { exact: true })).toHaveCount(0);
+  await expect(profile.getByLabel("Paragraph 1")).toHaveValue(
+    "Builds data products with Python.",
+  );
+  await expect(education.locator(".cv-body-group textarea")).toHaveCount(3);
+  await expect(education.getByLabel("Paragraph 1")).toHaveValue(
+    "M.Sc. in Data Science, 2024.",
+  );
+  await expect(education.locator("li textarea")).toHaveValue(
+    "Database Systems coursework.",
+  );
+  await expect(education.getByText("Bullets", { exact: true })).toHaveCount(1);
+  await expect(review.getByLabel("Phone", { exact: true })).toHaveCount(0);
+  await expect(education.getByLabel("Paragraph 3")).toHaveValue(
+    "Graduated with distinction.",
+  );
+  await screenshot(page, "cv-review");
+  await education.getByLabel("Paragraph 3").fill("Graduated with honors.");
+  await review.locator(".cv-review-actions").scrollIntoViewIfNeeded();
+  await screenshot(page, "cv-review-footer");
+  await experience.getByLabel("Title", { exact: true }).fill("Data Engineer");
+  await experience.getByLabel("Title", { exact: true }).clear();
+  await experience.getByLabel("Title", { exact: true }).fill("Data Engineer");
+  await experience.getByLabel("Lock wording").check();
   await expect(cvStatus).toHaveText(
-    "Review and confirm your CV details to continue.",
+    "Review and save your CV details to continue.",
   );
-  await button(page, "Confirm English CV details").click();
+  await button(page, "Save").click();
+  await expect(
+    review.getByRole("heading", { name: "Review the German translation" }),
+  ).toBeVisible();
+  await expect(review.getByLabel("Paragraph 1").first()).toHaveValue(
+    "Entwickelt Datenprodukte mit Python.",
+  );
+  await button(page, "Save").click();
   await expect(
     page.locator(".sp-master").getByText("Confirmed for applications."),
   ).toBeVisible();
-  await button(page, "Translate to German").click();
-  await expect(button(page, "Confirm German CV details")).toBeVisible();
-  await button(page, "Confirm German CV details").click();
   await expect(
     page
       .locator(".sp-documents .sp-row")
@@ -366,6 +420,16 @@ try {
   assert.equal(
     originals.profile.masters.en.sections[0].entries[0].title,
     "Data Engineer",
+  );
+  assert.equal(originals.profile.masters.en.firstName, "Alex");
+  assert.equal(originals.profile.masters.en.lastName, "Example");
+  assert.deepEqual(
+    originals.profile.masters.en.sections[2].entries[0].paragraphIndexes,
+    [0, 2],
+  );
+  assert.equal(
+    originals.profile.masters.en.sections[2].entries[0].bullets[2],
+    "Graduated with honors.",
   );
   assert.equal(
     originals.profile.masters.de.sections[0].heading,
@@ -383,13 +447,11 @@ try {
     ),
     await readFile(cvPath),
   );
-  await button(page, "Upload PDF").click();
-  await expect(
-    page
-      .locator(".sp-attachments")
-      .getByText("Recommendation letter or reference"),
-  ).toBeVisible();
-  await button(page, "Close review").click();
+  const additional = page.getByRole("region", { name: "Additional documents" });
+  await expect(additional.getByText("No file selected")).toBeVisible();
+  await button(additional, "Upload PDF").click();
+  await expect(button(additional, "Open sample-cv.pdf")).toBeVisible();
+  await expect(button(additional, "Choose another file")).toBeVisible();
   await screenshot(page, "documents-setup");
   await button(page, "Continue").click();
   await heading(page, "Tailoring library");

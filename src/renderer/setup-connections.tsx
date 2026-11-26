@@ -5,8 +5,6 @@ import {
   Check,
   ChevronRight,
   ExternalLink,
-  Minus,
-  Plus,
   RefreshCw,
   X,
 } from "lucide-react";
@@ -118,48 +116,6 @@ function Recheck({
       />
       Check again
     </button>
-  );
-}
-
-function Stepper({
-  label,
-  value,
-  unit,
-  min,
-  max,
-  step = 1,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  unit: string;
-  min: number;
-  max: number;
-  step?: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <div className="sp-stepper" role="group" aria-label={label}>
-      <button
-        type="button"
-        aria-label={`Less ${label.toLowerCase()}`}
-        disabled={value <= min}
-        onClick={() => onChange(Math.max(min, value - step))}
-      >
-        <Minus size={15} aria-hidden="true" />
-      </button>
-      <output>
-        <b>{value.toLocaleString("en-GB")}</b> {unit}
-      </output>
-      <button
-        type="button"
-        aria-label={`More ${label.toLowerCase()}`}
-        disabled={value >= max}
-        onClick={() => onChange(Math.min(max, value + step))}
-      >
-        <Plus size={15} aria-hidden="true" />
-      </button>
-    </div>
   );
 }
 
@@ -332,8 +288,6 @@ export function ConnectionSetup({
             ...draft.applyingModels,
             [provider]: models[1].selected?.value ?? models[1].saved,
           },
-          concurrency: draft.concurrency,
-          contextChars: draft.contextChars,
         });
     } finally {
       setSaving(false);
@@ -601,37 +555,6 @@ export function ConnectionSetup({
                     </span>
                   </div>
                 )}
-                <div className="sp-pair">
-                  <div className="sp-field">
-                    <span className="sp-field-label">Sessions at once</span>
-                    <Stepper
-                      value={draft.concurrency}
-                      onChange={(concurrency) =>
-                        setDraft((current) => ({ ...current, concurrency }))
-                      }
-                      min={1}
-                      max={8}
-                      unit={draft.concurrency === 1 ? "session" : "sessions"}
-                      label="Sessions"
-                    />
-                    <small>Lower this if you reach your plan’s limit.</small>
-                  </div>
-                  <div className="sp-field">
-                    <span className="sp-field-label">Request capacity</span>
-                    <Stepper
-                      value={draft.contextChars}
-                      onChange={(contextChars) =>
-                        setDraft((current) => ({ ...current, contextChars }))
-                      }
-                      min={1000}
-                      max={2_000_000}
-                      step={10_000}
-                      unit="characters"
-                      label="Capacity"
-                    />
-                    <small>Longer requests are flagged for review.</small>
-                  </div>
-                </div>
               </div>
             )}
           </section>

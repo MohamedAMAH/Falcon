@@ -38,6 +38,7 @@ import {
   extractResume,
   importDocuments,
   profileChat,
+  refreshCvFormat,
   saveMaster,
   tailor,
   translateResume,
@@ -346,7 +347,13 @@ async function run(command: Command) {
       return;
     }
     case "import":
-      return chooseDocuments(window, store, root, command.kind);
+      return chooseDocuments(
+        window,
+        store,
+        root,
+        command.kind,
+        command.multiple,
+      );
     case "extract":
       return extractResume(
         store,
@@ -357,6 +364,8 @@ async function run(command: Command) {
       );
     case "translate":
       return translateResume(store, fixture?.runner);
+    case "refresh-cv-format":
+      return refreshCvFormat(store, root);
     case "save-master":
       return saveMaster(store, command.resume, command.approved);
     case "chat":

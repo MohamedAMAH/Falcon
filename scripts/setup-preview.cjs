@@ -102,8 +102,7 @@ app.whenReady().then(async () => {
       case "document-snapshot":
         return { settings: store.settings(), documents: store.documents() };
       case "settings": {
-        const { provider, models, applyingModels, concurrency, contextChars } =
-          command.patch;
+        const { provider, models, applyingModels } = command.patch;
         const current = store.settings();
         if (
           (provider !== "codex" && provider !== "claude") ||
@@ -123,16 +122,6 @@ app.whenReady().then(async () => {
             throw new Error("Choose an available model.");
           }
         }
-        if (
-          !Number.isInteger(concurrency) ||
-          concurrency < 1 ||
-          concurrency > 8 ||
-          !Number.isInteger(contextChars) ||
-          contextChars < 1000 ||
-          contextChars > 2_000_000
-        ) {
-          throw new Error("Check the request capacity and session count.");
-        }
         store.set("settings", {
           ...current,
           setupStarted: true,
@@ -142,15 +131,19 @@ app.whenReady().then(async () => {
             ...current.applyingModels,
             [provider]: applyingModels[provider],
           },
-          concurrency,
-          contextChars,
         });
         return;
       }
       case "import": {
         const { chooseDocuments } =
           await import("../dist/desktop/main/document-dialog.js");
-        return chooseDocuments(window, store, root, command.kind);
+        return chooseDocuments(
+          window,
+          store,
+          root,
+          command.kind,
+          command.multiple,
+        );
       }
       case "extract": {
         const { extractResume } =
@@ -161,6 +154,11 @@ app.whenReady().then(async () => {
         const { translateResume } =
           await import("../dist/desktop/main/documents.js");
         return translateResume(store);
+      }
+      case "refresh-cv-format": {
+        const { refreshCvFormat } =
+          await import("../dist/desktop/main/documents.js");
+        return refreshCvFormat(store, root);
       }
       case "save-master": {
         const { saveMaster } =

@@ -45,21 +45,23 @@ export async function loadTestFixture(path: string) {
     const matching = JSON.stringify(schema).includes('"matches"');
     const resume = JSON.stringify(schema).includes('"sections"');
     if (resume) {
-      if (!prompt.includes("Alex Example"))
-        throw new Error("Unexpected fixture CV.");
       const translation = prompt.startsWith("Translate");
+      const expected = translation
+        ? '"firstName":"Alex","lastName":"Example"'
+        : "CV text:\nAlex Example";
+      if (!prompt.includes(expected)) throw new Error("Unexpected fixture CV.");
       return {
         output: JSON.stringify({
           language: translation ? "de" : "en",
-          firstName: "Alex",
-          lastName: "Example",
+          firstName: translation ? "Alex" : "Alex Example",
+          lastName: translation ? "Example" : "",
           email: "alex@example.test",
           phone: "",
           location: "",
           links: [],
           sections: [
             {
-              heading: translation ? "Berufserfahrung" : "Experience",
+              heading: translation ? "Berufserfahrung" : "Work Experience",
               kind: "experience",
               entries: [
                 {
@@ -67,6 +69,47 @@ export async function loadTestFixture(path: string) {
                   title: translation ? "Praktikant" : "Data Engineering Intern",
                   subtitle: "Example Systems",
                   bullets: ["Built a public dashboard in Python."],
+                  paragraphIndexes: [],
+                  links: [],
+                  locked: false,
+                  mandatory: false,
+                },
+              ],
+            },
+            {
+              heading: translation ? "Profil" : "Profile",
+              kind: "other",
+              entries: [
+                {
+                  id: "profile",
+                  title: "",
+                  subtitle: "",
+                  bullets: [
+                    translation
+                      ? "Entwickelt Datenprodukte mit Python."
+                      : "Builds data products with Python.",
+                  ],
+                  paragraphIndexes: [],
+                  links: [],
+                  locked: false,
+                  mandatory: false,
+                },
+              ],
+            },
+            {
+              heading: translation ? "Ausbildung" : "Education",
+              kind: "other",
+              entries: [
+                {
+                  id: "education",
+                  title: "Example University",
+                  subtitle: "",
+                  bullets: [
+                    "M.Sc. in Data Science, 2024.",
+                    "Database Systems coursework.",
+                    "Graduated with distinction.",
+                  ],
+                  paragraphIndexes: [],
                   links: [],
                   locked: false,
                   mandatory: false,

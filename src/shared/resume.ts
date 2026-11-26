@@ -14,6 +14,23 @@ export const contactLine = (
     .filter(Boolean)
     .join(" · ");
 
+export function entryTextRuns(entry: Entry) {
+  const runs: {
+    paragraph: boolean;
+    lines: { text: string; index: number }[];
+  }[] = [];
+  entry.bullets.forEach((text, index) => {
+    const paragraph = entry.paragraphIndexes?.includes(index) ?? false;
+    const previous = runs.at(-1);
+    if (previous?.paragraph === paragraph) {
+      previous.lines.push({ text, index });
+    } else {
+      runs.push({ paragraph, lines: [{ text, index }] });
+    }
+  });
+  return runs;
+}
+
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const links = (value: unknown): Link[] =>
   Array.isArray(value)

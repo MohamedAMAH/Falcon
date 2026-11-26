@@ -38,6 +38,7 @@ declare global {
               | "settings"
               | "import"
               | "extract"
+              | "refresh-cv-format"
               | "translate"
               | "save-master"
               | "open-file";
@@ -118,6 +119,7 @@ export function SetupPreview() {
           case "settings":
           case "import":
           case "extract":
+          case "refresh-cv-format":
           case "translate":
           case "save-master":
             await device.run(command);

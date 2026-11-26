@@ -37,8 +37,7 @@
 .sp-documents .sp-file[data-dragging] {
   background: var(--lime-soft);
 }
-.sp-cv-file strong,
-.sp-attachments .sp-file strong {
+.sp-cv-file strong {
   overflow-wrap: anywhere;
 }
 .sp-cv-file {
@@ -65,9 +64,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.sp-attachments .sp-pair {
-  align-items: start;
 }
 .sp-foot .sp-cv-status {
   display: flex;
@@ -158,6 +154,14 @@
 }
 .sp-document-editor .panel-heading {
   justify-content: space-between;
+}
+.sp-document-editor .cv-display > .panel-heading {
+  margin-bottom: 12px;
+}
+.sp-document-editor .cv-review-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 24px;
 }
 .sp-document-editor small {
   color: var(--muted);
@@ -254,16 +258,181 @@ textarea.bullets {
 }
 
 .sp-upload-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
   gap: 8px;
 }
-.sp-upload-row > :first-child {
-  flex: 1 1 260px;
+.sp-upload-row > .sp-field {
   min-width: 0;
 }
 .sp-upload-row .sp-primary {
-  flex: none;
+  min-width: 10.5rem;
   min-height: 40px;
+  justify-content: center;
+}
+.sp-upload-filename {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 11px 0 13px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: #fcfcf7;
+  color: var(--ink);
+  text-align: left;
+}
+.sp-upload-filename.is-empty {
+  color: var(--muted);
+}
+.sp-upload-filename svg {
+  flex: none;
+  color: var(--moss);
+}
+.sp-upload-filename span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.sp-upload-filename:hover {
+  border-color: var(--sage);
+}
+@media (max-width: 650px) {
+  .sp-upload-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sp-upload-row .sp-primary {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}
+
+/* CV details shown as found: values are editable in place, nothing more. */
+.cv-display .cv-person {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px 12px;
+}
+.cv-display .cv-detail,
+.cv-display .cv-links {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.cv-display .cv-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.cv-display :is(input:not([type="checkbox"]), textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--rule, var(--line));
+  border-radius: 7px;
+  background: var(--card);
+  font: inherit;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  color: var(--ink);
+  transition:
+    background 140ms,
+    border-color 140ms;
+}
+.cv-display :is(input:not([type="checkbox"]), textarea):hover {
+  background: var(--well);
+}
+.cv-display :is(input:not([type="checkbox"]), textarea):focus {
+  outline: none;
+  border-color: var(--moss);
+  background: #fcfcf7;
+}
+.cv-display .cv-link {
+  display: grid;
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.8fr);
+  gap: 6px;
+}
+.cv-display .cv-link input:first-child {
+  font-weight: 560;
+}
+.cv-display .cv-link input[type="url"] {
+  color: var(--moss);
+}
+.cv-display .cv-sections {
+  display: grid;
+  gap: 14px;
+}
+.cv-display .cv-section {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cv-display input.cv-heading {
+  max-width: 22rem;
+  font-size: 0.86rem;
+  font-weight: 650;
+  color: var(--forest);
+}
+.cv-display .cv-entry {
+  display: grid;
+  gap: 5px;
+  padding: 8px 12px 10px;
+  border-radius: 10px;
+  background: #f4f5ec;
+}
+.cv-display input.cv-title {
+  font-weight: 620;
+}
+.cv-display input.cv-subtitle {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.cv-display .cv-body-group,
+.cv-display :is(.cv-bullets, .cv-prose) {
+  display: grid;
+  gap: 4px;
+}
+.cv-display :is(.cv-bullets, .cv-prose) {
+  margin: 0;
+}
+.cv-display .cv-bullets {
+  padding-left: 12px;
+}
+.cv-display textarea.cv-body-text,
+.sp-document-editor .cv-display textarea.cv-body-text {
+  display: block;
+  min-height: 0;
+  resize: none;
+  field-sizing: content;
+}
+.cv-display .cv-entry .cv-links {
+  margin-top: 6px;
+}
+.cv-display .cv-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.cv-display .cv-bullets li {
+  position: relative;
+  list-style: none;
+}
+.cv-display .cv-bullets li::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 0.85em;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--sage);
+}
+.cv-display input[type="checkbox"] {
+  accent-color: var(--forest);
 }

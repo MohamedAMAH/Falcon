@@ -9,13 +9,14 @@ export async function chooseDocuments(
   store: Store,
   root: string,
   kind: DocumentRecord["kind"],
+  multiple = kind !== "cv",
 ) {
   if (!isDocumentKind(kind)) {
     throw new Error("Choose a document type.");
   }
   const result = await dialog.showOpenDialog(window, {
     title: kind === "cv" ? "Choose your CV" : "Import documents",
-    properties: kind === "cv" ? ["openFile"] : ["openFile", "multiSelections"],
+    properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
     filters: [{ name: "PDF documents", extensions: ["pdf"] }],
   });
   if (!result.canceled)

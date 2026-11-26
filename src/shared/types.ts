@@ -49,6 +49,8 @@ export interface Entry {
   title: string;
   subtitle: string;
   bullets: string[];
+  /** Positions in the entry body that are paragraphs instead of list items. */
+  paragraphIndexes?: number[];
   /** Links that belong to this entry, such as a project's repository. */
   links: Link[];
   locked: boolean;
@@ -319,8 +321,9 @@ export type Command =
   | { type: "recheck" }
   | { type: "pause"; lane: Lane; paused: boolean }
   | { type: "decision"; id: number; verdict: Verdict }
-  | { type: "import"; kind: DocumentRecord["kind"] }
+  | { type: "import"; kind: DocumentRecord["kind"]; multiple?: false }
   | { type: "extract"; id?: string; language?: Language }
+  | { type: "refresh-cv-format" }
   | { type: "translate" }
   | { type: "save-master"; resume: Resume; approved: boolean }
   | { type: "chat"; text: string }
