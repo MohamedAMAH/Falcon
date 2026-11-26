@@ -352,7 +352,7 @@ async function run(command: Command) {
         store,
         root,
         command.kind,
-        command.multiple,
+        command.attachmentSlot,
       );
     case "extract":
       return extractResume(

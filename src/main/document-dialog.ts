@@ -9,16 +9,18 @@ export async function chooseDocuments(
   store: Store,
   root: string,
   kind: DocumentRecord["kind"],
-  multiple = kind !== "cv",
+  attachmentSlot?: string,
 ) {
   if (!isDocumentKind(kind)) {
     throw new Error("Choose a document type.");
   }
+  const multiple = kind !== "cv" && !attachmentSlot;
   const result = await dialog.showOpenDialog(window, {
     title: kind === "cv" ? "Choose your CV" : "Import documents",
     properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
     filters: [{ name: "PDF documents", extensions: ["pdf"] }],
   });
-  if (!result.canceled)
-    await importDocuments(store, root, result.filePaths, kind);
+  if (result.canceled || result.filePaths.length === 0) return false;
+  await importDocuments(store, root, result.filePaths, kind, attachmentSlot);
+  return true;
 }

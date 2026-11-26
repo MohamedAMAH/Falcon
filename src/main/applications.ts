@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PDFDocument } from "pdf-lib";
+import { currentDocuments } from "../shared/documents.js";
 import type {
   Answers,
   Application,
@@ -143,9 +144,10 @@ export function chooseAttachments(
   requests: { name: string; kind: DocumentRecord["kind"]; required: boolean }[],
   available: DocumentRecord[],
 ) {
+  const current = currentDocuments(available);
   const used = new Set<string>();
   return requests.map((request) => {
-    const matches = available.filter(
+    const matches = current.filter(
       (item) => item.kind === request.kind && !used.has(item.id),
     );
     // Documents are newest first, so a specific kind gets the latest upload.

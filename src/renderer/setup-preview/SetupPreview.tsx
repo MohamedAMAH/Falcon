@@ -44,7 +44,7 @@ declare global {
               | "open-file";
           }
         >,
-      ): Promise<void>;
+      ): Promise<void | boolean>;
       dropCv(file: File): Promise<void>;
     };
   }
@@ -122,7 +122,7 @@ export function SetupPreview() {
           case "refresh-cv-format":
           case "translate":
           case "save-master":
-            await device.run(command);
+            if ((await device.run(command)) === false) return false;
             await refreshDocuments();
             return true;
           default:

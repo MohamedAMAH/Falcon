@@ -130,6 +130,7 @@ export async function importDocuments(
   root: string,
   paths: string[],
   kind: DocumentRecord["kind"],
+  attachmentSlot?: string,
 ) {
   const imported: DocumentRecord[] = [];
   for (const source of paths) {
@@ -142,6 +143,7 @@ export async function importDocuments(
       filename: basename(source),
       kind,
       imported: now(),
+      ...(attachmentSlot && { attachmentSlot }),
     };
     const folder = join(root, "originals", id);
     await mkdir(folder, { recursive: true });

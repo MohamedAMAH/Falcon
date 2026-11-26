@@ -1,3 +1,5 @@
+import type { DocumentRecord } from "./types.js";
+
 /* Every kind of document a person can upload, in the order they are offered. */
 export const DOCUMENT_KINDS = [
   { value: "cv", label: "CV" },
@@ -71,6 +73,16 @@ export const isDocumentKind = (value: unknown): value is DocumentKind =>
 export const kindLabel = (kind: string) =>
   DOCUMENT_KINDS.find((item) => item.value === kind)?.label ?? "Document";
 
+export function currentDocuments(documents: DocumentRecord[]) {
+  const slots = new Set<string>();
+  return documents.filter((document) => {
+    const slot = document.attachmentSlot ?? document.id;
+    if (slots.has(slot)) return false;
+    slots.add(slot);
+    return true;
+  });
+}
+
 /* Reads which kind of document an employer's upload field asks for. */
 export function documentKindFor(label: string): DocumentKind {
   const rules: [RegExp, DocumentKind][] = [
@@ -88,7 +100,7 @@ export function documentKindFor(label: string): DocumentKind {
     [/anschreiben|bewerbungsschreiben|cover letter/i, "cover_letter"],
     [/beglaubigt.*übersetzung|certified translation/i, "certified_translation"],
     [
-      /anerkennungsbescheid|zeugnisbewertung|gleichwertigkeitsbescheid|recognition.*qualification|statement of comparability/i,
+      /anerkennungsbescheid|zeugnisbewertung|gleichwertigkeitsbescheid|recognition.*qualification|qualification recognition|statement of comparability/i,
       "recognition",
     ],
     [
@@ -131,7 +143,10 @@ export function documentKindFor(label: string): DocumentKind {
     ],
     [/recommendation|reference|referenz|empfehlung/i, "recommendation"],
     [/enrol|immatrikul|studienbescheinigung/i, "enrollment"],
-    [/transcript|notenspiegel|leistungs|grades|noten/i, "transcript"],
+    [
+      /transcript|notenspiegel|leistungsübersicht|grades|notenübersicht/i,
+      "transcript",
+    ],
     [
       /schulzeugnis|schulabschluss|abitur|realschul|hauptschul|school (?:report|leaving certificate)/i,
       "school_certificate",

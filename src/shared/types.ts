@@ -283,6 +283,8 @@ export interface DocumentRecord {
   filename: string;
   kind: DocumentKind;
   imported: string;
+  /** Identifies the setup row shared by successive uploads of an attachment. */
+  attachmentSlot?: string;
 }
 
 export interface Connection {
@@ -321,7 +323,7 @@ export type Command =
   | { type: "recheck" }
   | { type: "pause"; lane: Lane; paused: boolean }
   | { type: "decision"; id: number; verdict: Verdict }
-  | { type: "import"; kind: DocumentRecord["kind"]; multiple?: false }
+  | { type: "import"; kind: DocumentRecord["kind"]; attachmentSlot?: string }
   | { type: "extract"; id?: string; language?: Language }
   | { type: "refresh-cv-format" }
   | { type: "translate" }
@@ -363,7 +365,7 @@ export type Command =
 
 export interface DesktopApi {
   snapshot(): Promise<Snapshot>;
-  run(command: Command): Promise<void>;
+  run(command: Command): Promise<void | boolean>;
   dropCv(file: File): Promise<void>;
   preview(id: number, file: string): Promise<Uint8Array>;
 }

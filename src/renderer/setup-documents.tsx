@@ -1,13 +1,26 @@
 import { useState, type DragEvent } from "react";
-import { FileText, LoaderCircle, RefreshCw, Upload } from "lucide-react";
+import { FileText, LoaderCircle, Plus, RefreshCw, Upload } from "lucide-react";
 import type { Language, Snapshot } from "../shared/types";
-import { ATTACHMENT_KINDS, type DocumentKind } from "../shared/documents";
+import {
+  ATTACHMENT_KINDS,
+  currentDocuments,
+  kindLabel,
+  type DocumentKind,
+} from "../shared/documents";
 import { Dropdown } from "./dropdown";
 import { MasterEditor } from "./settings";
 import { languageName, type Run } from "./ui";
 
 const ANALYZING = "Analyzing your CV";
+const IMPORTING_CV = "Uploading your CV";
+const CHECKING_FORMAT = "Preparing CV review";
 const UPLOADING_ATTACHMENT = "Uploading document";
+
+type AttachmentRow = { id: string; kind: DocumentKind };
+const emptyAttachmentRow = (): AttachmentRow => ({
+  id: crypto.randomUUID(),
+  kind: "recommendation",
+});
 
 export function SetupDocuments({
   data,
@@ -29,17 +42,22 @@ export function SetupDocuments({
   const [review, setReview] = useState<"original" | "translation">();
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState("");
-  const [attachmentKind, setAttachmentKind] = useState<DocumentKind>(
-    () =>
-      data.documents.find((item) => item.kind !== "cv")?.kind ??
-      "recommendation",
+  const attachments = currentDocuments(data.documents).filter(
+    (item) => item.kind !== "cv",
   );
+  const [attachmentRows, setAttachmentRows] = useState<AttachmentRow[]>(() => {
+    const rows = new Map<string, AttachmentRow>();
+    for (const item of [...data.documents].reverse()) {
+      if (item.kind === "cv") continue;
+      const id = item.attachmentSlot ?? item.id;
+      rows.set(id, { id, kind: item.kind });
+    }
+    return rows.size ? [...rows.values()] : [emptyAttachmentRow()];
+  });
+  const [uploadingRow, setUploadingRow] = useState<string>();
   const cvs = data.documents.filter((item) => item.kind === "cv");
   const cv = cvs.find((item) => item.id === cvId) ?? cvs[0];
-  const attachment = data.documents.find(
-    (item) => item.kind === attachmentKind,
-  );
-  const uploadingAttachment = busy === UPLOADING_ATTACHMENT;
+  const loadingCv = busy === IMPORTING_CV || busy === ANALYZING;
   const original = profile.originalLanguage;
   const second: Language = original === "en" ? "de" : "en";
   const details = cv ? profile.masters[original] : undefined;
@@ -71,7 +89,7 @@ export function SetupDocuments({
   }
 
   async function chooseCv() {
-    const picked = await perform("Choosing a CV", () =>
+    const picked = await perform(IMPORTING_CV, () =>
       run({ type: "import", kind: "cv" }),
     );
     if (!picked) return;
@@ -88,7 +106,7 @@ export function SetupDocuments({
       setDropError("Drop one CV PDF at a time.");
       return;
     }
-    const added = await perform("Importing your CV", () =>
+    const added = await perform(IMPORTING_CV, () =>
       dropCv(event.dataTransfer.files[0]),
     );
     if (!added) return;
@@ -117,10 +135,20 @@ export function SetupDocuments({
         section.entries.some((entry) => entry.paragraphIndexes === undefined),
       )
     )
-      await perform("Checking your CV format", () =>
-        run({ type: "refresh-cv-format" }),
-      );
+      await perform(CHECKING_FORMAT, () => run({ type: "refresh-cv-format" }));
     setReview(version);
+  }
+
+  async function uploadAttachment(row: AttachmentRow) {
+    if (busy) return;
+    setUploadingRow(row.id);
+    try {
+      await perform(UPLOADING_ATTACHMENT, () =>
+        run({ type: "import", kind: row.kind, attachmentSlot: row.id }),
+      );
+    } finally {
+      setUploadingRow(undefined);
+    }
   }
 
   return (
@@ -142,7 +170,19 @@ export function SetupDocuments({
         }}
         onDrop={(event) => void onDrop(event)}
       >
-        {cv ? (
+        {loadingCv ? (
+          <div className="sp-drop is-loading" role="status">
+            <span className="sp-drop-progress">
+              <LoaderCircle className="sp-spin" size={22} aria-hidden="true" />
+            </span>
+            <strong>{busy}…</strong>
+            <small>
+              {busy === ANALYZING
+                ? "Reading the details in your PDF."
+                : "Adding your PDF to Falcon."}
+            </small>
+          </div>
+        ) : cv ? (
           <div
             className="sp-file sp-cv-file"
             data-dragging={dragging || undefined}
@@ -206,27 +246,6 @@ export function SetupDocuments({
             {dropError}
           </p>
         )}
-        {busy === ANALYZING && (
-          <div className="sp-analyzing" role="status">
-            <div className="sp-analyzing-head">
-              <RefreshCw size={17} className="sp-spin" aria-hidden="true" />
-              <span>
-                <strong>Analyzing your CV</strong>
-                <small>
-                  Falcon is reading your contact details, experience, projects
-                  and links. This can take a minute.
-                </small>
-              </span>
-            </div>
-            <ul aria-hidden="true">
-              {[72, 54, 88, 46, 64].map((width, index) => (
-                <li key={index}>
-                  <i className="sp-skeleton" style={{ width: `${width}%` }} />
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
         {cv && readFailed && !busy && (
           <div className="sp-notice is-error">
             <span>
@@ -246,7 +265,7 @@ export function SetupDocuments({
         )}
       </div>
 
-      {details && !review && busy !== ANALYZING && (
+      {details && !review && !loadingCv && (
         <div className={`sp-master${approved ? " is-approved" : ""}`}>
           <div className="sp-master-head">
             <span>
@@ -263,7 +282,9 @@ export function SetupDocuments({
               disabled={!!busy}
               onClick={() => void openReview("original")}
             >
-              Review CV details
+              {busy === CHECKING_FORMAT
+                ? "Preparing review…"
+                : "Review CV details"}
             </button>
           </div>
           <ul>
@@ -280,7 +301,7 @@ export function SetupDocuments({
         </div>
       )}
 
-      {canTranslate && !review && (
+      {canTranslate && !review && !loadingCv && (
         <div className="sp-row">
           <span>
             <strong>{languageName[second]} version</strong>
@@ -315,7 +336,7 @@ export function SetupDocuments({
         </div>
       )}
 
-      {review && reviewed && busy !== ANALYZING && (
+      {review && reviewed && !loadingCv && (
         <div className="sp-document-editor">
           <MasterEditor
             key={reviewed.language + JSON.stringify(reviewed)}
@@ -353,74 +374,115 @@ export function SetupDocuments({
         aria-label="Additional documents"
       >
         <h2>Additional documents</h2>
-        <div className="sp-upload-row">
-          <div className="sp-field">
-            <span className="sp-field-label">Document type</span>
-            <Dropdown
-              appearance="setup"
-              label="Document type"
-              value={attachmentKind}
-              options={ATTACHMENT_KINDS.map((option) => ({
-                ...option,
-                disabled: uploadingAttachment,
-              }))}
-              onChange={setAttachmentKind}
-            />
-          </div>
-          <div className="sp-field">
-            <span className="sp-field-label">File</span>
-            <div aria-live="polite">
-              {attachment ? (
-                <button
-                  type="button"
-                  className="sp-upload-filename"
-                  aria-label={`Open ${attachment.filename}`}
-                  title={attachment.filename}
-                  onClick={() => openOriginal(attachment.id)}
-                >
-                  <FileText size={16} aria-hidden="true" />
-                  <span>{attachment.filename}</span>
-                </button>
-              ) : (
-                <span className="sp-upload-filename is-empty">
-                  No file selected
-                </span>
-              )}
+        {attachmentRows.map((row, index) => {
+          const file = attachments.find(
+            (item) => (item.attachmentSlot ?? item.id) === row.id,
+          );
+          const uploading = uploadingRow === row.id;
+          return (
+            <div
+              className="sp-upload-row"
+              role="group"
+              aria-label={`Additional document ${index + 1}`}
+              key={row.id}
+            >
+              <div className="sp-field">
+                <span className="sp-field-label">Document type</span>
+                {file ? (
+                  <span
+                    className="sp-upload-filename"
+                    title={kindLabel(file.kind)}
+                  >
+                    <span>{kindLabel(file.kind)}</span>
+                  </span>
+                ) : (
+                  <Dropdown
+                    appearance="setup"
+                    label="Document type"
+                    value={row.kind}
+                    options={ATTACHMENT_KINDS.map((option) => ({
+                      ...option,
+                      disabled: uploading,
+                    }))}
+                    onChange={(kind) =>
+                      setAttachmentRows((rows) =>
+                        rows.map((entry) =>
+                          entry.id === row.id ? { ...entry, kind } : entry,
+                        ),
+                      )
+                    }
+                  />
+                )}
+              </div>
+              <div className="sp-field">
+                <span className="sp-field-label">File</span>
+                <div aria-live="polite">
+                  {file ? (
+                    <button
+                      type="button"
+                      className="sp-upload-filename"
+                      aria-label={`Open ${file.filename}`}
+                      title={file.filename}
+                      onClick={() => openOriginal(file.id)}
+                    >
+                      <FileText size={16} aria-hidden="true" />
+                      <span>{file.filename}</span>
+                    </button>
+                  ) : (
+                    <span className="sp-upload-filename is-empty">
+                      No file selected
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="sp-primary sp-small"
+                disabled={!!busy}
+                onClick={() => void uploadAttachment(row)}
+              >
+                {uploading ? (
+                  <LoaderCircle
+                    className="sp-spin"
+                    size={15}
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Upload size={15} aria-hidden="true" />
+                )}
+                {uploading
+                  ? "Uploading…"
+                  : file
+                    ? "Choose another file"
+                    : "Upload PDF"}
+              </button>
             </div>
-          </div>
-          <button
-            type="button"
-            className="sp-primary sp-small"
-            disabled={!!busy}
-            onClick={() =>
-              void perform(UPLOADING_ATTACHMENT, () =>
-                run({ type: "import", kind: attachmentKind, multiple: false }),
-              )
-            }
-          >
-            {uploadingAttachment ? (
-              <LoaderCircle className="sp-spin" size={15} aria-hidden="true" />
-            ) : (
-              <Upload size={15} aria-hidden="true" />
-            )}
-            {uploadingAttachment
-              ? "Uploading…"
-              : attachment
-                ? "Choose another file"
-                : "Upload PDF"}
-          </button>
-        </div>
+          );
+        })}
+        <button
+          type="button"
+          className="sp-quiet sp-add-document"
+          onClick={() => {
+            const row = emptyAttachmentRow();
+            setAttachmentRows((rows) => [...rows, row]);
+          }}
+        >
+          <Plus size={15} aria-hidden="true" /> Add document
+        </button>
         <small>
           Falcon attaches these when its necessary or when an employer asks for
           that kind of document.
         </small>
       </section>
-      {busy && busy !== ANALYZING && !uploadingAttachment && (
-        <p className="sp-busy" role="status">
-          <RefreshCw size={15} className="sp-spin" aria-hidden="true" />
-          {busy}…
-        </p>
-      )}
+      {busy &&
+        !loadingCv &&
+        busy !== UPLOADING_ATTACHMENT &&
+        busy !== CHECKING_FORMAT && (
+          <p className="sp-busy" role="status">
+            <RefreshCw size={15} className="sp-spin" aria-hidden="true" />
+            {busy}…
+          </p>
+        )}
     </div>
   );
 }

@@ -142,7 +142,7 @@ app.whenReady().then(async () => {
           store,
           root,
           command.kind,
-          command.multiple,
+          command.attachmentSlot,
         );
       }
       case "extract": {

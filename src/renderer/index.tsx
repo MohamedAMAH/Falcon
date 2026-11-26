@@ -169,7 +169,7 @@ function App() {
       if (direction) movingStep.current = true;
       setError("");
       try {
-        await window.falcon.run(command);
+        if ((await window.falcon.run(command)) === false) return false;
         if (direction) {
           const snapshot = await window.falcon.snapshot();
           await animateNavigation(() => {
