@@ -1,0 +1,543 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import type {
+  Detection,
+  Provider,
+  QuotaWindow,
+  SessionResult,
+  Settings,
+  Usage,
+} from "../shared/types.js";
+import { appInfo } from "./app-info.js";
+import { now, type Store } from "./store.js";
+
+type Json = Record<string, unknown>;
+export const unknownUsage: Usage = { input: null, cached: null, output: null };
+const object = (value: unknown): Json =>
+  value && typeof value === "object" ? (value as Json) : {};
+const string = (value: unknown) => (typeof value === "string" ? value : null);
+const number = (value: unknown) => (typeof value === "number" ? value : null);
+
+function subscriptionEnv() {
+  const env = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (
+      /^(?:OPENAI_API_KEY|CODEX_API_KEY|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_.*|ANTHROPIC_BASE_URL|OPENAI_BASE_URL)$/i.test(
+        name,
+      )
+    )
+      delete env[name];
+  }
+  return env;
+}
+
+export function cli(
+  program: string,
+  args: string[],
+  options: { cwd?: string; input?: string; timeout?: number } = {},
+) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>(
+    (resolve, reject) => {
+      const child = spawn(program, args, {
+        cwd: options.cwd,
+        windowsHide: true,
+        env: subscriptionEnv(),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      let size = 0;
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(new Error("The subscription session timed out."));
+      }, options.timeout ?? 300_000);
+      function collect(target: string[], chunk: string) {
+        size += Buffer.byteLength(chunk);
+        if (size > 20_000_000) {
+          child.kill();
+          reject(
+            new Error("The subscription session produced too much output."),
+          );
+          return;
+        }
+        target.push(chunk);
+      }
+      child.stdout
+        .setEncoding("utf8")
+        .on("data", (chunk) => collect(stdout, chunk));
+      child.stderr
+        .setEncoding("utf8")
+        .on("data", (chunk) => collect(stderr, chunk));
+      child.stdin.on("error", () => {});
+      child.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        resolve({ code, stdout: stdout.join(""), stderr: stderr.join("") });
+      });
+      child.stdin.end(options.input ?? "", "utf8");
+    },
+  );
+}
+
+export async function detect(provider: Provider): Promise<Detection> {
+  try {
+    const result = await cli(
+      provider,
+      provider === "codex" ? ["login", "status"] : ["auth", "status"],
+      { timeout: 12_000 },
+    );
+    if (provider === "codex") {
+      const status = result.stdout + result.stderr;
+      if (/using ChatGPT/i.test(status))
+        return {
+          installed: true,
+          signIn: "subscription",
+          detail: "Signed in with ChatGPT",
+        };
+      if (/api key|access token|agent identity/i.test(status))
+        return {
+          installed: true,
+          signIn: "other",
+          detail: "Switch to a ChatGPT subscription in Codex",
+        };
+      if (/not logged|not signed/i.test(status))
+        return {
+          installed: true,
+          signIn: "signed-out",
+          detail: "Sign in with codex login",
+        };
+    } else {
+      const status = object(JSON.parse(result.stdout));
+      if (status.loggedIn === true && status.authMethod === "claude.ai")
+        return {
+          installed: true,
+          signIn: "subscription",
+          detail: "Signed in with Claude",
+        };
+      if (status.loggedIn === true)
+        return {
+          installed: true,
+          signIn: "other",
+          detail: "Switch to a Claude subscription in Claude Code",
+        };
+      if (status.loggedIn === false)
+        return {
+          installed: true,
+          signIn: "signed-out",
+          detail: "Sign in with claude auth login",
+        };
+    }
+    return {
+      installed: true,
+      signIn: "unknown",
+      detail: "Sign-in status unavailable",
+    };
+  } catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    return {
+      installed: !missing,
+      signIn: "unknown",
+      detail: missing
+        ? "Command not found on the system path"
+        : "Sign-in status unavailable",
+    };
+  }
+}
+
+function codexRequest(method: string, params?: Json): Promise<Json | null> {
+  return new Promise((resolve) => {
+    const child = spawn("codex", ["app-server", "--listen", "stdio://"], {
+      env: subscriptionEnv(),
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    const reader = createInterface({ input: child.stdout });
+    const send = (data: Json) => child.stdin.write(JSON.stringify(data) + "\n");
+    let done = false;
+    const finish = (result: Json | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      reader.close();
+      child.kill();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(null), 12_000);
+    child.stdin.on("error", () => finish(null));
+    child.on("error", () => finish(null));
+    child.on("close", () => finish(null));
+    reader.on("line", (line) => {
+      try {
+        const event = object(JSON.parse(line));
+        if (event.id === 1) {
+          if (event.error) return finish(null);
+          send({ method: "initialized" });
+          send({ id: 2, method, params });
+        }
+        if (event.id === 2) {
+          if (event.error) return finish(null);
+          finish(object(event.result));
+        }
+      } catch {
+        /* The protocol may emit non-JSON diagnostics. */
+      }
+    });
+    send({
+      id: 1,
+      method: "initialize",
+      params: {
+        clientInfo: {
+          name: "falcon_desktop",
+          title: appInfo.productName,
+          version: appInfo.version,
+        },
+        capabilities: null,
+      },
+    });
+  });
+}
+
+export async function codexQuota(): Promise<QuotaWindow[] | null> {
+  const result = await codexRequest("account/rateLimits/read");
+  if (!result) return null;
+  const byLimit = Object.values(object(result.rateLimitsByLimitId));
+  const buckets = byLimit.length ? byLimit : [result.rateLimits];
+  const windows: QuotaWindow[] = [];
+  for (const bucket of buckets.map(object)) {
+    for (const name of ["primary", "secondary"]) {
+      const window = object(bucket[name]);
+      const usedPercent = number(window.usedPercent);
+      if (usedPercent === null) continue;
+      const reset = number(window.resetsAt);
+      windows.push({
+        label: `${string(bucket.limitName) ?? string(bucket.limitId) ?? "Codex"} · ${window.windowDurationMins ?? name} minutes`,
+        usedPercent,
+        resetsAt: reset === null ? null : new Date(reset * 1000).toISOString(),
+      });
+    }
+  }
+  return windows.length ? windows : null;
+}
+
+export async function detectProvider(provider: Provider): Promise<Detection> {
+  const detection = await detect(provider);
+  if (detection.signIn !== "subscription") return detection;
+  try {
+    if (provider === "codex") {
+      const models = new Map<string, { id: string; label: string }>();
+      const cursors = new Set<string>();
+      let cursor: string | null = null;
+      do {
+        const result = await codexRequest("model/list", {
+          limit: 100,
+          cursor,
+          includeHidden: false,
+        });
+        if (!Array.isArray(result?.data)) return detection;
+        for (const row of result.data.map(object)) {
+          const id = (string(row.model) ?? string(row.id))?.trim();
+          if (id && !row.hidden && !models.has(id))
+            models.set(id, {
+              id,
+              label: string(row.displayName)?.trim() || id,
+            });
+        }
+        cursor = string(result.nextCursor);
+        if (cursor && cursors.has(cursor)) break;
+        if (cursor) cursors.add(cursor);
+      } while (cursor);
+      return { ...detection, models: [...models.values()] };
+    }
+    // Initialize Claude's streaming interface without sending a user message.
+    const reply = await cli(
+      "claude",
+      [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--no-session-persistence",
+        "--settings",
+        '{"hooks":{},"disableAllHooks":true}',
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--tools",
+        "",
+      ],
+      {
+        input:
+          JSON.stringify({
+            type: "control_request",
+            request_id: "falcon-models",
+            request: { subtype: "initialize" },
+          }) + "\n",
+        timeout: 12_000,
+      },
+    );
+    for (const line of reply.stdout.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let event: Json;
+      try {
+        event = object(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      const response = object(event.response);
+      const rows = object(response.response).models;
+      if (
+        event.type !== "control_response" ||
+        response.request_id !== "falcon-models" ||
+        !Array.isArray(rows)
+      )
+        continue;
+      const models = new Map<string, { id: string; label: string }>();
+      for (const row of rows.map(object)) {
+        const id = string(row.value)?.trim();
+        if (!id || id === "default" || models.has(id)) continue;
+        models.set(id, { id, label: string(row.displayName)?.trim() || id });
+      }
+      return { ...detection, models: [...models.values()] };
+    }
+  } catch {
+    // Keep the subscription status even when its model list cannot be loaded.
+  }
+  return detection;
+}
+
+export class ModelFailure extends Error {
+  constructor(
+    message: string,
+    public readonly result: SessionResult,
+    public readonly rateLimited: boolean,
+  ) {
+    super(message);
+  }
+}
+
+export async function subscription(
+  settings: Pick<Settings, "provider" | "models">,
+  prompt: string,
+  schema: Json,
+): Promise<SessionResult> {
+  const { provider } = settings;
+  const auth = await detect(provider);
+  if (auth.signIn !== "subscription") throw new Error(auth.detail);
+  const cwd = await mkdtemp(join(tmpdir(), "falcon-session-"));
+  try {
+    const model = settings.models[provider];
+    const modelArgs = model ? ["--model", model] : [];
+    const schemaFile = join(cwd, "response.json");
+    const outputFile = join(cwd, "result.json");
+    await writeFile(schemaFile, JSON.stringify(schema));
+    const args =
+      provider === "codex"
+        ? [
+            "--ask-for-approval",
+            "never",
+            "exec",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--ephemeral",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+            "--disable",
+            "shell_tool",
+            "-c",
+            'web_search="disabled"',
+            "--json",
+            "--output-schema",
+            schemaFile,
+            "--output-last-message",
+            outputFile,
+            ...modelArgs,
+            "-",
+          ]
+        : [
+            "-p",
+            "--no-session-persistence",
+            "--settings",
+            '{"hooks":{},"disableAllHooks":true}',
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--mcp-config",
+            '{"mcpServers":{}}',
+            "--tools",
+            "",
+            "--output-format",
+            "json",
+            "--json-schema",
+            JSON.stringify(schema),
+            ...modelArgs,
+          ];
+    const data = await cli(provider, args, { cwd, input: prompt });
+    const result: SessionResult = {
+      id: null,
+      model: model || null,
+      usage: { ...unknownUsage },
+      output: "",
+    };
+    if (provider === "codex") {
+      for (const line of data.stdout.split(/\r?\n/)) {
+        let event: Json;
+        try {
+          event = object(JSON.parse(line));
+        } catch {
+          continue;
+        }
+        if (event.type === "thread.started")
+          result.id = string(event.thread_id);
+        if (
+          event.type === "item.completed" &&
+          object(event.item).type === "agent_message"
+        )
+          result.output = string(object(event.item).text) ?? result.output;
+        if (event.type === "turn.completed") {
+          const usage = object(event.usage);
+          result.usage = {
+            input: number(usage.input_tokens),
+            cached: number(usage.cached_input_tokens),
+            output: number(usage.output_tokens),
+          };
+        }
+      }
+      result.model ??= /^model:\s*(\S+)/im.exec(data.stderr)?.[1] ?? null;
+      result.output =
+        (await readFile(outputFile, "utf8").catch(() => "")).trim() ||
+        result.output;
+    } else {
+      let event: Json = {};
+      try {
+        event = object(JSON.parse(data.stdout));
+      } catch {
+        /* Missing structured output. */
+      }
+      const usage = object(event.usage);
+      result.id = string(event.session_id);
+      result.model ??= Object.keys(object(event.modelUsage))[0] ?? null;
+      result.usage = {
+        input: number(usage.input_tokens),
+        cached: number(usage.cache_read_input_tokens),
+        output: number(usage.output_tokens),
+      };
+      result.output = event.structured_output
+        ? JSON.stringify(event.structured_output)
+        : (string(event.result) ?? "");
+    }
+    if (data.code !== 0) {
+      const diagnostic = data.stdout + data.stderr;
+      const rateLimited =
+        /usage limit|rate.limit|hit your limit|quota exceeded|too many requests/i.test(
+          diagnostic,
+        );
+      const oversize =
+        /context.*(?:length|window|exceed)|too many tokens/i.test(diagnostic);
+      const startup = diagnostic.match(
+        /(?:failed to (?:start|initialize)[^\r\n]{0,110}|windows sandbox[^\r\n]{0,110}|unexpected argument[^\r\n]{0,90})/i,
+      )?.[0];
+      throw new ModelFailure(
+        rateLimited
+          ? "The subscription reached a usage limit."
+          : oversize
+            ? "The model context cannot fit this posting."
+            : startup ||
+              `The subscription session failed (exit ${data.code ?? "unknown"}).`,
+        result,
+        rateLimited,
+      );
+    }
+    return result;
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+export type SessionRunner = typeof subscription;
+export async function requestModel<T>(
+  store: Store,
+  settings: Settings,
+  task: string,
+  jobId: number | null,
+  prompt: string,
+  schema: Json,
+  validate: (value: unknown) => T,
+  runner: SessionRunner = subscription,
+): Promise<T> {
+  if (prompt.length > settings.contextChars)
+    throw new Error(
+      "This complete request exceeds the selected model's configured capacity.",
+    );
+  for (const attempt of [1, 2]) {
+    let session: SessionResult | undefined;
+    const record = (outcome: string) =>
+      store.addSession({
+        task,
+        provider: settings.provider,
+        jobId,
+        model: session?.model ?? (settings.models[settings.provider] || null),
+        attempt,
+        sessionId: session?.id ?? null,
+        usage: session?.usage ?? unknownUsage,
+        outcome,
+        at: now(),
+      });
+    try {
+      session = await runner(
+        settings,
+        attempt === 1
+          ? prompt
+          : prompt +
+              "\nA prior response did not match the schema. Return valid JSON and satisfy every stated validation rule.",
+        schema,
+      );
+    } catch (error) {
+      if (error instanceof ModelFailure) session = error.result;
+      record("Session failed");
+      if (error instanceof ModelFailure && error.rateLimited) {
+        const windows =
+          settings.provider === "codex" ? await codexQuota() : null;
+        const exhausted =
+          windows?.filter(
+            (window) =>
+              window.usedPercent >= 100 &&
+              window.resetsAt &&
+              Date.parse(window.resetsAt) > Date.now(),
+          ) ?? [];
+        const next =
+          exhausted
+            .map((window) => window.resetsAt!)
+            .sort()
+            .at(-1) ?? new Date(Date.now() + 15 * 60_000).toISOString();
+        const existing = store.get(
+          "providerPause",
+          {} as Partial<Record<Provider, string>>,
+        );
+        store.set("providerPause", { ...existing, [settings.provider]: next });
+        if (windows) store.set("quota", windows);
+      }
+      throw error;
+    }
+    try {
+      const validated = validate(JSON.parse(session.output));
+      record("Accepted");
+      return validated;
+    } catch {
+      record("Malformed output");
+    }
+  }
+  throw new Error(
+    "The subscription returned an invalid result twice. Review this item or retry it from Activity.",
+  );
+}
