@@ -32,7 +32,10 @@ app.whenReady().then(async () => {
   const root = join(app.getPath("userData"), "setup-preview-workspace");
   await mkdir(root, { recursive: true });
   const { Store } = await import("../dist/desktop/main/store.js");
+  const { AttachmentDrafts } =
+    await import("../dist/desktop/main/attachment-drafts.js");
   const store = new Store(join(root, "falcon.sqlite"));
+  const attachmentDrafts = new AttachmentDrafts();
   let providers = {};
   const window = new BrowserWindow({
     title: "Falcon setup preview",
@@ -100,7 +103,11 @@ app.whenReady().then(async () => {
         return shell.openExternal(BROWSEROS_DOWNLOAD_URL);
       }
       case "document-snapshot":
-        return { settings: store.settings(), documents: store.documents() };
+        return {
+          settings: store.settings(),
+          documents: store.documents(),
+          stagedAttachments: attachmentDrafts.snapshot(),
+        };
       case "settings": {
         const { provider, models, applyingModels } = command.patch;
         const current = store.settings();
@@ -137,13 +144,24 @@ app.whenReady().then(async () => {
       case "import": {
         const { chooseDocuments } =
           await import("../dist/desktop/main/document-dialog.js");
-        return chooseDocuments(
-          window,
-          store,
-          root,
-          command.kind,
-          command.attachmentSlot,
-        );
+        return chooseDocuments(window, store, root, command.kind);
+      }
+      case "stage-attachment":
+        return attachmentDrafts.pick(window, command.id);
+      case "open-staged-attachment":
+        return attachmentDrafts.open(command.id);
+      case "discard-staged-attachments":
+        return attachmentDrafts.discard(command.ids);
+      case "finish-documents": {
+        const { cvSetupIssue } =
+          await import("../dist/desktop/shared/setup-cv.js");
+        return attachmentDrafts.save(store, root, command.changes, () => {
+          const issue = cvSetupIssue(
+            store.documents(),
+            store.settings().profile,
+          );
+          if (issue) throw new Error(issue);
+        });
       }
       case "extract": {
         const { extractResume } =

@@ -444,6 +444,12 @@ export class Store {
   saveDocument(value: DocumentRecord) {
     this.run("INSERT INTO documents VALUES (?,?)", value.id, encode(value));
   }
+  updateDocument(value: DocumentRecord) {
+    this.run("UPDATE documents SET data=? WHERE id=?", encode(value), value.id);
+  }
+  removeDocument(id: string) {
+    this.run("DELETE FROM documents WHERE id=?", id);
+  }
   connections() {
     return this.rows("SELECT data FROM connections ORDER BY rowid").map((row) =>
       decode<Connection>(row.data),

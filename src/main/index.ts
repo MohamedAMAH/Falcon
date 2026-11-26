@@ -44,6 +44,7 @@ import {
   translateResume,
 } from "./documents.js";
 import { chooseDocuments } from "./document-dialog.js";
+import { AttachmentDrafts } from "./attachment-drafts.js";
 import { cvSetupIssue } from "../shared/setup-cv.js";
 import {
   addBusinessDays,
@@ -80,6 +81,7 @@ let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 let store: Store;
+const attachmentDrafts = new AttachmentDrafts();
 let fixture: Awaited<ReturnType<typeof loadTestFixture>> | undefined;
 let engine: Engine;
 let root: string;
@@ -300,14 +302,15 @@ function settingsPatch(patch: Partial<Settings>) {
       updated.profile = { ...updated.profile, updatedAt: now() };
   }
   store.set("settings", updated);
-  engine.tick();
 }
 
 async function run(command: Command) {
   if (!window) return;
   switch (command.type) {
     case "settings":
-      return settingsPatch(command.patch);
+      settingsPatch(command.patch);
+      engine.tick();
+      return;
     case "detect":
       return detectConnections();
     case "provider-install": {
@@ -347,13 +350,25 @@ async function run(command: Command) {
       return;
     }
     case "import":
-      return chooseDocuments(
-        window,
-        store,
-        root,
-        command.kind,
-        command.attachmentSlot,
-      );
+      return chooseDocuments(window, store, root, command.kind);
+    case "stage-attachment":
+      if (store.settings().step !== 2)
+        throw new Error(
+          "Choose additional documents during the Documents step.",
+        );
+      return attachmentDrafts.pick(window, command.id);
+    case "open-staged-attachment":
+      return attachmentDrafts.open(command.id);
+    case "discard-staged-attachments":
+      return attachmentDrafts.discard(command.ids);
+    case "finish-documents":
+      await attachmentDrafts.save(store, root, command.changes, () => {
+        if (store.settings().step !== 2)
+          throw new Error("Return to the Documents step before saving.");
+        settingsPatch({ step: 3 });
+      });
+      engine.tick();
+      return;
     case "extract":
       return extractResume(
         store,
@@ -636,11 +651,14 @@ async function initialize() {
   };
   ipcMain.handle("falcon:snapshot", (event) => {
     requireMainFrame(event);
-    return engine.snapshot(
-      dueReminders(store.applications(), store.settings().holidayRegion).map(
-        (item) => item.jobId,
+    return {
+      ...engine.snapshot(
+        dueReminders(store.applications(), store.settings().holidayRegion).map(
+          (item) => item.jobId,
+        ),
       ),
-    );
+      stagedAttachments: attachmentDrafts.snapshot(),
+    };
   });
   ipcMain.handle("falcon:run", (event, command: Command) => {
     requireMainFrame(event);

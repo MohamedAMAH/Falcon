@@ -287,6 +287,21 @@ export interface DocumentRecord {
   attachmentSlot?: string;
 }
 
+export interface AttachmentChoice {
+  id: string;
+  kind: DocumentKind;
+}
+
+export interface AttachmentChanges {
+  rows: AttachmentChoice[];
+  removed: string[];
+}
+
+export interface StagedAttachment {
+  id: string;
+  filename: string;
+}
+
 export interface Connection {
   id: string;
   kind: "gmail" | "apify" | "site";
@@ -303,6 +318,7 @@ export interface Snapshot {
   paused: Record<Lane, boolean>;
   providerPause: string | null;
   documents: DocumentRecord[];
+  stagedAttachments?: StagedAttachment[];
   connections: Connection[];
   providers: Partial<Record<Provider, Detection>>;
   browser: BrowserStatus | null;
@@ -323,7 +339,11 @@ export type Command =
   | { type: "recheck" }
   | { type: "pause"; lane: Lane; paused: boolean }
   | { type: "decision"; id: number; verdict: Verdict }
-  | { type: "import"; kind: DocumentRecord["kind"]; attachmentSlot?: string }
+  | { type: "import"; kind: DocumentRecord["kind"] }
+  | { type: "stage-attachment"; id: string }
+  | { type: "open-staged-attachment"; id: string }
+  | { type: "discard-staged-attachments"; ids: string[] }
+  | { type: "finish-documents"; changes: AttachmentChanges }
   | { type: "extract"; id?: string; language?: Language }
   | { type: "refresh-cv-format" }
   | { type: "translate" }

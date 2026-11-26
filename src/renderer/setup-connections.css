@@ -227,13 +227,22 @@ textarea.bullets {
   background: var(--card);
   color: var(--moss);
 }
-.sp-attachments .sp-add-document {
-  justify-self: start;
+.sp-attachment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sp-remove-document {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  min-height: 40px;
+  border-radius: 10px;
 }
 
 .sp-upload-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto auto;
   align-items: end;
   gap: 8px;
 }
@@ -275,11 +284,14 @@ button.sp-upload-filename:hover {
 }
 @media (max-width: 650px) {
   .sp-upload-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
   }
   .sp-upload-row .sp-primary {
-    grid-column: 1 / -1;
+    grid-column: 1 / 3;
     justify-self: end;
+  }
+  .sp-upload-row .sp-remove-document {
+    grid-column: 3;
   }
 }
 

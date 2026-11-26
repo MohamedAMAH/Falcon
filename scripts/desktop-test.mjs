@@ -452,9 +452,15 @@ try {
   await button(additional, "Upload PDF").click();
   await expect(button(additional, "Open sample-cv.pdf")).toBeVisible();
   await expect(button(additional, "Choose another file")).toBeVisible();
+  const pending = await page.evaluate(() => window.falcon.snapshot());
+  assert.equal(pending.documents.filter(({ kind }) => kind !== "cv").length, 0);
+  assert.equal(pending.stagedAttachments[0].filename, "sample-cv.pdf");
   await screenshot(page, "documents-setup");
   await button(page, "Continue").click();
   await heading(page, "Tailoring library");
+  const uploaded = await page.evaluate(() => window.falcon.snapshot());
+  assert.equal(uploaded.documents[0].kind, "recommendation");
+  assert.equal(uploaded.stagedAttachments.length, 0);
   await page.getByRole("spinbutton", { name: "CV page limit" }).fill("2");
   await button(page, "Continue").click();
   await heading(page, "Profile conversation");

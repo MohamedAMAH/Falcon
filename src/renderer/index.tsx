@@ -304,6 +304,9 @@ function App() {
         main={main}
         error={error}
         advance={advance}
+        finishDocuments={async (changes) => {
+          await run({ type: "finish-documents", changes }, "forward");
+        }}
         back={(target) => {
           const patch =
             index > 0 ? { step: target ?? index - 1 } : { setupStarted: false };

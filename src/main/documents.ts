@@ -125,25 +125,28 @@ function validateResume(value: unknown): Extracted {
   return resume;
 }
 
+export async function readDocumentPdf(path: string) {
+  const bytes = await readFile(path);
+  if (bytes.subarray(0, 5).toString() !== "%PDF-")
+    throw new Error("Choose a PDF document.");
+  return bytes;
+}
+
 export async function importDocuments(
   store: Store,
   root: string,
   paths: string[],
   kind: DocumentRecord["kind"],
-  attachmentSlot?: string,
 ) {
   const imported: DocumentRecord[] = [];
   for (const source of paths) {
-    const bytes = await readFile(source);
-    if (bytes.subarray(0, 5).toString() !== "%PDF-")
-      throw new Error("Choose a PDF document.");
+    await readDocumentPdf(source);
     const id = randomUUID();
     const item = {
       id,
       filename: basename(source),
       kind,
       imported: now(),
-      ...(attachmentSlot && { attachmentSlot }),
     };
     const folder = join(root, "originals", id);
     await mkdir(folder, { recursive: true });

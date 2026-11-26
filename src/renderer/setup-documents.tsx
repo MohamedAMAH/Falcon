@@ -1,12 +1,19 @@
-import { useState, type DragEvent } from "react";
-import { FileText, LoaderCircle, Plus, RefreshCw, Upload } from "lucide-react";
-import type { Language, Snapshot } from "../shared/types";
 import {
-  ATTACHMENT_KINDS,
-  currentDocuments,
-  kindLabel,
-  type DocumentKind,
-} from "../shared/documents";
+  useState,
+  type Dispatch,
+  type DragEvent,
+  type SetStateAction,
+} from "react";
+import {
+  FileText,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import type { AttachmentChoice, Language, Snapshot } from "../shared/types";
+import { ATTACHMENT_KINDS, currentDocuments } from "../shared/documents";
 import { Dropdown } from "./dropdown";
 import { MasterEditor } from "./settings";
 import { languageName, type Run } from "./ui";
@@ -16,11 +23,26 @@ const IMPORTING_CV = "Uploading your CV";
 const CHECKING_FORMAT = "Preparing CV review";
 const UPLOADING_ATTACHMENT = "Uploading document";
 
-type AttachmentRow = { id: string; kind: DocumentKind };
-const emptyAttachmentRow = (): AttachmentRow => ({
+const emptyAttachmentRow = (): AttachmentChoice => ({
   id: crypto.randomUUID(),
   kind: "recommendation",
 });
+
+export function initialAttachmentRows({
+  documents,
+  stagedAttachments,
+}: Pick<Snapshot, "documents" | "stagedAttachments">) {
+  const rows = new Map<string, AttachmentChoice>();
+  for (const item of [...documents].reverse()) {
+    if (item.kind === "cv") continue;
+    const id = item.attachmentSlot ?? item.id;
+    rows.set(id, { id, kind: item.kind });
+  }
+  for (const { id } of stagedAttachments ?? []) {
+    if (!rows.has(id)) rows.set(id, { id, kind: "recommendation" });
+  }
+  return rows.size ? [...rows.values()] : [emptyAttachmentRow()];
+}
 
 export function SetupDocuments({
   data,
@@ -28,12 +50,18 @@ export function SetupDocuments({
   dropCv,
   busy,
   setBusy,
+  attachmentRows,
+  setAttachmentRows,
+  removeAttachments,
 }: {
-  data: Pick<Snapshot, "settings" | "documents">;
+  data: Pick<Snapshot, "settings" | "documents" | "stagedAttachments">;
   run: Run;
   dropCv?: (file: File) => Promise<boolean>;
   busy: string;
   setBusy: (value: string) => void;
+  attachmentRows: AttachmentChoice[];
+  setAttachmentRows: Dispatch<SetStateAction<AttachmentChoice[]>>;
+  removeAttachments: (ids: string[]) => void;
 }) {
   const { profile } = data.settings;
   const [cvId, selectCv] = useState<string>();
@@ -45,15 +73,6 @@ export function SetupDocuments({
   const attachments = currentDocuments(data.documents).filter(
     (item) => item.kind !== "cv",
   );
-  const [attachmentRows, setAttachmentRows] = useState<AttachmentRow[]>(() => {
-    const rows = new Map<string, AttachmentRow>();
-    for (const item of [...data.documents].reverse()) {
-      if (item.kind === "cv") continue;
-      const id = item.attachmentSlot ?? item.id;
-      rows.set(id, { id, kind: item.kind });
-    }
-    return rows.size ? [...rows.values()] : [emptyAttachmentRow()];
-  });
   const [uploadingRow, setUploadingRow] = useState<string>();
   const cvs = data.documents.filter((item) => item.kind === "cv");
   const cv = cvs.find((item) => item.id === cvId) ?? cvs[0];
@@ -139,12 +158,12 @@ export function SetupDocuments({
     setReview(version);
   }
 
-  async function uploadAttachment(row: AttachmentRow) {
+  async function uploadAttachment(id: string) {
     if (busy) return;
-    setUploadingRow(row.id);
+    setUploadingRow(id);
     try {
       await perform(UPLOADING_ATTACHMENT, () =>
-        run({ type: "import", kind: row.kind, attachmentSlot: row.id }),
+        run({ type: "stage-attachment", id }),
       );
     } finally {
       setUploadingRow(undefined);
@@ -375,9 +394,14 @@ export function SetupDocuments({
       >
         <h2>Additional documents</h2>
         {attachmentRows.map((row, index) => {
-          const file = attachments.find(
-            (item) => (item.attachmentSlot ?? item.id) === row.id,
+          const staged = data.stagedAttachments?.find(
+            (item) => item.id === row.id,
           );
+          const file =
+            staged ??
+            attachments.find(
+              (item) => (item.attachmentSlot ?? item.id) === row.id,
+            );
           const uploading = uploadingRow === row.id;
           return (
             <div
@@ -388,31 +412,22 @@ export function SetupDocuments({
             >
               <div className="sp-field">
                 <span className="sp-field-label">Document type</span>
-                {file ? (
-                  <span
-                    className="sp-upload-filename"
-                    title={kindLabel(file.kind)}
-                  >
-                    <span>{kindLabel(file.kind)}</span>
-                  </span>
-                ) : (
-                  <Dropdown
-                    appearance="setup"
-                    label="Document type"
-                    value={row.kind}
-                    options={ATTACHMENT_KINDS.map((option) => ({
-                      ...option,
-                      disabled: uploading,
-                    }))}
-                    onChange={(kind) =>
-                      setAttachmentRows((rows) =>
-                        rows.map((entry) =>
-                          entry.id === row.id ? { ...entry, kind } : entry,
-                        ),
-                      )
-                    }
-                  />
-                )}
+                <Dropdown
+                  appearance="setup"
+                  label="Document type"
+                  value={row.kind}
+                  options={ATTACHMENT_KINDS.map((option) => ({
+                    ...option,
+                    disabled: !!busy,
+                  }))}
+                  onChange={(kind) =>
+                    setAttachmentRows((rows) =>
+                      rows.map((entry) =>
+                        entry.id === row.id ? { ...entry, kind } : entry,
+                      ),
+                    )
+                  }
+                />
               </div>
               <div className="sp-field">
                 <span className="sp-field-label">File</span>
@@ -423,7 +438,14 @@ export function SetupDocuments({
                       className="sp-upload-filename"
                       aria-label={`Open ${file.filename}`}
                       title={file.filename}
-                      onClick={() => openOriginal(file.id)}
+                      onClick={() =>
+                        staged
+                          ? void run({
+                              type: "open-staged-attachment",
+                              id: row.id,
+                            })
+                          : openOriginal(file.id)
+                      }
                     >
                       <FileText size={16} aria-hidden="true" />
                       <span>{file.filename}</span>
@@ -439,7 +461,7 @@ export function SetupDocuments({
                 type="button"
                 className="sp-primary sp-small"
                 disabled={!!busy}
-                onClick={() => void uploadAttachment(row)}
+                onClick={() => void uploadAttachment(row.id)}
               >
                 {uploading ? (
                   <LoaderCircle
@@ -456,19 +478,44 @@ export function SetupDocuments({
                     ? "Choose another file"
                     : "Upload PDF"}
               </button>
+              <button
+                type="button"
+                className="sp-ghost sp-remove-document"
+                aria-label={`Delete additional document ${index + 1}`}
+                title="Delete document"
+                disabled={!!busy}
+                onClick={() => removeAttachments([row.id])}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
             </div>
           );
         })}
-        <button
-          type="button"
-          className="sp-ghost sp-compact-action sp-add-document"
-          onClick={() => {
-            const row = emptyAttachmentRow();
-            setAttachmentRows((rows) => [...rows, row]);
-          }}
-        >
-          <Plus size={13} aria-hidden="true" /> Add document
-        </button>
+        <div className="sp-attachment-actions">
+          <button
+            type="button"
+            className="sp-ghost sp-compact-action"
+            disabled={!!busy}
+            onClick={() => {
+              const row = emptyAttachmentRow();
+              setAttachmentRows((rows) => [...rows, row]);
+            }}
+          >
+            <Plus size={13} aria-hidden="true" /> Add document
+          </button>
+          {attachmentRows.length > 1 && (
+            <button
+              type="button"
+              className="sp-ghost sp-compact-action"
+              disabled={!!busy}
+              onClick={() =>
+                removeAttachments(attachmentRows.map(({ id }) => id))
+              }
+            >
+              <Trash2 size={13} aria-hidden="true" /> Delete all
+            </button>
+          )}
+        </div>
         <small>
           Falcon attaches these when its necessary or when an employer asks for
           that kind of document.

@@ -11,13 +11,14 @@ import {
 import logo from "../../assets/falcon.svg";
 import { modelDefaults } from "../main/defaults";
 import type {
+  AttachmentChanges,
   BrowserStatus,
   Detection,
   Settings,
   Snapshot,
 } from "../shared/types";
 import { Dropdown } from "./dropdown";
-import { SetupDocuments } from "./setup-documents";
+import { initialAttachmentRows, SetupDocuments } from "./setup-documents";
 import { cvSetupIssue } from "../shared/setup-cv";
 import type { Run } from "./ui";
 
@@ -212,9 +213,13 @@ export function ConnectionSetup({
   content,
   headerAction,
   advance,
+  finishDocuments,
   back,
 }: {
-  data: Pick<Snapshot, "settings" | "providers" | "browser" | "documents">;
+  data: Pick<
+    Snapshot,
+    "settings" | "providers" | "browser" | "documents" | "stagedAttachments"
+  >;
   run: Run;
   dropCv?: (file: File) => Promise<boolean>;
   error: string;
@@ -223,12 +228,17 @@ export function ConnectionSetup({
   content?: Ref<HTMLDivElement>;
   headerAction?: ReactNode;
   advance: (patch?: Partial<Settings>) => Promise<void>;
+  finishDocuments: (changes: AttachmentChanges) => Promise<void>;
   back: (target?: number) => void;
 }) {
   const [draft, setDraft] = useState(data.settings);
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [documentBusy, setDocumentBusy] = useState("");
+  const [attachmentRows, setAttachmentRows] = useState(() =>
+    initialAttachmentRows(data),
+  );
+  const [removedAttachments, setRemovedAttachments] = useState<string[]>([]);
   const hints = useId();
   const browser = data.settings.step === 1;
   const documents = data.settings.step === 2;
@@ -276,7 +286,12 @@ export function ConnectionSetup({
     if (saving || blocked) return;
     setSaving(true);
     try {
-      if (browser || documents) await advance();
+      if (documents)
+        await finishDocuments({
+          rows: attachmentRows,
+          removed: removedAttachments,
+        });
+      else if (browser) await advance();
       else
         await advance({
           provider,
@@ -392,8 +407,17 @@ export function ConnectionSetup({
                 data={data}
                 run={run}
                 dropCv={dropCv}
-                busy={documentBusy}
+                busy={saving ? "Saving documents" : documentBusy}
                 setBusy={setDocumentBusy}
+                attachmentRows={attachmentRows}
+                setAttachmentRows={setAttachmentRows}
+                removeAttachments={(ids) => {
+                  setAttachmentRows((rows) =>
+                    rows.filter(({ id }) => !ids.includes(id)),
+                  );
+                  setRemovedAttachments((previous) => [...previous, ...ids]);
+                  void run({ type: "discard-staged-attachments", ids });
+                }}
               />
             ) : browser ? (
               <BrowserStatusView

@@ -27,7 +27,9 @@ declare global {
       run(command: { type: "detect-browser" }): Promise<Snapshot["browser"]>;
       run(command: {
         type: "document-snapshot";
-      }): Promise<Pick<Snapshot, "settings" | "documents">>;
+      }): Promise<
+        Pick<Snapshot, "settings" | "documents" | "stagedAttachments">
+      >;
       run(
         command: Extract<
           Command,
@@ -37,6 +39,10 @@ declare global {
               | "browser-download"
               | "settings"
               | "import"
+              | "stage-attachment"
+              | "open-staged-attachment"
+              | "discard-staged-attachments"
+              | "finish-documents"
               | "extract"
               | "refresh-cv-format"
               | "translate"
@@ -73,6 +79,8 @@ export function SetupPreview() {
   const [providers, setProviders] = useState<Snapshot["providers"]>({});
   const [browser, setBrowser] = useState<Snapshot["browser"]>(null);
   const [documents, setDocuments] = useState<Snapshot["documents"]>([]);
+  const [stagedAttachments, setStagedAttachments] =
+    useState<Snapshot["stagedAttachments"]>();
   const [error, setError] = useState("");
 
   const refreshDocuments = useCallback(async () => {
@@ -82,6 +90,7 @@ export function SetupPreview() {
     if (snapshot) {
       setSettings(snapshot.settings);
       setDocuments(snapshot.documents);
+      setStagedAttachments(snapshot.stagedAttachments);
     }
   }, []);
 
@@ -114,10 +123,14 @@ export function SetupPreview() {
           case "provider-install":
           case "browser-download":
           case "open-file":
+          case "open-staged-attachment":
             await device.run(command);
             return true;
           case "settings":
           case "import":
+          case "stage-attachment":
+          case "discard-staged-attachments":
+          case "finish-documents":
           case "extract":
           case "refresh-cv-format":
           case "translate":
@@ -241,6 +254,7 @@ export function SetupPreview() {
           providers,
           browser,
           documents,
+          stagedAttachments,
         }}
         steps={stepNames}
         error={connectionError}
@@ -264,6 +278,10 @@ export function SetupPreview() {
         advance={async (patch) => {
           if (patch && !(await run({ type: "settings", patch }))) return;
           await go(step + 1);
+        }}
+        finishDocuments={async (changes) => {
+          if (await run({ type: "finish-documents", changes }))
+            await go(step + 1);
         }}
       />
     );
