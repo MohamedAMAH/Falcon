@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "rootDir": "src",
+    "outDir": "dist/desktop",
+    "lib": ["ES2023", "DOM"],
+    "strict": true,
+    "skipLibCheck": true
+  },
+  "include": ["src/main", "src/shared"]
+}
