@@ -1,0 +1,500 @@
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type {
+  Application,
+  Connection,
+  Decision,
+  DocumentRecord,
+  Draft,
+  Job,
+  Lane,
+  Posting,
+  Preferences,
+  QueueItem,
+  SearchRun,
+  SessionLog,
+  Settings,
+  SourceResult,
+} from "../shared/types.js";
+import { defaultSettings } from "./defaults.js";
+import { normalizeResume, normalizeSections } from "../shared/resume.js";
+
+const encode = JSON.stringify;
+const decode = <T>(value: unknown): T => JSON.parse(String(value)) as T;
+export const now = () => new Date().toISOString();
+export const lanes: Lane[] = ["sorting", "tailoring", "applying"];
+const slug = (value: string) =>
+  value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "");
+export const folderName = (job: Pick<Job, "company" | "title" | "id">) =>
+  `${slug(job.company + " " + job.title).slice(0, 90) || "job"}-${job.id}`;
+
+export function canonicalRoute(raw: string) {
+  const url = new URL(raw);
+  if (
+    !["https:", "http:"].includes(url.protocol) ||
+    url.username ||
+    url.password
+  )
+    throw new Error("A public posting URL is required.");
+  url.hash = "";
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^utm_|^(ref|source|trackingId|trk|gh_src|fbclid|gclid)$/i.test(key))
+      url.searchParams.delete(key);
+  }
+  url.searchParams.sort();
+  url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+  return url.href;
+}
+
+export class Store {
+  readonly db: DatabaseSync;
+  constructor(filename: string) {
+    this.db = new DatabaseSync(filename);
+    this.db.exec(`
+      PRAGMA journal_mode=WAL;
+      PRAGMA foreign_keys=ON;
+      PRAGMA busy_timeout=5000;
+      CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY, posted TEXT, first_seen TEXT NOT NULL, route TEXT, fingerprint TEXT NOT NULL, data TEXT NOT NULL, decision TEXT, review TEXT);
+      CREATE INDEX IF NOT EXISTS jobs_route ON jobs(route);
+      CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint);
+      CREATE TABLE IF NOT EXISTS origins (source TEXT NOT NULL, external_id TEXT NOT NULL, job_id INTEGER NOT NULL REFERENCES jobs(id), data TEXT NOT NULL, PRIMARY KEY(source, external_id));
+      CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, lane TEXT NOT NULL, job_id INTEGER NOT NULL REFERENCES jobs(id), state TEXT NOT NULL, payload TEXT NOT NULL, message TEXT NOT NULL, available_at TEXT NOT NULL);
+      CREATE UNIQUE INDEX IF NOT EXISTS task_active ON tasks(lane,job_id) WHERE state IN ('queued','running','waiting');
+      CREATE TABLE IF NOT EXISTS drafts (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id), task_id INTEGER UNIQUE, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS applications (job_id INTEGER PRIMARY KEY REFERENCES jobs(id), route TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, data TEXT NOT NULL, secret BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, message TEXT NOT NULL, error INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS searches (id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT, criteria TEXT NOT NULL, results TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS mailbox_seen (account TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY(account,message_id));
+    `);
+    if (this.row("PRAGMA user_version")?.user_version === 0) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const step = [0, 1, 6, 7, 8, 9][settings.step] ?? 0;
+          this.set("settings", { ...settings, step });
+        }
+        const browser = this.get<boolean | null>("browser", null);
+        if (typeof browser === "boolean")
+          this.set("browser", browser ? "ready" : "not-detected");
+        this.db.exec("PRAGMA user_version=1");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 1) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings && !settings.applyingModels) {
+          const { models } = defaultSettings;
+          this.set("settings", {
+            ...settings,
+            models:
+              settings.step === 0
+                ? models
+                : {
+                    codex: settings.models.codex || models.codex,
+                    claude: settings.models.claude || models.claude,
+                  },
+            applyingModels: defaultSettings.applyingModels,
+          });
+        }
+        this.db.exec("PRAGMA user_version=2");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 2) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (
+          settings?.step === 0 &&
+          settings.models.claude === "sonnet" &&
+          settings.applyingModels.claude === "opus"
+        ) {
+          this.set("settings", {
+            ...settings,
+            models: {
+              ...settings.models,
+              claude: defaultSettings.models.claude,
+            },
+            applyingModels: {
+              ...settings.applyingModels,
+              claude: defaultSettings.applyingModels.claude,
+            },
+          });
+        }
+        this.db.exec("PRAGMA user_version=3");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 3) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings && settings.setupStarted === undefined)
+          this.set("settings", { ...settings, setupStarted: true });
+        this.db.exec("PRAGMA user_version=4");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 4) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const { profile } = settings;
+          const masters = Object.fromEntries(
+            Object.entries(profile.masters).map(([language, resume]) => [
+              language,
+              resume && normalizeResume(resume),
+            ]),
+          );
+          this.set("settings", {
+            ...settings,
+            profile: {
+              ...profile,
+              masters,
+              library: normalizeSections(profile.library),
+            },
+          });
+        }
+        this.db.exec("PRAGMA user_version=5");
+      });
+    }
+  }
+  atomic<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+  run(sql: string, ...args: SQLInputValue[]) {
+    return this.db.prepare(sql).run(...args);
+  }
+  rows(sql: string, ...args: SQLInputValue[]) {
+    return this.db.prepare(sql).all(...args);
+  }
+  row(sql: string, ...args: SQLInputValue[]) {
+    return this.db.prepare(sql).get(...args);
+  }
+  get<T>(key: string, fallback: T): T {
+    const row = this.row("SELECT value FROM kv WHERE key=?", key);
+    return row ? decode<T>(row.value) : fallback;
+  }
+  set(key: string, value: unknown) {
+    this.run(
+      "INSERT INTO kv VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      key,
+      encode(value),
+    );
+  }
+  settings() {
+    return this.get<Settings>("settings", defaultSettings);
+  }
+  event(message: string, error = false) {
+    this.run(
+      "INSERT INTO events(at,message,error) VALUES (?,?,?)",
+      now(),
+      message,
+      Number(error),
+    );
+  }
+  activity() {
+    return this.rows(
+      "SELECT at,message,error FROM events ORDER BY id DESC LIMIT 250",
+    ).map((row) => ({
+      at: String(row.at),
+      message: String(row.message),
+      error: Boolean(row.error),
+    }));
+  }
+  addSession(log: SessionLog) {
+    this.run("INSERT INTO sessions(data) VALUES (?)", encode(log));
+  }
+  sessions() {
+    return this.rows("SELECT data FROM sessions ORDER BY id DESC").map((row) =>
+      decode<SessionLog>(row.data),
+    );
+  }
+  ingest(posting: Posting) {
+    const route = posting.route ? canonicalRoute(posting.route) : null;
+    const url = canonicalRoute(posting.url);
+    const fingerprint =
+      posting.company && posting.title
+        ? [
+            posting.company,
+            posting.title.replace(/\((?:m[^)]{1,12}|all genders)\)/gi, ""),
+            ...[...posting.places].sort(),
+          ]
+            .map(slug)
+            .join("|")
+        : "";
+    const origin = this.row(
+      "SELECT job_id FROM origins WHERE source=? AND external_id=?",
+      posting.source,
+      posting.externalId,
+    );
+    const duplicate = this.row(
+      "SELECT id FROM jobs WHERE route=? OR (fingerprint=? AND fingerprint<>'') ORDER BY id LIMIT 1",
+      route ?? url,
+      fingerprint,
+    );
+    const id = Number(origin?.job_id ?? duplicate?.id ?? 0);
+    let jobId = id;
+    const normalized = { ...posting, route, url };
+    if (!id) {
+      jobId = Number(
+        this.run(
+          "INSERT INTO jobs(posted,first_seen,route,fingerprint,data) VALUES (?,?,?,?,?)",
+          posting.postedAt,
+          now(),
+          route ?? url,
+          fingerprint,
+          encode(normalized),
+        ).lastInsertRowid,
+      );
+    } else {
+      const current = this.job(id);
+      if (
+        !current.complete ||
+        (current.source === posting.source &&
+          (posting.complete || current.externalId === posting.externalId))
+      ) {
+        this.run(
+          "UPDATE jobs SET posted=COALESCE(?,posted),route=?,data=? WHERE id=?",
+          posting.postedAt,
+          route ?? current.route ?? url,
+          encode({ ...normalized, route: route ?? current.route }),
+        );
+      } else if (!current.route && route) {
+        this.run(
+          "UPDATE jobs SET route=?,data=? WHERE id=?",
+          route,
+          encode({ ...current, route }),
+        );
+      }
+    }
+    this.run(
+      "INSERT INTO origins VALUES (?,?,?,?) ON CONFLICT(source,external_id) DO UPDATE SET data=excluded.data",
+      posting.source,
+      posting.externalId,
+      jobId,
+      encode(normalized),
+    );
+    return { jobId, added: !id };
+  }
+  private readJob(row: Record<string, unknown>): Job {
+    return {
+      ...decode<Posting>(row.data),
+      id: Number(row.id),
+      firstSeen: String(row.first_seen),
+      decision: row.decision ? decode(row.decision) : null,
+      review: row.review ? String(row.review) : null,
+    };
+  }
+  job(id: number) {
+    const row = this.row("SELECT * FROM jobs WHERE id=?", id);
+    if (!row) throw new Error("This job could not be found.");
+    return this.readJob(row);
+  }
+  jobs() {
+    return this.rows(
+      "SELECT * FROM jobs ORDER BY posted DESC NULLS LAST, first_seen DESC, id DESC",
+    ).map((row) => this.readJob(row));
+  }
+  decide(id: number, decision: Decision | null, review: string | null = null) {
+    this.run(
+      "UPDATE jobs SET decision=?,review=? WHERE id=?",
+      decision ? encode(decision) : null,
+      review,
+      id,
+    );
+  }
+  enqueue(lane: Lane, jobId: number, payload: QueueItem["payload"] = {}) {
+    return Boolean(
+      this.run(
+        "INSERT OR IGNORE INTO tasks(lane,job_id,state,payload,message,available_at) VALUES (?,?,'queued',?,'',?)",
+        lane,
+        jobId,
+        encode(payload),
+        now(),
+      ).changes,
+    );
+  }
+  private task(row: Record<string, unknown>): QueueItem {
+    return {
+      id: Number(row.id),
+      lane: row.lane as Lane,
+      jobId: Number(row.job_id),
+      state: row.state as QueueItem["state"],
+      payload: decode(row.payload),
+      message: String(row.message),
+      availableAt: String(row.available_at),
+    };
+  }
+  queues() {
+    return this.rows(
+      "SELECT * FROM tasks WHERE state IN ('running','queued','waiting') OR id IN (SELECT id FROM tasks ORDER BY id DESC LIMIT 300) ORDER BY id DESC",
+    ).map((row) => this.task(row));
+  }
+  claim(lane: Lane, at = now()) {
+    return this.atomic(() => {
+      const row = this.row(
+        "SELECT * FROM tasks WHERE lane=? AND state IN ('queued','waiting') AND available_at<=? ORDER BY id LIMIT 1",
+        lane,
+        at,
+      );
+      if (!row) return null;
+      this.run("UPDATE tasks SET state='running' WHERE id=?", Number(row.id));
+      return this.task({ ...row, state: "running" });
+    });
+  }
+  settle(id: number, state: QueueItem["state"], message = "", at = now()) {
+    this.run(
+      "UPDATE tasks SET state=?,message=?,available_at=? WHERE id=?",
+      state,
+      message,
+      at,
+      id,
+    );
+  }
+  active(lane: Lane, jobId: number) {
+    return Boolean(this.activeTask(lane, jobId));
+  }
+  activeTask(lane: Lane, jobId: number) {
+    const row = this.row(
+      "SELECT * FROM tasks WHERE lane=? AND job_id=? AND state IN ('queued','running','waiting')",
+      lane,
+      jobId,
+    );
+    return row ? this.task(row) : null;
+  }
+  recover() {
+    this.run(
+      "UPDATE tasks SET state='queued',message='Resumed after restart' WHERE state='running'",
+    );
+  }
+  paused(): Record<Lane, boolean> {
+    return this.get("paused", {
+      sorting: false,
+      tailoring: false,
+      applying: false,
+    });
+  }
+  draft(id: number) {
+    const row = this.row("SELECT data FROM drafts WHERE id=?", id);
+    return row ? decode<Draft>(row.data) : null;
+  }
+  drafts() {
+    return this.rows("SELECT data FROM drafts ORDER BY id DESC").map((row) =>
+      decode<Draft>(row.data),
+    );
+  }
+  saveDraft(taskId: number, data: Omit<Draft, "id">) {
+    return this.atomic(() => {
+      const previous = this.row(
+        "SELECT id,data FROM drafts WHERE task_id=?",
+        taskId,
+      );
+      if (previous) return decode<Draft>(previous.data);
+      const id = Number(
+        this.run(
+          "INSERT INTO drafts(job_id,task_id,data) VALUES (?,?,?)",
+          data.jobId,
+          taskId,
+          "{}",
+        ).lastInsertRowid,
+      );
+      const draft = { id, ...data };
+      this.run("UPDATE drafts SET data=? WHERE id=?", encode(draft), id);
+      return draft;
+    });
+  }
+  draftForTask(taskId: number) {
+    const row = this.row("SELECT data FROM drafts WHERE task_id=?", taskId);
+    return row ? decode<Draft>(row.data) : null;
+  }
+  application(id: number) {
+    const row = this.row("SELECT data FROM applications WHERE job_id=?", id);
+    return row ? decode<Application>(row.data) : null;
+  }
+  applications() {
+    return this.rows("SELECT data FROM applications ORDER BY job_id DESC").map(
+      (row) => decode<Application>(row.data),
+    );
+  }
+  saveApplication(value: Application) {
+    this.run(
+      "INSERT INTO applications VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET route=excluded.route,data=excluded.data",
+      value.jobId,
+      value.route,
+      encode(value),
+    );
+  }
+  documents() {
+    return this.rows("SELECT data FROM documents ORDER BY rowid DESC").map(
+      (row) => decode<DocumentRecord>(row.data),
+    );
+  }
+  saveDocument(value: DocumentRecord) {
+    this.run("INSERT INTO documents VALUES (?,?)", value.id, encode(value));
+  }
+  connections() {
+    return this.rows("SELECT data FROM connections ORDER BY rowid").map((row) =>
+      decode<Connection>(row.data),
+    );
+  }
+  saveConnection(value: Connection, secret: Buffer) {
+    this.run(
+      "INSERT INTO connections VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,secret=excluded.secret",
+      value.id,
+      encode(value),
+      secret,
+    );
+  }
+  secret(id: string) {
+    const row = this.row("SELECT secret FROM connections WHERE id=?", id);
+    return row ? Buffer.from(row.secret as Uint8Array) : null;
+  }
+  startSearch(criteria: Preferences, results: SourceResult[]) {
+    return Number(
+      this.run(
+        "INSERT INTO searches(started,criteria,results) VALUES (?,?,?)",
+        now(),
+        encode(criteria),
+        encode(results),
+      ).lastInsertRowid,
+    );
+  }
+  searches() {
+    return this.rows("SELECT * FROM searches ORDER BY id DESC LIMIT 30").map(
+      this.readSearch,
+    );
+  }
+  search(id: number) {
+    const row = this.row("SELECT * FROM searches WHERE id=?", id);
+    return row ? this.readSearch(row) : null;
+  }
+  private readSearch(row: Record<string, unknown>): SearchRun {
+    return {
+      id: Number(row.id),
+      started: String(row.started),
+      finished: row.finished ? String(row.finished) : null,
+      criteria: decode(row.criteria),
+      results: decode(row.results),
+    };
+  }
+  updateSearch(run: SearchRun) {
+    this.run(
+      "UPDATE searches SET finished=?,results=? WHERE id=?",
+      run.finished,
+      encode(run.results),
+      run.id,
+    );
+  }
+}
