@@ -1,0 +1,54 @@
+# Dependencies and generated output
+node_modules/
+dist/
+release/
+test-results/
+coverage/
+playwright-report/
+*.tsbuildinfo
+*.log
+
+# Local tooling and OS files
+.impeccable/
+.playwright-mcp/
+.DS_Store
+Thumbs.db
+
+# Local configuration, databases, and imported documents
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.[pP][dD][fF]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[oO][dD][tT]
+
+# Markdown and images
+*.[mM][dD]
+*.[mM][dD][xX]
+*.[mM][dD][oO][wW][nN]
+*.[mM][aA][rR][kK][dD][oO][wW][nN]
+*.[pP][nN][gG]
+*.[aA][pP][nN][gG]
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[jJ][fF][iI][fF]
+*.[gG][iI][fF]
+*.[wW][eE][bB][pP]
+*.[sS][vV][gG]
+*.[sS][vV][gG][zZ]
+*.[iI][cC][oO]
+*.[iI][cC][nN][sS]
+*.[bB][mM][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[aA][vV][iI][fF]
+*.[hH][eE][iI][cC]
+*.[hH][eE][iI][fF]
+*.[pP][sS][dD]
