@@ -1,0 +1,716 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  safeStorage,
+  shell,
+  Tray,
+  type IpcMainInvokeEvent,
+} from "electron";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  Command,
+  Connection,
+  Detection,
+  Provider,
+  Settings,
+} from "../shared/types.js";
+import {
+  BROWSEROS_DOWNLOAD_URL,
+  ONBOARDING_COMPLETE,
+  PROVIDER_INSTALL_URLS,
+} from "../shared/types.js";
+import { appInfo } from "./app-info.js";
+import { engineRoot, localFiles } from "./paths.js";
+import { Store, folderName, now } from "./store.js";
+import { Engine } from "./engine.js";
+import { codexQuota, detectProvider } from "./subscription.js";
+import { detectBrowser, openApplicationInNeo } from "./browser.js";
+import {
+  extractResume,
+  importDocuments,
+  profileChat,
+  saveMaster,
+  tailor,
+  translateResume,
+} from "./documents.js";
+import { chooseDocuments } from "./document-dialog.js";
+import { cvSetupIssue } from "../shared/setup-cv.js";
+import {
+  addBusinessDays,
+  dateInBerlin,
+  dueReminders,
+  newApplication,
+  prepareApplication,
+  queueApplication,
+} from "./applications.js";
+import { authorizeGmail, gmailMailbox, syncMailbox } from "./mail.js";
+import { publicAddress } from "./sources.js";
+import { loadTestFixture } from "./test-fixture.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const project = resolve(here, "../../..");
+const assets = join(project, "assets");
+const testRoot = process.env.FALCON_TEST_ROOT;
+app.setName(appInfo.productName);
+if (testRoot) {
+  app.setPath("userData", resolve(testRoot));
+} else {
+  const current = app.getPath("userData");
+  const previous = join(app.getPath("appData"), "Falcon Desktop");
+  if (
+    !existsSync(join(engineRoot(current), "falcon.sqlite")) &&
+    existsSync(join(engineRoot(previous), "falcon.sqlite"))
+  ) {
+    app.setPath("userData", previous);
+  }
+}
+app.setAppUserModelId("local.falcon.desktop");
+const primary = app.requestSingleInstanceLock();
+let window: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false;
+let store: Store;
+let fixture: Awaited<ReturnType<typeof loadTestFixture>> | undefined;
+let engine: Engine;
+let root: string;
+let background: ReturnType<typeof setInterval>;
+let maintenanceRunning = false;
+let nextMail = 0;
+let nextQuota = 0;
+
+function present() {
+  if (!window) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+
+function updateTray() {
+  if (!tray) return;
+  const active = store.queues().filter((task) => task.state === "running");
+  const searching = store.searches()[0]?.finished === null;
+  const status = searching
+    ? "Searching for jobs"
+    : active.length
+      ? `${active.length} background ${active.length === 1 ? "task" : "tasks"}`
+      : "Falcon is running";
+  tray.setToolTip(status);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: status, enabled: false },
+      { type: "separator" },
+      { label: "Show Falcon", click: present },
+      { label: "Quit", click: () => app.quit() },
+    ]),
+  );
+}
+
+function encryptionAvailable() {
+  return (
+    safeStorage.isEncryptionAvailable() &&
+    (process.platform !== "linux" ||
+      safeStorage.getSelectedStorageBackend() !== "basic_text")
+  );
+}
+function decrypt(id: string) {
+  const data = store.secret(id);
+  if (!data || !encryptionAvailable()) return null;
+  try {
+    return safeStorage.decryptString(data);
+  } catch {
+    return null;
+  }
+}
+function connect(
+  kind: Connection["kind"],
+  label: string,
+  secret: string,
+  identity?: string,
+) {
+  if (!label.trim() || !secret.trim())
+    throw new Error("Enter a name and credential.");
+  if (!encryptionAvailable())
+    throw new Error("Your operating-system secret store is unavailable.");
+  const id =
+    kind === "apify"
+      ? "apify"
+      : kind +
+        "-" +
+        createHash("sha256")
+          .update(label.toLowerCase() + "\n" + (identity ?? "").toLowerCase())
+          .digest("hex")
+          .slice(0, 24);
+  store.saveConnection(
+    { id, kind, label: label.trim(), identity: identity?.trim() || undefined },
+    safeStorage.encryptString(secret),
+  );
+}
+
+async function checkBrowser() {
+  store.set("browser", await detectBrowser());
+}
+
+let providerCheck: Promise<void[]> | undefined;
+function detectConnections() {
+  return (providerCheck ??= Promise.all(
+    (["codex", "claude"] as const).map(async (provider) => {
+      const checked = await detectProvider(provider);
+      const providers = store.get<Partial<Record<Provider, Detection>>>(
+        "providers",
+        {},
+      );
+      store.set("providers", { ...providers, [provider]: checked });
+      if (provider === "codex" && checked.signIn === "subscription")
+        void codexQuota().then((windows) => store.set("quota", windows));
+    }),
+  ).finally(() => {
+    providerCheck = undefined;
+  }));
+}
+
+async function maintain() {
+  if (maintenanceRunning || quitting) return;
+  maintenanceRunning = true;
+  try {
+    updateTray();
+    const today = dateInBerlin();
+    const reminders = dueReminders(
+      store.applications(),
+      store.settings().holidayRegion,
+      today,
+    ).filter((item) => item.remindedOn !== today);
+    if (reminders.length) {
+      for (const item of reminders)
+        store.saveApplication({ ...item, remindedOn: today });
+      if (Notification.isSupported()) {
+        const notification = new Notification({
+          title: "Application follow-up",
+          body:
+            reminders.length === 1
+              ? `Follow up with ${store.job(reminders[0].jobId).company}.`
+              : `${reminders.length} applications are ready for follow-up.`,
+        });
+        notification.on("click", present);
+        notification.show();
+      }
+    }
+    if (testRoot) return;
+    if (Date.now() >= nextMail) {
+      nextMail = Date.now() + 60 * 60_000;
+      for (const account of store
+        .connections()
+        .filter((item) => item.kind === "gmail")) {
+        try {
+          const secret = decrypt(account.id);
+          if (secret)
+            await syncMailbox(
+              store,
+              root,
+              account.id,
+              await gmailMailbox(secret),
+            );
+        } catch {
+          store.event(
+            "A Gmail inbox could not be checked. Check Connections for the account.",
+            true,
+          );
+        }
+      }
+    }
+    if (Date.now() >= nextQuota) {
+      nextQuota = Date.now() + 5 * 60_000;
+      if (
+        store.get<Record<string, { signIn: string }>>("providers", {}).codex
+          ?.signIn === "subscription"
+      )
+        store.set("quota", await codexQuota());
+    }
+  } finally {
+    maintenanceRunning = false;
+  }
+}
+
+function settingsPatch(patch: Partial<Settings>) {
+  const current = store.settings();
+  const updated = { ...current, ...patch };
+  const providers = store.get<Partial<Record<Provider, Detection>>>(
+    "providers",
+    {},
+  );
+  for (const provider of ["codex", "claude"] as const) {
+    for (const key of ["models", "applyingModels"] as const) {
+      const model = updated[key][provider];
+      if (
+        model !== current[key][provider] &&
+        !providers[provider]?.models?.some((option) => option.id === model)
+      )
+        throw new Error("Choose a model from the subscription’s current list.");
+    }
+  }
+  if (
+    !["codex", "claude"].includes(updated.provider) ||
+    typeof updated.setupStarted !== "boolean" ||
+    !Number.isInteger(updated.step) ||
+    updated.step < 0 ||
+    updated.step > ONBOARDING_COMPLETE ||
+    !Number.isInteger(updated.concurrency) ||
+    updated.concurrency < 1 ||
+    updated.concurrency > 8 ||
+    !Number.isInteger(updated.contextChars) ||
+    updated.contextChars < 1000 ||
+    updated.contextChars > 2_000_000 ||
+    !Number.isInteger(updated.preferences.intervalMinutes) ||
+    updated.preferences.intervalMinutes < 15 ||
+    !Number.isInteger(updated.profile.pageLimit) ||
+    updated.profile.pageLimit < 1 ||
+    updated.profile.pageLimit > 10
+  ) {
+    throw new Error("Check the settings values before saving.");
+  }
+  if (
+    updated.preferences.hoursMin !== null &&
+    updated.preferences.hoursMax !== null &&
+    updated.preferences.hoursMin > updated.preferences.hoursMax
+  )
+    throw new Error("Minimum weekly hours must be at most the maximum.");
+  if (current.step === 2 && updated.step > 2) {
+    const issue = cvSetupIssue(store.documents(), current.profile);
+    if (issue) throw new Error(issue);
+  }
+  if (patch.profile) {
+    const master = (settings: Settings) => ({
+      masters: settings.profile.masters,
+      library: settings.profile.library,
+      rules: settings.profile.rules,
+      corrections: settings.profile.corrections,
+      pageLimit: settings.profile.pageLimit,
+      preferredLanguage: settings.profile.preferredLanguage,
+    });
+    if (JSON.stringify(master(current)) !== JSON.stringify(master(updated)))
+      updated.profile = { ...updated.profile, updatedAt: now() };
+  }
+  store.set("settings", updated);
+  engine.tick();
+}
+
+async function run(command: Command) {
+  if (!window) return;
+  switch (command.type) {
+    case "settings":
+      return settingsPatch(command.patch);
+    case "detect":
+      return detectConnections();
+    case "provider-install": {
+      const { provider } = command;
+      if (provider !== "codex" && provider !== "claude")
+        throw new Error("Unknown subscription provider.");
+      return shell.openExternal(PROVIDER_INSTALL_URLS[provider]);
+    }
+    case "detect-browser":
+      return checkBrowser();
+    case "browser-download":
+      return shell.openExternal(BROWSEROS_DOWNLOAD_URL);
+    case "search":
+      if (store.get("searchPaused", false))
+        throw new Error("Resume sorting to start the search.");
+      void engine
+        .search()
+        .catch((error) =>
+          store.event(
+            error instanceof Error ? error.message : "Search failed.",
+            true,
+          ),
+        );
+      return;
+    case "recheck":
+      return engine.recheck();
+    case "pause":
+      return engine.pause(command.lane, command.paused);
+    case "decision": {
+      const job = store.job(command.id);
+      store.decide(job.id, {
+        verdict: command.verdict,
+        reason: "You changed this decision.",
+        evidence: job.decision?.evidence ?? [],
+        method: "user",
+      });
+      return;
+    }
+    case "import":
+      return chooseDocuments(window, store, root, command.kind);
+    case "extract":
+      return extractResume(
+        store,
+        root,
+        command.id,
+        command.language,
+        fixture?.runner,
+      );
+    case "translate":
+      return translateResume(store, fixture?.runner);
+    case "save-master":
+      return saveMaster(store, command.resume, command.approved);
+    case "chat":
+      return profileChat(store, command.text);
+    case "import-instructions": {
+      const result = await dialog.showOpenDialog(window, {
+        title: "Import old instructions",
+        properties: ["openFile"],
+        filters: [{ name: "Text or Markdown", extensions: ["txt", "md"] }],
+      });
+      if (!result.canceled)
+        await profileChat(store, await readFile(result.filePaths[0], "utf8"));
+      return;
+    }
+    case "tailor": {
+      store.job(command.id);
+      if (
+        !store.enqueue("tailoring", command.id, { comments: command.comments })
+      )
+        throw new Error("This job already has a tailoring task.");
+      engine.tick();
+      return;
+    }
+    case "apply":
+      queueApplication(store, command.id, command.draftId);
+      engine.tick();
+      return;
+    case "record-application": {
+      const job = store.job(command.id);
+      const existing =
+        store.application(job.id) ??
+        newApplication(job.id, job.route ?? job.url, null);
+      if (["rejected", "interview", "submitted"].includes(existing.state))
+        throw new Error("This application is already recorded.");
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(command.submittedAt) ||
+        command.submittedAt > dateInBerlin() ||
+        !Number.isFinite(Date.parse(command.submittedAt))
+      )
+        throw new Error("Choose a valid submission date.");
+      const submittedAt = new Date(
+        command.submittedAt + "T12:00:00Z",
+      ).toISOString();
+      const reference = command.reference.trim() || null;
+      const folder = join(root, "applications", folderName(job));
+      await mkdir(folder, { recursive: true });
+      const actualAnswers = command.actualAnswers?.trim() ?? "";
+      await writeFile(
+        join(folder, "submission-record.json"),
+        JSON.stringify(
+          {
+            submittedAt,
+            reference,
+            route: existing.route,
+            draftId: existing.draftId,
+            recordedAt: now(),
+            actualAnswers,
+          },
+          null,
+          2,
+        ),
+      );
+      store.saveApplication({
+        ...existing,
+        submittedAt,
+        reference,
+        state: "submitted",
+        details: "Submission recorded manually.",
+      });
+      nextMail = 0;
+      return;
+    }
+    case "application-answers": {
+      const item = store.application(command.id);
+      if (
+        !item ||
+        item.state !== "needs-input" ||
+        !item.questions?.length ||
+        !item.draftId
+      )
+        throw new Error("No application questions are waiting on this job.");
+      const answers = { ...item.preparedAnswers };
+      for (const question of item.questions) {
+        const value = command.answers[question.key];
+        if (typeof value === "string" && value.trim())
+          answers[question.key] = value.trim();
+        if (!answers[question.key])
+          throw new Error(
+            `Answer this required question before continuing — ${question.label}`,
+          );
+      }
+      const folder = join(
+        root,
+        "applications",
+        folderName(store.job(command.id)),
+      );
+      await writeFile(
+        join(folder, "prepared-answers.json"),
+        JSON.stringify(answers, null, 2),
+      );
+      store.saveApplication({
+        ...item,
+        preparedAnswers: answers,
+        state: "entry-point",
+        details:
+          "Application answers saved. Open the employer’s form when ready.",
+      });
+      return;
+    }
+    case "application-uncertain": {
+      const item = store.application(command.id);
+      if (item?.state !== "entry-point")
+        throw new Error("The application entry point must be ready.");
+      store.saveApplication({
+        ...item,
+        state: "uncertain",
+        details:
+          "Check the employer portal or wait for a receipt before attempting to submit again.",
+      });
+      nextMail = 0;
+      return;
+    }
+    case "application-receipt": {
+      const item = store.application(command.id);
+      if (!item) throw new Error("Application not found.");
+      const result = await dialog.showOpenDialog(window, {
+        title: "Save an application receipt",
+        properties: ["openFile"],
+        filters: [
+          { name: "Receipts", extensions: ["pdf", "txt", "png", "jpg", "eml"] },
+        ],
+      });
+      if (result.canceled) return;
+      const source = result.filePaths[0];
+      const extension = extname(source).toLowerCase();
+      if (![".pdf", ".txt", ".png", ".jpg", ".eml"].includes(extension))
+        throw new Error("Choose a supported receipt file.");
+      const folder = join(
+        root,
+        "applications",
+        folderName(store.job(command.id)),
+      );
+      await mkdir(folder, { recursive: true });
+      await copyFile(source, join(folder, `receipt-${Date.now()}${extension}`));
+      store.event("Application receipt saved.");
+      return;
+    }
+    case "open-posting":
+      return shell.openExternal(await publicAddress(store.job(command.id).url));
+    case "open-entry": {
+      const item = store.application(command.id);
+      if (item?.state !== "entry-point")
+        throw new Error("Prepare the application first.");
+      const url = await publicAddress(item.route);
+      if (command.browser === "neo") return openApplicationInNeo(url);
+      return shell.openExternal(url);
+    }
+    case "folder": {
+      const folder = join(
+        root,
+        "applications",
+        folderName(store.job(command.id)),
+      );
+      await mkdir(folder, { recursive: true });
+      const error = await shell.openPath(folder);
+      if (error) throw new Error("The application folder could not be opened.");
+      return;
+    }
+    case "open-file": {
+      const file = localFiles(
+        store,
+        root,
+        command.group,
+        command.id,
+        command.file,
+      );
+      const error = await shell.openPath(file);
+      if (error) throw new Error("The document could not be opened.");
+      return;
+    }
+    case "connection":
+      return connect(
+        command.kind,
+        command.label,
+        command.secret,
+        command.identity,
+      );
+    case "gmail-connect": {
+      if (testRoot || !encryptionAvailable())
+        throw new Error(
+          "An operating-system secret store is required for Gmail.",
+        );
+      const gmail = await authorizeGmail(
+        command.clientId,
+        command.clientSecret,
+        (url) => shell.openExternal(url),
+      );
+      connect("gmail", gmail.email, gmail.secret);
+      nextMail = 0;
+      return;
+    }
+    case "disconnect":
+      store.run("DELETE FROM connections WHERE id=?", command.id);
+      return;
+    case "reminder": {
+      const item = store.application(command.id);
+      if (!item) throw new Error("Application not found.");
+      store.saveApplication(
+        command.action === "snooze"
+          ? {
+              ...item,
+              snoozedUntil: addBusinessDays(
+                dateInBerlin(),
+                1,
+                store.settings().holidayRegion,
+              ),
+            }
+          : { ...item, dismissed: true },
+      );
+      return;
+    }
+    case "retry": {
+      const task = store
+        .queues()
+        .find((item) => item.id === command.id && item.state === "failed");
+      if (!task) throw new Error("Only failed tasks can be retried.");
+      if (task.lane === "applying")
+        queueApplication(store, task.jobId, task.payload.draftId);
+      else store.enqueue(task.lane, task.jobId, task.payload);
+      engine.tick();
+      return;
+    }
+  }
+}
+
+async function initialize() {
+  root = engineRoot(app.getPath("userData"));
+  await mkdir(root, { recursive: true });
+  store = new Store(join(root, "falcon.sqlite"));
+  if (!testRoot) store.set("providers", {});
+  fixture =
+    testRoot && process.env.FALCON_TEST_FIXTURE
+      ? await loadTestFixture(process.env.FALCON_TEST_FIXTURE)
+      : undefined;
+  engine = new Engine(
+    store,
+    {
+      tailoring: (task) => tailor(store, root, task, store.settings(), fixture),
+      applying: (task) =>
+        prepareApplication(
+          store,
+          root,
+          task,
+          store.settings(),
+          fixture?.transport,
+          fixture?.runner,
+        ),
+    },
+    { credential: () => decrypt("apify"), paid: !testRoot, ...fixture },
+  );
+  const requireMainFrame = (event: IpcMainInvokeEvent) => {
+    if (
+      !window ||
+      event.sender.id !== window.webContents.id ||
+      event.senderFrame !== window.webContents.mainFrame
+    )
+      throw new Error("The Falcon desktop window is required.");
+  };
+  ipcMain.handle("falcon:snapshot", (event) => {
+    requireMainFrame(event);
+    return engine.snapshot(
+      dueReminders(store.applications(), store.settings().holidayRegion).map(
+        (item) => item.jobId,
+      ),
+    );
+  });
+  ipcMain.handle("falcon:run", (event, command: Command) => {
+    requireMainFrame(event);
+    return run(command);
+  });
+  ipcMain.handle("falcon:drop-cv", async (event, path: string) => {
+    requireMainFrame(event);
+    if (!path || store.settings().step !== 2)
+      throw new Error("Drop the CV in Documents during setup.");
+    await importDocuments(store, root, [path], "cv");
+  });
+  ipcMain.handle("falcon:preview", async (event, id: number, file: string) => {
+    requireMainFrame(event);
+    if (!file.endsWith(".pdf")) throw new Error("Choose a PDF to preview.");
+    return new Uint8Array(
+      await readFile(localFiles(store, root, "draft", id, file)),
+    );
+  });
+  window = new BrowserWindow({
+    title: "Falcon",
+    icon: join(assets, "icon.png"),
+    width: 1420,
+    height: 920,
+    minWidth: 760,
+    minHeight: 540,
+    show: false,
+    backgroundColor: "#eceee3",
+    webPreferences: {
+      preload: join(here, "preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  window.on("close", (event) => {
+    if (!quitting && tray) {
+      event.preventDefault();
+      window?.hide();
+    }
+  });
+  window.once("ready-to-show", () => {
+    window?.maximize();
+    present();
+  });
+  try {
+    tray = new Tray(nativeImage.createFromPath(join(assets, "tray.png")));
+    tray.on("click", present);
+    tray.on("double-click", present);
+  } catch {
+    store.event("The desktop session does not provide a system tray.", true);
+  }
+  await window.loadFile(join(project, "dist", "renderer", "index.html"));
+  engine.start();
+  background = setInterval(() => void maintain(), 4000);
+  if (!testRoot) {
+    void detectConnections();
+    void checkBrowser();
+  }
+  void maintain();
+}
+
+if (!primary) app.quit();
+else {
+  app.on("second-instance", present);
+  app.on("activate", present);
+  app.on("before-quit", () => {
+    quitting = true;
+    clearInterval(background);
+    engine?.stop();
+    tray?.destroy();
+  });
+  app.on("window-all-closed", () => app.quit());
+  void app
+    .whenReady()
+    .then(initialize)
+    .catch((error) => {
+      dialog.showErrorBox("Falcon could not start", String(error));
+      app.quit();
+    });
+}
