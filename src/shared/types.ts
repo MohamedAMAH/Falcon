@@ -1,0 +1,366 @@
+import type { DocumentKind } from "./documents.js";
+
+export const ONBOARDING_COMPLETE = 9;
+export const BROWSEROS_DOWNLOAD_URL = "https://browseros.com/download/";
+export const PROVIDER_INSTALL_URLS = {
+  codex: "https://learn.chatgpt.com/docs/codex/cli",
+  claude: "https://code.claude.com/docs/en/quickstart",
+} as const;
+
+export type Provider = "codex" | "claude";
+export type Language = "en" | "de";
+export type Lane = "sorting" | "tailoring" | "applying";
+export type WorkMode = "on-site" | "hybrid" | "remote";
+export type Verdict = "Strong match" | "Possible match" | "Filtered out";
+export type Opportunity =
+  | "Vollzeit"
+  | "Teilzeit"
+  | "Werkstudent"
+  | "Praktikum"
+  | "Abschlussarbeit"
+  | "Ausbildung";
+
+export interface Place {
+  name: string;
+  kind: "municipality" | "region";
+  modes: WorkMode[];
+  required: boolean;
+}
+
+export interface Preferences {
+  occupations: string[];
+  opportunities: Opportunity[];
+  opportunityRequired: boolean;
+  places: Place[];
+  hoursMin: number | null;
+  hoursMax: number | null;
+  hoursRequired: boolean;
+  intervalMinutes: number;
+  dealbreakers: string[];
+}
+
+export interface Link {
+  label: string;
+  url: string;
+}
+
+export interface Entry {
+  id: string;
+  title: string;
+  subtitle: string;
+  bullets: string[];
+  /** Links that belong to this entry, such as a project's repository. */
+  links: Link[];
+  locked: boolean;
+  mandatory: boolean;
+}
+
+export interface Section {
+  heading: string;
+  kind: "experience" | "projects" | "other";
+  entries: Entry[];
+}
+
+export interface Resume {
+  language: Language;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  /** City and country. */
+  location: string;
+  /** The person's own profile links, such as LinkedIn or GitHub. */
+  links: Link[];
+  sections: Section[];
+  layout: {
+    marginMm: number;
+    fontPt: number;
+    fontFamily?: string;
+    columns?: 1 | 2;
+  };
+}
+
+export interface Profile {
+  masters: Partial<Record<Language, Resume>>;
+  /** The imported CV the details were read from. */
+  source?: string;
+  approved: Partial<Record<Language, boolean>>;
+  originalLanguage: Language;
+  updatedAt: string;
+  library: Section[];
+  rules: { id: string; text: string; approved: boolean }[];
+  corrections: string[];
+  examples: string[];
+  chat: { role: "user" | "assistant"; text: string }[];
+  pageLimit: number;
+  preferredLanguage: Language | "posting";
+}
+
+export interface Answers {
+  availability: "immediate" | "relative" | "";
+  relativeWeeks: number | null;
+  enrollment: string;
+  authorization: string;
+  weeklyHours: number | null;
+  annualSalary: number | null;
+  hourlySalary: number | null;
+  examples: "ask" | "use";
+  extra: Record<string, string>;
+}
+
+export interface SourceConfig {
+  id: string;
+  label: string;
+  paid: boolean;
+  enabled: boolean;
+  budget: number;
+}
+
+export interface Settings {
+  step: number;
+  setupStarted: boolean;
+  provider: Provider;
+  models: Record<Provider, string>;
+  applyingModels: Record<Provider, string>;
+  contextChars: number;
+  concurrency: number;
+  sources: SourceConfig[];
+  preferences: Preferences;
+  profile: Profile;
+  answers: Answers;
+  holidayRegion: string;
+}
+
+export interface Posting {
+  source: string;
+  externalId: string;
+  url: string;
+  route: string | null;
+  title: string;
+  company: string;
+  places: string[];
+  mode: WorkMode | null;
+  opportunity: Opportunity | null;
+  hours: number | null;
+  postedAt: string | null;
+  description: string;
+  sourceText: string;
+  complete: boolean;
+  validThrough: string | null;
+}
+
+export interface Decision {
+  verdict: Verdict;
+  reason: string;
+  evidence: string[];
+  method: "rules" | "subscription" | "user";
+}
+
+export interface Job extends Posting {
+  id: number;
+  firstSeen: string;
+  decision: Decision | null;
+  review: string | null;
+}
+
+export interface Draft {
+  id: number;
+  jobId: number;
+  createdAt: string;
+  profileUpdatedAt: string;
+  language: Language;
+  folder: string;
+  files: string[];
+  pages: number;
+  status: "ready" | "needs-review";
+  notes: string;
+}
+
+export type ApplicationStatus =
+  | "queued"
+  | "needs-input"
+  | "entry-point"
+  | "uncertain"
+  | "submitted"
+  | "rejected"
+  | "interview";
+export interface ApplicationQuestion {
+  key: string;
+  label: string;
+}
+export interface Application {
+  jobId: number;
+  route: string;
+  draftId: number | null;
+  state: ApplicationStatus;
+  details: string;
+  reference: string | null;
+  thread: string | null;
+  submittedAt: string | null;
+  remindedOn: string | null;
+  snoozedUntil: string | null;
+  dismissed: boolean;
+  lastMailAt?: string;
+  questions?: ApplicationQuestion[];
+  preparedAnswers?: Record<string, string>;
+}
+
+export interface QueueItem {
+  id: number;
+  lane: Lane;
+  jobId: number;
+  state: "queued" | "running" | "waiting" | "done" | "failed";
+  payload: {
+    comments?: string;
+    draftId?: number;
+    runId?: number;
+    tailoringTaskId?: number;
+  };
+  message: string;
+  availableAt: string;
+}
+
+export interface Usage {
+  input: number | null;
+  cached: number | null;
+  output: number | null;
+}
+
+export interface SessionResult {
+  id: string | null;
+  model: string | null;
+  usage: Usage;
+  output: string;
+}
+
+export interface SessionLog {
+  task: string;
+  provider: Provider;
+  jobId: number | null;
+  model: string | null;
+  attempt: number;
+  sessionId: string | null;
+  usage: Usage;
+  outcome: string;
+  at: string;
+}
+
+export interface Detection {
+  installed: boolean;
+  signIn: "subscription" | "other" | "unknown" | "signed-out";
+  detail: string;
+  models?: { id: string; label: string }[];
+}
+
+export type BrowserStatus = "ready" | "installed" | "not-detected";
+
+export interface QuotaWindow {
+  label: string;
+  usedPercent: number;
+  resetsAt: string | null;
+}
+
+export interface SourceResult {
+  source: string;
+  state: "pending" | "running" | "complete" | "capped" | "budget" | "failed";
+  count: number;
+  pages: number;
+  message: string;
+}
+
+export interface SearchRun {
+  id: number;
+  started: string;
+  finished: string | null;
+  criteria: Preferences;
+  results: SourceResult[];
+}
+
+export interface DocumentRecord {
+  id: string;
+  filename: string;
+  kind: DocumentKind;
+  imported: string;
+}
+
+export interface Connection {
+  id: string;
+  kind: "gmail" | "apify" | "site";
+  label: string;
+  identity?: string;
+}
+
+export interface Snapshot {
+  settings: Settings;
+  jobs: Job[];
+  drafts: Draft[];
+  applications: Application[];
+  queues: QueueItem[];
+  paused: Record<Lane, boolean>;
+  providerPause: string | null;
+  documents: DocumentRecord[];
+  connections: Connection[];
+  providers: Partial<Record<Provider, Detection>>;
+  browser: BrowserStatus | null;
+  quota: QuotaWindow[] | null;
+  activity: { message: string; at: string; error: boolean }[];
+  sessions: SessionLog[];
+  searches: SearchRun[];
+  reminders: number[];
+}
+
+export type Command =
+  | { type: "settings"; patch: Partial<Settings> }
+  | { type: "detect" }
+  | { type: "provider-install"; provider: Provider }
+  | { type: "detect-browser" }
+  | { type: "browser-download" }
+  | { type: "search" }
+  | { type: "recheck" }
+  | { type: "pause"; lane: Lane; paused: boolean }
+  | { type: "decision"; id: number; verdict: Verdict }
+  | { type: "import"; kind: DocumentRecord["kind"] }
+  | { type: "extract"; id?: string; language?: Language }
+  | { type: "translate" }
+  | { type: "save-master"; resume: Resume; approved: boolean }
+  | { type: "chat"; text: string }
+  | { type: "import-instructions" }
+  | { type: "tailor"; id: number; comments: string }
+  | { type: "apply"; id: number; draftId?: number }
+  | {
+      type: "record-application";
+      id: number;
+      submittedAt: string;
+      reference: string;
+      actualAnswers?: string;
+    }
+  | { type: "application-answers"; id: number; answers: Record<string, string> }
+  | { type: "application-uncertain"; id: number }
+  | { type: "application-receipt"; id: number }
+  | { type: "open-posting"; id: number }
+  | { type: "open-entry"; id: number; browser?: "neo" | "system" }
+  | { type: "folder"; id: number }
+  | {
+      type: "open-file";
+      group: "originals" | "draft";
+      id: string | number;
+      file?: string;
+    }
+  | {
+      type: "connection";
+      kind: Connection["kind"];
+      label: string;
+      identity?: string;
+      secret: string;
+    }
+  | { type: "gmail-connect"; clientId: string; clientSecret: string }
+  | { type: "disconnect"; id: string }
+  | { type: "reminder"; id: number; action: "dismiss" | "snooze" | "resolve" }
+  | { type: "retry"; id: number };
+
+export interface DesktopApi {
+  snapshot(): Promise<Snapshot>;
+  run(command: Command): Promise<void>;
+  dropCv(file: File): Promise<void>;
+  preview(id: number, file: string): Promise<Uint8Array>;
+}
