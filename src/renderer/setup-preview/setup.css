@@ -1773,13 +1773,13 @@ code {
   }
 }
 
-.sp-recheck {
+.sp-compact-action {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 28px;
   font-size: 0.8rem;
 }
-.sp-recheck:disabled {
+.sp-compact-action:disabled {
   color: var(--muted);
 }

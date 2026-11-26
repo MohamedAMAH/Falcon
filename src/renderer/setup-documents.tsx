@@ -461,13 +461,13 @@ export function SetupDocuments({
         })}
         <button
           type="button"
-          className="sp-quiet sp-add-document"
+          className="sp-ghost sp-compact-action sp-add-document"
           onClick={() => {
             const row = emptyAttachmentRow();
             setAttachmentRows((rows) => [...rows, row]);
           }}
         >
-          <Plus size={15} aria-hidden="true" /> Add document
+          <Plus size={13} aria-hidden="true" /> Add document
         </button>
         <small>
           Falcon attaches these when its necessary or when an employer asks for

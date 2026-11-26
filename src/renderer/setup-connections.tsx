@@ -105,7 +105,7 @@ function Recheck({
   return (
     <button
       type="button"
-      className="sp-ghost sp-recheck"
+      className="sp-ghost sp-compact-action"
       disabled={checking}
       onClick={onClick}
     >
