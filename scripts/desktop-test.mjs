@@ -296,7 +296,7 @@ try {
     });
   }, blankPath);
   await expect(button(page, "Continue")).toBeDisabled();
-  const cvStatus = page.locator(".sp-foot").getByRole("status");
+  const cvStatus = page.locator(".sp-cv-status");
   await expect(cvStatus).toHaveText("Upload your CV as a PDF to continue.");
   await assert.rejects(
     page.evaluate(() =>

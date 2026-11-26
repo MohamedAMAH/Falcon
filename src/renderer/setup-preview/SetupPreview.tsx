@@ -51,6 +51,7 @@ declare global {
           }
         >,
       ): Promise<void | boolean>;
+      onCvSelected(listener: () => void): () => void;
       dropCv(file: File): Promise<void>;
     };
   }
@@ -259,6 +260,7 @@ export function SetupPreview() {
         steps={stepNames}
         error={connectionError}
         run={run}
+        onCvSelected={window.falconSetupPreview?.onCvSelected}
         dropCv={
           window.falconSetupPreview
             ? async (file) => {
@@ -361,6 +363,12 @@ export function SetupPreview() {
                   </h1>
                   <p>{current.note}</p>
                 </div>
+                {block && (
+                  <span className="sp-blocked" role="status">
+                    <AlertTriangle size={15} aria-hidden="true" />
+                    {block}
+                  </span>
+                )}
                 <current.Body />
               </section>
             )
@@ -374,12 +382,6 @@ export function SetupPreview() {
             <ArrowLeft size={16} />
             Back
           </button>
-          {block && (
-            <span className="sp-blocked" role="status">
-              <AlertTriangle size={15} />
-              {block}
-            </span>
-          )}
           <button
             className="sp-primary"
             disabled={Boolean(block)}

@@ -1,4 +1,5 @@
 import {
+  useRef,
   useState,
   type Dispatch,
   type DragEvent,
@@ -48,6 +49,7 @@ export function SetupDocuments({
   data,
   run,
   dropCv,
+  onCvSelected,
   busy,
   setBusy,
   attachmentRows,
@@ -57,6 +59,7 @@ export function SetupDocuments({
   data: Pick<Snapshot, "settings" | "documents" | "stagedAttachments">;
   run: Run;
   dropCv?: (file: File) => Promise<boolean>;
+  onCvSelected?: (listener: () => void) => () => void;
   busy: string;
   setBusy: (value: string) => void;
   attachmentRows: AttachmentChoice[];
@@ -70,6 +73,7 @@ export function SetupDocuments({
   const [review, setReview] = useState<"original" | "translation">();
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState("");
+  const choosingCv = useRef(false);
   const attachments = currentDocuments(data.documents).filter(
     (item) => item.kind !== "cv",
   );
@@ -108,12 +112,20 @@ export function SetupDocuments({
   }
 
   async function chooseCv() {
-    const picked = await perform(IMPORTING_CV, () =>
-      run({ type: "import", kind: "cv" }),
-    );
-    if (!picked) return;
-    selectCv(undefined);
-    await analyze();
+    if (busy || choosingCv.current) return;
+    choosingCv.current = true;
+    setDropError("");
+    const unsubscribe = onCvSelected?.(() => setBusy(IMPORTING_CV));
+    try {
+      if (await run({ type: "import", kind: "cv" })) {
+        selectCv(undefined);
+        await analyze();
+      }
+    } finally {
+      unsubscribe?.();
+      choosingCv.current = false;
+      setBusy("");
+    }
   }
 
   async function onDrop(event: DragEvent) {
@@ -457,37 +469,39 @@ export function SetupDocuments({
                   )}
                 </div>
               </div>
-              <button
-                type="button"
-                className="sp-primary sp-small"
-                disabled={!!busy}
-                onClick={() => void uploadAttachment(row.id)}
-              >
-                {uploading ? (
-                  <LoaderCircle
-                    className="sp-spin"
-                    size={15}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Upload size={15} aria-hidden="true" />
-                )}
-                {uploading
-                  ? "Uploading…"
-                  : file
-                    ? "Choose another file"
-                    : "Upload PDF"}
-              </button>
-              <button
-                type="button"
-                className="sp-ghost sp-remove-document"
-                aria-label={`Delete additional document ${index + 1}`}
-                title="Delete document"
-                disabled={!!busy}
-                onClick={() => removeAttachments([row.id])}
-              >
-                <Trash2 size={16} aria-hidden="true" />
-              </button>
+              <div className="sp-upload-actions">
+                <button
+                  type="button"
+                  className="sp-primary sp-small"
+                  disabled={!!busy}
+                  onClick={() => void uploadAttachment(row.id)}
+                >
+                  {uploading ? (
+                    <LoaderCircle
+                      className="sp-spin"
+                      size={15}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Upload size={15} aria-hidden="true" />
+                  )}
+                  {uploading
+                    ? "Uploading…"
+                    : file
+                      ? "Choose another file"
+                      : "Upload PDF"}
+                </button>
+                <button
+                  type="button"
+                  className="sp-ghost sp-remove-document"
+                  aria-label={`Delete additional document ${index + 1}`}
+                  title="Delete document"
+                  disabled={!!busy}
+                  onClick={() => removeAttachments([row.id])}
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           );
         })}

@@ -21,6 +21,7 @@ export async function chooseDocuments(
   store: Store,
   root: string,
   kind: DocumentRecord["kind"],
+  onSelected?: () => void,
 ) {
   if (!isDocumentKind(kind)) {
     throw new Error("Choose a document type.");
@@ -31,6 +32,7 @@ export async function chooseDocuments(
     kind !== "cv",
   );
   if (result.canceled || result.filePaths.length === 0) return false;
+  onSelected?.();
   await importDocuments(store, root, result.filePaths, kind);
   return true;
 }

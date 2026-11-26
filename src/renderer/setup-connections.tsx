@@ -207,6 +207,7 @@ export function ConnectionSetup({
   data,
   run,
   dropCv,
+  onCvSelected,
   error,
   steps,
   main,
@@ -222,6 +223,7 @@ export function ConnectionSetup({
   >;
   run: Run;
   dropCv?: (file: File) => Promise<boolean>;
+  onCvSelected?: (listener: () => void) => () => void;
   error: string;
   steps: readonly string[];
   main: Ref<HTMLElement>;
@@ -402,11 +404,17 @@ export function ConnectionSetup({
                 <span>{error}</span>
               </div>
             )}
+            {cvIssue && !documentBusy && (
+              <p className="sp-cv-status" role="status">
+                {cvIssue}
+              </p>
+            )}
             {documents ? (
               <SetupDocuments
                 data={data}
                 run={run}
                 dropCv={dropCv}
+                onCvSelected={onCvSelected}
                 busy={saving ? "Saving documents" : documentBusy}
                 setBusy={setDocumentBusy}
                 attachmentRows={attachmentRows}
@@ -593,22 +601,6 @@ export function ConnectionSetup({
         >
           <ArrowLeft size={16} aria-hidden="true" /> Back
         </button>
-        {documents && blocked ? (
-          <span className="sp-hint sp-cv-status" role="status">
-            {documentBusy ? `${documentBusy}…` : cvIssue}
-          </span>
-        ) : blocked ? (
-          <span className="sp-blocked" role="status">
-            <AlertTriangle size={15} aria-hidden="true" />
-            {checking || auth === "pending"
-              ? "Checking subscription sign-in"
-              : `Sign in with ${chosen.name} to continue`}
-          </span>
-        ) : (
-          <span className="sp-hint" aria-hidden="true">
-            <kbd>Enter</kbd> to continue
-          </span>
-        )}
         <button
           type="button"
           className="sp-primary"

@@ -386,6 +386,7 @@ export type Command =
 export interface DesktopApi {
   snapshot(): Promise<Snapshot>;
   run(command: Command): Promise<void | boolean>;
+  onCvSelected(listener: () => void): () => void;
   dropCv(file: File): Promise<void>;
   preview(id: number, file: string): Promise<Uint8Array>;
 }

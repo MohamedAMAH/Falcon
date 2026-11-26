@@ -144,7 +144,15 @@ app.whenReady().then(async () => {
       case "import": {
         const { chooseDocuments } =
           await import("../dist/desktop/main/document-dialog.js");
-        return chooseDocuments(window, store, root, command.kind);
+        return chooseDocuments(
+          window,
+          store,
+          root,
+          command.kind,
+          command.kind === "cv"
+            ? () => window.webContents.send("falcon-setup-preview:cv-selected")
+            : undefined,
+        );
       }
       case "stage-attachment":
         return attachmentDrafts.pick(window, command.id);

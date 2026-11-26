@@ -236,13 +236,6 @@ kbd {
   border-top: 1px solid var(--line);
   background: #eceee3e6;
 }
-.sp-hint {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 0.78rem;
-}
 
 /* Buttons */
 .sp-primary,
@@ -1244,8 +1237,7 @@ input::placeholder {
 
 @media (max-width: 720px) {
   .sp-pips,
-  .sp-count-name,
-  .sp-hint {
+  .sp-count-name {
     display: none;
   }
   .sp-pair,

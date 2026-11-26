@@ -282,6 +282,7 @@ function App() {
     return (
       <ConnectionSetup
         {...props}
+        onCvSelected={window.falcon.onCvSelected}
         dropCv={async (file) => {
           setError("");
           try {

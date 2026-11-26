@@ -350,7 +350,15 @@ async function run(command: Command) {
       return;
     }
     case "import":
-      return chooseDocuments(window, store, root, command.kind);
+      return chooseDocuments(
+        window,
+        store,
+        root,
+        command.kind,
+        command.kind === "cv" && store.settings().step === 2
+          ? () => window?.webContents.send("falcon:cv-selected")
+          : undefined,
+      );
     case "stage-attachment":
       if (store.settings().step !== 2)
         throw new Error(
