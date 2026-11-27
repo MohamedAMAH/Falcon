@@ -75,6 +75,8 @@ const pdfPage = pdf.addPage();
 const font = await pdf.embedFont(StandardFonts.Helvetica);
 [
   "Alex Example",
+  "Software Engineer",
+  "alex@example.test",
   "WORK EXPERIENCE",
   "Data Engineering Intern",
   "• Built a public dashboard in Python.",
@@ -349,6 +351,9 @@ try {
   await expect(page.getByLabel("Last name", { exact: true })).toHaveValue(
     "Example",
   );
+  await expect(page.getByLabel("Professional title")).toHaveValue(
+    "Software Engineer",
+  );
   await expect(page.getByLabel("Email", { exact: true })).toHaveValue(
     "alex@example.test",
   );
@@ -398,6 +403,9 @@ try {
   await expect(
     review.getByRole("heading", { name: "Review the German translation" }),
   ).toBeVisible();
+  await expect(review.getByLabel("Professional title")).toHaveValue(
+    "Softwareentwickler",
+  );
   await expect(review.getByLabel("Paragraph 1").first()).toHaveValue(
     "Entwickelt Datenprodukte mit Python.",
   );

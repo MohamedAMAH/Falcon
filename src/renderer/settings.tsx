@@ -941,6 +941,7 @@ function Detail({
 const cvDetails = [
   ["firstName", "First name", "given-name", "text"],
   ["lastName", "Last name", "family-name", "text"],
+  ["headline", "Professional title", "organization-title", "text"],
   ["email", "Email", "email", "email"],
   ["phone", "Phone", "tel", "tel"],
   ["location", "City and country", "address-level2", "text"],
@@ -992,12 +993,12 @@ export function MasterEditor({
       >
         <div className="cv-person">
           {cvDetails
-            .filter(([key]) => value[key].trim())
+            .filter(([key]) => value[key]?.trim())
             .map(([key, label, autoComplete, type]) => (
               <Detail
                 key={key}
                 label={label}
-                value={form[key]}
+                value={form[key] ?? ""}
                 autoComplete={autoComplete}
                 type={type}
                 change={(text) => set({ ...form, [key]: text })}

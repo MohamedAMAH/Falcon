@@ -435,7 +435,7 @@ test("search holds one run and saves the exact criteria used for each", async ()
   );
 });
 
-test("opening a previously extracted CV recovers its name and body formatting from the original PDF", async () => {
+test("opening a previously extracted CV recovers its header and body formatting from the original PDF", async () => {
   const root = await mkdtemp(join(tmpdir(), "falcon-cv-format-"));
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -445,8 +445,9 @@ test("opening a previously extracted CV recovers its name and body formatting fr
     "with Python.",
     "• Published a dashboard.",
   ];
-  ["Alex Example", ...body].forEach((line, index) =>
-    page.drawText(line, { font, x: 50, y: 760 - index * 20, size: 12 }),
+  ["Alex Example", "Software Engineer", "alex@example.test", ...body].forEach(
+    (line, index) =>
+      page.drawText(line, { font, x: 50, y: 760 - index * 20, size: 12 }),
   );
   const filename = join(root, "cv.pdf");
   await writeFile(filename, await pdf.save());
@@ -487,6 +488,7 @@ test("opening a previously extracted CV recovers its name and body formatting fr
     const updated = profile.masters.en;
     assert.equal(updated.firstName, "Alex");
     assert.equal(updated.lastName, "Example");
+    assert.equal(updated.headline, "Software Engineer");
     assert.deepEqual(updated.sections[0].entries[0].paragraphIndexes, [0]);
     assert.deepEqual(
       updated.sections[0].entries[0].bullets,

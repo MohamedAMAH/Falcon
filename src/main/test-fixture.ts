@@ -55,6 +55,7 @@ export async function loadTestFixture(path: string) {
           language: translation ? "de" : "en",
           firstName: translation ? "Alex" : "Alex Example",
           lastName: translation ? "Example" : "",
+          headline: translation ? "Softwareentwickler" : "",
           email: "alex@example.test",
           phone: "",
           location: "",

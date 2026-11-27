@@ -67,6 +67,8 @@ export interface Resume {
   language: Language;
   firstName: string;
   lastName: string;
+  /** The professional title printed in the CV header. */
+  headline?: string;
   email: string;
   phone: string;
   /** City and country. */

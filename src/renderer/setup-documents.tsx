@@ -62,7 +62,10 @@ function CvVersionSummary({
   return (
     <div className="sp-master sp-cv-version">
       <div className="sp-master-head">
-        <h3 tabIndex={-1}>{languageName[resume.language]} CV</h3>
+        <span>
+          <h3 tabIndex={-1}>{languageName[resume.language]} CV</h3>
+          {resume.headline && <small>{resume.headline}</small>}
+        </span>
         {approved && (
           <small className="sp-cv-saved">
             <Check size={14} aria-hidden="true" /> Saved
@@ -257,9 +260,12 @@ export function SetupDocuments({
 
   async function openReview(version: "original" | "translation") {
     if (
-      details?.sections.some((section) =>
-        section.entries.some((entry) => entry.paragraphIndexes === undefined),
-      )
+      details &&
+      (details.headline === undefined ||
+        (translation && translation.headline === undefined) ||
+        details.sections.some((section) =>
+          section.entries.some((entry) => entry.paragraphIndexes === undefined),
+        ))
     )
       await perform(CHECKING_FORMAT, () => run({ type: "refresh-cv-format" }));
     setReview(version);
