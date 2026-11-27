@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -320,38 +320,63 @@ export class ModelFailure extends Error {
     message: string,
     public readonly result: SessionResult,
     public readonly rateLimited: boolean,
+    public readonly sessionMissing = false,
   ) {
     super(message);
   }
+}
+
+export interface SetupTurn {
+  directory: string;
+  resume?: string;
+  images?: Buffer[];
 }
 
 export async function subscription(
   settings: Pick<Settings, "provider" | "models">,
   prompt: string,
   schema: Json,
+  setup?: SetupTurn,
 ): Promise<SessionResult> {
   const { provider } = settings;
   const auth = await detect(provider);
   if (auth.signIn !== "subscription") throw new Error(auth.detail);
   const cwd = await mkdtemp(join(tmpdir(), "falcon-session-"));
   try {
+    if (setup) await mkdir(setup.directory, { recursive: true });
     const model = settings.models[provider];
     const modelArgs = model ? ["--model", model] : [];
     const schemaFile = join(cwd, "response.json");
     const outputFile = join(cwd, "result.json");
     await writeFile(schemaFile, JSON.stringify(schema));
+    const images = setup?.images ?? [];
+    const codexImages =
+      provider === "codex"
+        ? await Promise.all(
+            images.map(async (image, index) => {
+              const path = join(cwd, `page-${index + 1}.jpg`);
+              await writeFile(path, image);
+              return path;
+            }),
+          )
+        : [];
+    const streaming = provider === "claude" && images.length > 0;
     const args =
       provider === "codex"
         ? [
             "--ask-for-approval",
             "never",
             "exec",
+            ...(setup?.resume ? ["resume", setup.resume] : []),
             "--ignore-user-config",
             "--ignore-rules",
-            "--ephemeral",
+            ...(setup
+              ? ["-c", 'model_reasoning_effort="high"']
+              : ["--ephemeral"]),
             "--skip-git-repo-check",
-            "--sandbox",
-            "read-only",
+            ...(setup?.resume
+              ? ["-c", 'sandbox_mode="read-only"']
+              : ["--sandbox", "read-only"]),
             "--disable",
             "shell_tool",
             "-c",
@@ -362,11 +387,18 @@ export async function subscription(
             "--output-last-message",
             outputFile,
             ...modelArgs,
+            ...codexImages.flatMap((path) => ["--image", path]),
             "-",
           ]
         : [
             "-p",
-            "--no-session-persistence",
+            ...(setup
+              ? [
+                  "--effort",
+                  "high",
+                  ...(setup.resume ? ["--resume", setup.resume] : []),
+                ]
+              : ["--no-session-persistence"]),
             "--settings",
             '{"hooks":{},"disableAllHooks":true}',
             "--setting-sources",
@@ -377,12 +409,39 @@ export async function subscription(
             "--tools",
             "",
             "--output-format",
-            "json",
+            streaming ? "stream-json" : "json",
+            ...(streaming
+              ? ["--input-format", "stream-json", "--verbose"]
+              : []),
             "--json-schema",
             JSON.stringify(schema),
             ...modelArgs,
           ];
-    const data = await cli(provider, args, { cwd, input: prompt });
+    const input = streaming
+      ? JSON.stringify({
+          type: "user",
+          message: {
+            role: "user",
+            content: [
+              { type: "text", text: prompt },
+              ...images.map((image) => ({
+                type: "image",
+                source: {
+                  type: "base64",
+                  media_type: "image/jpeg",
+                  data: image.toString("base64"),
+                },
+              })),
+            ],
+          },
+          parent_tool_use_id: null,
+          session_id: "",
+        }) + "\n"
+      : prompt;
+    const data = await cli(provider, args, {
+      cwd: setup?.directory ?? cwd,
+      input,
+    });
     const result: SessionResult = {
       id: null,
       model: model || null,
@@ -420,7 +479,12 @@ export async function subscription(
     } else {
       let event: Json = {};
       try {
-        event = object(JSON.parse(data.stdout));
+        if (streaming) {
+          for (const line of data.stdout.split(/\r?\n/).filter(Boolean)) {
+            const value = object(JSON.parse(line));
+            if (value.type === "result") event = value;
+          }
+        } else event = object(JSON.parse(data.stdout));
       } catch {
         /* Missing structured output. */
       }
@@ -456,6 +520,12 @@ export async function subscription(
               `The subscription session failed (exit ${data.code ?? "unknown"}).`,
         result,
         rateLimited,
+        Boolean(
+          setup?.resume &&
+          /no (?:conversation|session|thread) found|(?:session|conversation|thread).*(?:not found|does not exist)|could not find (?:the )?(?:session|conversation|thread)/i.test(
+            diagnostic,
+          ),
+        ),
       );
     }
     return result;

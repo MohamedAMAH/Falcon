@@ -37,6 +37,7 @@ import { detectBrowser, openApplicationInNeo } from "./browser.js";
 import {
   extractResume,
   importDocuments,
+  prepareSetupConversation,
   profileChat,
   refreshCvFormat,
   saveMaster,
@@ -46,6 +47,7 @@ import {
 import { chooseDocuments } from "./document-dialog.js";
 import { AttachmentDrafts } from "./attachment-drafts.js";
 import { cvSetupIssue } from "../shared/setup-cv.js";
+import { cvWritingOptions, letterWritingOptions } from "../shared/tailoring.js";
 import {
   addBusinessDays,
   dateInBerlin,
@@ -297,6 +299,7 @@ function settingsPatch(patch: Partial<Settings>) {
       corrections: settings.profile.corrections,
       pageLimit: settings.profile.pageLimit,
       preferredLanguage: settings.profile.preferredLanguage,
+      tailoring: settings.profile.tailoring,
     });
     if (JSON.stringify(master(current)) !== JSON.stringify(master(updated)))
       updated.profile = { ...updated.profile, updatedAt: now() };
@@ -386,15 +389,75 @@ async function run(command: Command) {
         command.id,
         command.language,
         fixture?.runner,
+        store.settings().step === 2,
       );
     case "translate":
-      return translateResume(store, fixture?.runner);
+      return translateResume(
+        store,
+        fixture?.runner,
+        store.settings().step === 2 ? root : undefined,
+      );
+    case "finish-tailoring": {
+      const current = store.settings();
+      const { pageLimit, preferredLanguage, tailoring } = command;
+      if (
+        current.step !== 3 ||
+        !Number.isInteger(pageLimit) ||
+        pageLimit < 1 ||
+        pageLimit > 10 ||
+        !["en", "de", "posting"].includes(preferredLanguage) ||
+        !["en", "de", "posting"].includes(tailoring.coverLetterLanguage) ||
+        typeof tailoring.fillLastPage !== "boolean" ||
+        !tailoring.cvWriting.every((id) =>
+          cvWritingOptions.some((option) => option.id === id),
+        ) ||
+        !tailoring.coverLetterWriting.every((id) =>
+          letterWritingOptions.some((option) => option.id === id),
+        )
+      )
+        throw new Error("Check the tailoring choices before continuing.");
+      if (
+        tailoring.referenceId &&
+        !store
+          .documents()
+          .some(
+            ({ id, kind }) =>
+              id === tailoring.referenceId &&
+              (kind === "recommendation" ||
+                kind === "employment_reference" ||
+                kind === "interim_reference" ||
+                kind === "internship_certificate"),
+          )
+      )
+        throw new Error("Choose a reference from your additional documents.");
+      const profile = {
+        ...current.profile,
+        pageLimit,
+        preferredLanguage,
+        tailoring,
+      };
+      await prepareSetupConversation(
+        store,
+        root,
+        { ...current, profile },
+        fixture?.runner,
+      );
+      if (store.settings().step !== 3)
+        throw new Error("Return to the tailoring step before saving.");
+      settingsPatch({ profile, step: 4 });
+      return;
+    }
     case "refresh-cv-format":
       return refreshCvFormat(store, root);
     case "save-master":
       return saveMaster(store, command.resume, command.approved);
     case "chat":
-      return profileChat(store, command.text);
+      return profileChat(
+        store,
+        command.text,
+        fixture?.runner,
+        store.settings().step === 4 ? root : undefined,
+      );
     case "import-instructions": {
       const result = await dialog.showOpenDialog(window, {
         title: "Import old instructions",

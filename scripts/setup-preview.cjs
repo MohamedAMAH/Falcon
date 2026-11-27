@@ -174,12 +174,19 @@ app.whenReady().then(async () => {
       case "extract": {
         const { extractResume } =
           await import("../dist/desktop/main/documents.js");
-        return extractResume(store, root, command.id, command.language);
+        return extractResume(
+          store,
+          root,
+          command.id,
+          command.language,
+          undefined,
+          true,
+        );
       }
       case "translate": {
         const { translateResume } =
           await import("../dist/desktop/main/documents.js");
-        return translateResume(store);
+        return translateResume(store, undefined, root);
       }
       case "refresh-cv-format": {
         const { refreshCvFormat } =

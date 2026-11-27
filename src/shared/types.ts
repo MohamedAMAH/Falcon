@@ -48,6 +48,12 @@ export interface Entry {
   id: string;
   title: string;
   subtitle: string;
+  rightTitle?: string;
+  rightSubtitle?: string;
+  titleEmphasis?: "plain" | "bold" | "italic" | "bold-italic";
+  subtitleEmphasis?: "plain" | "bold" | "italic" | "bold-italic";
+  emphasis?: { line: number; text: string; bold: boolean; italic: boolean }[];
+  listStyle?: "bullet" | "numbered";
   bullets: string[];
   /** Positions in the entry body that are paragraphs instead of list items. */
   paragraphIndexes?: number[];
@@ -60,6 +66,7 @@ export interface Entry {
 export interface Section {
   heading: string;
   kind: "experience" | "projects" | "other";
+  divider?: "none" | "solid" | "dashed";
   entries: Entry[];
 }
 
@@ -81,6 +88,18 @@ export interface Resume {
     fontPt: number;
     fontFamily?: string;
     columns?: 1 | 2;
+    headerAlignment?: "left" | "center" | "right";
+    marginsMm?: { top: number; right: number; bottom: number; left: number };
+    pageSizePt?: { width: number; height: number };
+    textRuns?: {
+      page: number;
+      text: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      font: string;
+    }[];
   };
 }
 
@@ -98,6 +117,15 @@ export interface Profile {
   chat: { role: "user" | "assistant"; text: string }[];
   pageLimit: number;
   preferredLanguage: Language | "posting";
+  tailoring?: TailoringPreferences;
+}
+
+export interface TailoringPreferences {
+  fillLastPage: boolean;
+  coverLetterLanguage: Language | "posting";
+  cvWriting: string[];
+  coverLetterWriting: string[];
+  referenceId?: string;
 }
 
 export interface Answers {
@@ -347,6 +375,12 @@ export type Command =
   | { type: "open-staged-attachment"; id: string }
   | { type: "edit-attachments"; changes: AttachmentChanges }
   | { type: "finish-documents"; changes: AttachmentChanges }
+  | {
+      type: "finish-tailoring";
+      pageLimit: number;
+      preferredLanguage: Profile["preferredLanguage"];
+      tailoring: TailoringPreferences;
+    }
   | { type: "extract"; id?: string; language?: Language }
   | { type: "refresh-cv-format" }
   | { type: "translate" }

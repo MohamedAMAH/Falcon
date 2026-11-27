@@ -41,11 +41,54 @@ export async function loadTestFixture(path: string) {
     { provider, models },
     prompt,
     schema,
+    setup,
   ) => {
     const matching = JSON.stringify(schema).includes('"matches"');
     const resume = JSON.stringify(schema).includes('"sections"');
+    if (JSON.stringify(schema).includes('"acknowledged"')) {
+      if (
+        !setup?.resume ||
+        models[provider] !== "gpt-6.2-sol" ||
+        !prompt.includes('"headline":"Softwareentwicklung"') ||
+        !prompt.includes('"tailoring"')
+      )
+        throw new Error(
+          "Expected the setup CV session and confirmed versions.",
+        );
+      return {
+        output: '{"acknowledged":true}',
+        id: setup.resume,
+        model: models[provider],
+        usage: { input: 120, cached: null, output: 22 },
+      };
+    }
+    if (JSON.stringify(schema).includes('"corrections"')) {
+      if (setup && (!setup.resume || !prompt.includes('"approvedSetup"')))
+        throw new Error(
+          "Expected the current setup context in the rules session.",
+        );
+      return {
+        output: JSON.stringify({
+          response: "I’ve suggested a rule for you to review.",
+          rules: ["Show B2 German when the posting asks for German."],
+          corrections: [],
+          examples: [],
+        }),
+        id: setup?.resume ?? "desktop-fixture",
+        model: models[provider],
+        usage: { input: 120, cached: null, output: 22 },
+      };
+    }
     if (resume) {
       const translation = prompt.startsWith("Translate");
+      if (
+        setup &&
+        (models[provider] !== "gpt-6.2-sol" ||
+          (translation ? !setup.resume : !setup.images?.length))
+      )
+        throw new Error(
+          "Expected a page image for CV extraction and the same session for translation.",
+        );
       const expected = translation
         ? '"firstName":"Alex","lastName":"Example"'
         : "CV text:\nAlex Example";
@@ -69,6 +112,10 @@ export async function loadTestFixture(path: string) {
                   id: "locked",
                   title: translation ? "Praktikant" : "Data Engineering Intern",
                   subtitle: "Example Systems",
+                  rightTitle: "Dortmund",
+                  rightSubtitle: "2024",
+                  titleEmphasis: "bold",
+                  subtitleEmphasis: "italic",
                   bullets: ["Built a public dashboard in Python."],
                   paragraphIndexes: [],
                   links: [],
@@ -90,7 +137,7 @@ export async function loadTestFixture(path: string) {
                       ? "Entwickelt Datenprodukte mit Python."
                       : "Builds data products with Python.",
                   ],
-                  paragraphIndexes: [],
+                  paragraphIndexes: [0],
                   links: [],
                   locked: false,
                   mandatory: false,
@@ -110,7 +157,7 @@ export async function loadTestFixture(path: string) {
                     "Database Systems coursework.",
                     "Graduated with distinction.",
                   ],
-                  paragraphIndexes: [],
+                  paragraphIndexes: [0, 2],
                   links: [],
                   locked: false,
                   mandatory: false,
