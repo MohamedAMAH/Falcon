@@ -6,7 +6,6 @@ import {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
-import { flushSync } from "react-dom";
 import {
   Activity as ActivityIcon,
   BriefcaseBusiness,
@@ -44,6 +43,7 @@ import { ErrorMessage, Loading, Panel, stamp } from "./ui";
 import { ConnectionSetup, SetupWelcome } from "./setup-connections";
 import { SetupPreview, setupStepNames } from "./setup-preview/SetupPreview";
 import { PreviewProvider } from "./setup-preview/PreviewStates";
+import { animateNavigation, type Slide } from "./navigation-motion";
 
 function stylesheet(href: string, media: string) {
   const link = document.createElement("link");
@@ -69,33 +69,6 @@ const nav = [
   { title: "Settings", icon: Settings2 },
 ] as const;
 type View = (typeof nav)[number]["title"];
-type Slide = "forward" | "back";
-let activeTransition: ViewTransition | undefined;
-
-async function animateNavigation(update: () => void, direction?: Slide) {
-  if (
-    !document.startViewTransition ||
-    matchMedia("(prefers-reduced-motion: reduce)").matches
-  ) {
-    flushSync(update);
-    return;
-  }
-  const root = document.documentElement;
-  if (direction) root.dataset.setupMotion = direction;
-  else delete root.dataset.setupMotion;
-  const transition = document.startViewTransition(() => flushSync(update));
-  activeTransition = transition;
-  void transition.finished
-    .catch(() => {})
-    .finally(() => {
-      if (activeTransition === transition) {
-        delete root.dataset.setupMotion;
-        activeTransition = undefined;
-      }
-    });
-  await transition.updateCallbackDone;
-}
-
 function App() {
   const [data, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
@@ -152,6 +125,7 @@ function App() {
           const snapshot = await window.falcon.snapshot();
           await animateNavigation(() => {
             setData(snapshot);
+            main.current?.scrollTo(0, 0);
             window.scrollTo(0, 0);
           }, direction);
           main.current?.focus({ preventScroll: true });

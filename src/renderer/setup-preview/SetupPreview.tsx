@@ -12,6 +12,7 @@ import { defaultSettings } from "../../main/defaults";
 import { tailoringChanged } from "../../shared/tailoring";
 import type { Command, Settings, Snapshot } from "../../shared/types";
 import { ConnectionSetup, SetupWelcome } from "../setup-connections";
+import { animateNavigation } from "../navigation-motion";
 import type { Run } from "../ui";
 import {
   Connections,
@@ -82,7 +83,6 @@ export const setupStepNames = [
 ];
 const COUNT = setupStepNames.length;
 const DONE = COUNT + 1;
-const quiet = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface ConnectedSetup {
   data: Snapshot;
@@ -102,7 +102,6 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
     connected && previewStep !== DONE
       ? connected.data.settings.step + 1
       : previewStep;
-  const [direction, setDirection] = useState<1 | -1>(1);
   const [leaving, setLeaving] = useState(false);
   const [saving, setSaving] = useState(false);
   const [chatting, setChatting] = useState(false);
@@ -221,39 +220,28 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
         blocked(step, state)
       )
         return;
-      if (moveInSetup) {
-        if (formId && next > step) {
-          (
-            document.getElementById(formId) as HTMLFormElement | null
-          )?.requestSubmit();
-          return;
-        }
-        if (next === DONE || (step === DONE && next === COUNT)) {
-          setStep(next === DONE ? DONE : 0);
-          return;
-        }
-        moving.current = true;
-        try {
-          if (await moveInSetup(next)) setStep(0);
-        } finally {
-          moving.current = false;
-        }
+      if (moveInSetup && formId && next > step) {
+        (
+          document.getElementById(formId) as HTMLFormElement | null
+        )?.requestSubmit();
         return;
       }
       moving.current = true;
-      const forward = next > step ? 1 : -1;
-      const current = content.current;
-      if (current && !quiet())
-        await current.animate(
-          [
-            { opacity: 1, transform: "translateX(0)" },
-            { opacity: 0, transform: `translateX(${-48 * forward}px)` },
-          ],
-          { duration: 180, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" },
-        ).finished;
-      setDirection(forward);
-      setStep(next);
-      moving.current = false;
+      try {
+        if (
+          !moveInSetup ||
+          next === DONE ||
+          (step === DONE && next === COUNT)
+        ) {
+          const position = moveInSetup && next === COUNT ? 0 : next;
+          await animateNavigation(
+            () => setStep(position),
+            next > step ? "forward" : "back",
+          );
+        } else if (await moveInSetup(next)) setStep(0);
+      } finally {
+        moving.current = false;
+      }
     },
     [moveInSetup, step, state, saving, chatting, formId],
   );
@@ -265,16 +253,8 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
     }
     const entering = content.current;
     entering?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
-    entering?.scrollTo?.(0, 0);
-    if (!entering || quiet() || moveInSetup) return;
-    entering.animate(
-      [
-        { opacity: 0, transform: `translateX(${64 * direction}px)` },
-        { opacity: 1, transform: "translateX(0)" },
-      ],
-      { duration: 420, easing: "cubic-bezier(.16,1,.3,1)" },
-    );
-  }, [step, direction, moveInSetup]);
+    entering?.parentElement?.scrollTo(0, 0);
+  }, [step]);
 
   useEffect(() => {
     if (step < FIRST_PREVIEW_STEP) return;
