@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type Ref,
 } from "react";
 import { AlertTriangle, ArrowLeft, ArrowRight, Check } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
@@ -60,19 +61,32 @@ declare global {
   }
 }
 
-const stepNames = [
-  "Assistant",
-  "Browser",
+export const setupStepNames = [
+  "AI provider",
+  "BrowserOS Neo",
   "Documents",
   ...STEPS.map((item) => item.short),
 ];
-const COUNT = stepNames.length;
+const COUNT = setupStepNames.length;
 const DONE = COUNT + 1;
 const quiet = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export function SetupPreview() {
+interface ConnectedSetup {
+  settings: Snapshot["settings"];
+  browser: Snapshot["browser"];
+  main: Ref<HTMLElement>;
+  error: string;
+  back: (position: number) => Promise<boolean>;
+}
+
+export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
   const { state } = usePreview();
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(() => {
+    if (!connected) return 0;
+    const previous = connected.settings.step;
+    // The Rules screen is new, so later saved positions move one screen forward.
+    return previous > 3 ? previous + 2 : FIRST_PREVIEW_STEP;
+  });
   const [direction, setDirection] = useState<1 | -1>(1);
   const [leaving, setLeaving] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -88,6 +102,7 @@ export function SetupPreview() {
   const [attachmentChanges, setAttachmentChanges] =
     useState<Snapshot["attachmentChanges"]>();
   const [error, setError] = useState("");
+  const backToSetup = connected?.back;
 
   const refreshDocuments = useCallback(async () => {
     const snapshot = await window.falconSetupPreview?.run({
@@ -157,11 +172,11 @@ export function SetupPreview() {
   );
 
   useEffect(() => {
-    if (!window.falconSetupPreview) return;
+    if (backToSetup || !window.falconSetupPreview) return;
     void run({ type: "detect" });
     void run({ type: "detect-browser" });
     void refreshDocuments().catch((error) => setError(fail(error)));
-  }, [run, refreshDocuments]);
+  }, [backToSetup, run, refreshDocuments]);
 
   const go = useCallback(
     async (next: number, force = false) => {
@@ -169,6 +184,14 @@ export function SetupPreview() {
       if (!force && next > step && step <= COUNT && blocked(step, state))
         return;
       moving.current = true;
+      if (backToSetup && next < FIRST_PREVIEW_STEP) {
+        try {
+          await backToSetup(next);
+        } finally {
+          moving.current = false;
+        }
+        return;
+      }
       const forward = next > step ? 1 : -1;
       const current = content.current;
       if (current && !quiet())
@@ -183,7 +206,7 @@ export function SetupPreview() {
       setStep(next);
       moving.current = false;
     },
-    [step, state],
+    [backToSetup, step, state],
   );
 
   useLayoutEffect(() => {
@@ -264,7 +287,7 @@ export function SetupPreview() {
           stagedAttachments,
           attachmentChanges,
         }}
-        steps={stepNames}
+        steps={setupStepNames}
         error={connectionError}
         run={run}
         onCvSelected={window.falconSetupPreview?.onCvSelected}
@@ -320,7 +343,7 @@ export function SetupPreview() {
               <span className="sp-count-name">{current.short}</span>
             </span>
             <ol className="sp-pips" aria-label="Setup progress">
-              {stepNames.map((label, index) => {
+              {setupStepNames.map((label, index) => {
                 const position = index + 1;
                 return (
                   <li
@@ -352,12 +375,20 @@ export function SetupPreview() {
         )}
       </header>
 
-      <main className="sp-main">
+      <main
+        id="workspace"
+        className="sp-main"
+        ref={connected?.main}
+        tabIndex={-1}
+      >
         <div className="sp-content" key={step} ref={content}>
           {step === DONE ? (
             <Complete
-              provider={settings.setupStarted ? settings.provider : undefined}
-              browser={browser}
+              provider={
+                connected?.settings.provider ??
+                (settings.setupStarted ? settings.provider : undefined)
+              }
+              browser={connected ? connected.browser : browser}
               onReview={() => void go(COUNT)}
               onFinish={() => setLeaving(true)}
             />
@@ -370,6 +401,12 @@ export function SetupPreview() {
                   </h1>
                   <p>{current.note}</p>
                 </div>
+                {connected?.error && (
+                  <div className="sp-notice is-error" role="alert">
+                    <AlertTriangle size={17} aria-hidden="true" />
+                    <span>{connected.error}</span>
+                  </div>
+                )}
                 {block && (
                   <span className="sp-blocked" role="status">
                     <AlertTriangle size={15} aria-hidden="true" />

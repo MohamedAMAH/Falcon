@@ -5,6 +5,7 @@ import { _electron, expect } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { appInfo } from "../dist/desktop/main/app-info.js";
 import { Store } from "../dist/desktop/main/store.js";
+import { ONBOARDING_COMPLETE } from "../dist/desktop/shared/types.js";
 import { posting, sampleProfile } from "../tests/samples.mjs";
 
 const packaged = process.argv.includes("--packaged");
@@ -472,41 +473,59 @@ try {
   await expect(button(restoredDocuments, "Open sample-cv.pdf")).toBeVisible();
   await screenshot(page, "documents-setup");
   await button(page, "Continue").click();
-  await heading(page, "Tailoring library");
+  await heading(page, "How Falcon tailors");
   const uploaded = await page.evaluate(() => window.falcon.snapshot());
   assert.equal(uploaded.documents[0].kind, "recommendation");
   assert.equal(uploaded.stagedAttachments.length, 0);
-  await page.getByRole("spinbutton", { name: "CV page limit" }).fill("2");
-  await button(page, "Continue").click();
-  await heading(page, "Profile conversation");
-  await page.getByLabel("Factual corrections").fill("Fixture correction");
-  await button(page, "Continue").click();
-  await heading(page, "Application answers");
-  await page.getByLabel("Enrollment").fill("Enrolled");
-  await page.getByLabel("Weekly hours", { exact: true }).fill("20");
-  await button(page, "Continue").click();
-  await heading(page, "Search preferences");
-  const saved = await page.evaluate(
-    async () => (await window.falcon.snapshot()).settings,
+  await expect(page.locator(".sidebar")).toHaveCount(0);
+  for (const title of [
+    "Your rules",
+    "Talk to Falcon",
+    "Save common answers",
+    "What are you looking for?",
+    "Where should Falcon look?",
+    "Follow the replies",
+  ]) {
+    await button(page, "Continue").click();
+    await heading(page, title);
+  }
+  await button(page, "Finish setup").click();
+  await heading(page, "Setup complete");
+  assert.equal(
+    (await page.evaluate(() => window.falcon.snapshot())).settings.step,
+    3,
   );
-  assert.equal(saved.profile.pageLimit, 2);
-  assert.deepEqual(saved.profile.corrections, ["Fixture correction"]);
-  assert.equal(saved.answers.enrollment, "Enrolled");
   await desktop.close();
 
   desktop = await launch();
   page = await start();
-  await heading(page, "Search preferences");
-  await page
-    .getByLabel("Occupations", { exact: true })
-    .fill("Softwareentwickler");
-  await button(page, "Add occupation").click();
-  await button(page, "Continue").click();
-  await heading(page, "Sources");
-  await page.getByLabel("Bundesagentur für Arbeit", { exact: true }).uncheck();
-  await button(page, "Continue").click();
-  await heading(page, "Optional inboxes");
-  await button(page, "Go to Overview").click();
+  await heading(page, "How Falcon tailors");
+  await page.evaluate(async (step) => {
+    const { settings } = await window.falcon.snapshot();
+    await window.falcon.run({
+      type: "settings",
+      patch: {
+        step,
+        profile: {
+          ...settings.profile,
+          pageLimit: 2,
+          corrections: ["Fixture correction"],
+        },
+        answers: {
+          ...settings.answers,
+          enrollment: "Enrolled",
+          weeklyHours: 20,
+        },
+        preferences: {
+          ...settings.preferences,
+          occupations: ["Softwareentwickler"],
+        },
+        sources: settings.sources.map((source) =>
+          source.id === "ba" ? { ...source, enabled: false } : source,
+        ),
+      },
+    });
+  }, ONBOARDING_COMPLETE);
   await heading(page, "Overview");
   await screenshot(page, "first-search");
   await button(page, "Run first search").click();

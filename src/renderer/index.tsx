@@ -10,8 +10,6 @@ import { flushSync } from "react-dom";
 import {
   Activity as ActivityIcon,
   BriefcaseBusiness,
-  Check,
-  ChevronRight,
   ClipboardList,
   ContactRound,
   LayoutGrid,
@@ -27,7 +25,6 @@ import "./setup-connections.css";
 import logo from "../../assets/falcon.svg";
 import type { Command, Settings, Snapshot } from "../shared/types";
 import { ONBOARDING_COMPLETE } from "../shared/types";
-import { cvSetupIssue } from "../shared/setup-cv";
 import {
   Activity,
   Applications,
@@ -45,6 +42,8 @@ import {
 } from "./settings";
 import { ErrorMessage, Loading, Panel, stamp } from "./ui";
 import { ConnectionSetup, SetupWelcome } from "./setup-connections";
+import { SetupPreview, setupStepNames } from "./setup-preview/SetupPreview";
+import { PreviewProvider } from "./setup-preview/PreviewStates";
 
 function stylesheet(href: string, media: string) {
   const link = document.createElement("link");
@@ -70,29 +69,6 @@ const nav = [
   { title: "Settings", icon: Settings2 },
 ] as const;
 type View = (typeof nav)[number]["title"];
-const setup = [
-  "AI provider",
-  "BrowserOS Neo",
-  "Documents",
-  "Tailoring library",
-  "Profile conversation",
-  "Application answers",
-  "Search preferences",
-  "Sources",
-  "Optional inboxes",
-];
-const setupNotes = [
-  "Choose a subscription and set the models Falcon uses to review jobs and prepare applications.",
-  "Set up the optional browser Falcon uses to open application pages.",
-  "Upload a PDF and confirm your CV details.",
-  "Add example work and choose how Falcon tailors your documents.",
-  "Share background and rules Falcon should use in your applications.",
-  "Save details such as availability, weekly hours and salary expectations.",
-  "Set the occupations, opportunity types and locations for your search.",
-  "Choose where Falcon looks for open postings.",
-  "Connect a read-only inbox to match replies to your tracked applications.",
-];
-
 type Slide = "forward" | "back";
 let activeTransition: ViewTransition | undefined;
 
@@ -130,10 +106,11 @@ function App() {
   const main = useRef<HTMLElement>(null);
   const movingStep = useRef(false);
   const connectionSetup = data !== null && data.settings.step < 3;
+  const onboarding = data !== null && data.settings.step < ONBOARDING_COMPLETE;
   useLayoutEffect(() => {
-    workspaceStyles.media = connectionSetup ? "not all" : "all";
-    setupStyles.media = connectionSetup ? "all" : "not all";
-  }, [connectionSetup]);
+    workspaceStyles.media = onboarding ? "not all" : "all";
+    setupStyles.media = onboarding ? "all" : "not all";
+  }, [onboarding]);
   const refresh = useCallback(async () => {
     setData(await window.falcon.snapshot());
   }, []);
@@ -195,6 +172,11 @@ function App() {
     },
     [refresh],
   );
+  const backFromPreview = useCallback(
+    (position: number) =>
+      run({ type: "settings", patch: { step: position - 1 } }, "back"),
+    [run],
+  );
   function navigate(
     destination: View,
     selected?: number,
@@ -221,7 +203,6 @@ function App() {
     );
   const props = { data, run };
   const index = data.settings.step;
-  const onboarding = index < ONBOARDING_COMPLETE;
   const searching = data.searches[0]?.finished === null;
   const active = data.queues.filter((item) => item.state === "running").length;
   const needsAttention = new Set([
@@ -230,7 +211,6 @@ function App() {
       .filter((item) => ["needs-input", "uncertain"].includes(item.state))
       .map((item) => item.jobId),
   ]).size;
-  const formStep = [3, 4, 5, 6, 7].includes(index);
   async function advance(patch?: Partial<Settings>) {
     if (!data) return;
     const settings = { ...data.settings, ...patch };
@@ -242,21 +222,6 @@ function App() {
       setError(
         "Check the sign-in for the selected subscription before continuing.",
       );
-      return;
-    }
-    if (index === 2) {
-      const issue = cvSetupIssue(data.documents, settings.profile);
-      if (issue) {
-        setError(issue);
-        return;
-      }
-    }
-    if (index === 6 && !settings.preferences.occupations.length) {
-      setError("Add at least one occupation before continuing.");
-      return;
-    }
-    if (index === 7 && !settings.sources.some((source) => source.enabled)) {
-      setError("Enable at least one source before continuing.");
       return;
     }
     await run(
@@ -301,7 +266,7 @@ function App() {
             return false;
           }
         }}
-        steps={setup}
+        steps={setupStepNames}
         main={main}
         error={error}
         advance={advance}
@@ -314,6 +279,21 @@ function App() {
           void run({ type: "settings", patch }, "back");
         }}
       />
+    );
+  }
+  if (onboarding) {
+    return (
+      <PreviewProvider>
+        <SetupPreview
+          connected={{
+            settings: data.settings,
+            browser: data.browser,
+            main,
+            error,
+            back: backFromPreview,
+          }}
+        />
+      </PreviewProvider>
     );
   }
   return (
@@ -329,259 +309,160 @@ function App() {
             <small>Job search studio</small>
           </div>
         </div>
-        {onboarding ? (
-          <nav aria-label="Setup progress">
-            <ol className="steps">
-              {setup.map((label, step) => (
-                <li key={label}>
-                  <button
-                    disabled={step > index}
-                    aria-current={step === index ? "step" : undefined}
-                    onClick={() =>
-                      step < index &&
-                      void run({ type: "settings", patch: { step } }, "back")
-                    }
-                  >
-                    <span className="step-mark">
-                      {step < index ? <Check size={15} /> : step + 1}
-                    </span>
-                    {label}
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </nav>
-        ) : (
-          <nav className="nav" aria-label="Workspace">
-            {nav.map(({ title, icon: Icon }, i) => (
-              <button
-                key={title}
-                className={i === 5 ? "nav-break" : ""}
-                aria-current={view === title ? "page" : undefined}
-                onClick={() => navigate(title)}
-              >
-                <span className="nav-icon">
-                  <Icon size={18} strokeWidth={1.7} />
-                </span>
-                <span>{title}</span>
-                {title === "Applications" && needsAttention > 0 && (
-                  <span className="nav-count">{needsAttention}</span>
-                )}
-              </button>
-            ))}
-          </nav>
-        )}
+        <nav className="nav" aria-label="Workspace">
+          {nav.map(({ title, icon: Icon }, i) => (
+            <button
+              key={title}
+              className={i === 5 ? "nav-break" : ""}
+              aria-current={view === title ? "page" : undefined}
+              onClick={() => navigate(title)}
+            >
+              <span className="nav-icon">
+                <Icon size={18} strokeWidth={1.7} />
+              </span>
+              <span>{title}</span>
+              {title === "Applications" && needsAttention > 0 && (
+                <span className="nav-count">{needsAttention}</span>
+              )}
+            </button>
+          ))}
+        </nav>
         <div className="sidebar-status" role="status">
           <span className={`dot ${searching || active ? "working" : ""}`} />
           <span>
-            {onboarding
-              ? "Setup in progress"
-              : searching
-                ? "Searching sources"
-                : active
-                  ? `${active} background ${active === 1 ? "task" : "tasks"}`
-                  : "Falcon is running"}
+            {searching
+              ? "Searching sources"
+              : active
+                ? `${active} background ${active === 1 ? "task" : "tasks"}`
+                : "Falcon is running"}
           </span>
         </div>
       </aside>
-      <main
-        id="workspace"
-        ref={main}
-        tabIndex={-1}
-        className={`workspace ${onboarding ? "setup" : ""}`}
-      >
+      <main id="workspace" ref={main} tabIndex={-1} className="workspace">
         {error && <ErrorMessage message={error} />}
-        {onboarding ? (
-          <>
-            <div className="page-header">
-              <div>
-                <h1>{setup[index]}</h1>
-                <p>{setupNotes[index]}</p>
+        <div className="screen" key={route}>
+          {view === "Overview" && <Overview {...props} navigate={navigate} />}
+          {view === "Jobs" && (
+            <Jobs {...props} selected={job} initialFilter={filter} />
+          )}
+          {view === "Applications" && (
+            <Applications {...props} selected={job} />
+          )}
+          {view === "Activity" && <Activity {...props} />}
+          {view === "Sources" && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1>Sources</h1>
+                  <p>
+                    Choose where Falcon collects postings and review each run.
+                  </p>
+                </div>
               </div>
-              <span className="step-label">
-                Step {index + 1} of {setup.length}
-              </span>
-            </div>
-            {index === 3 && (
-              <ProfileSettings
-                key="library"
-                {...props}
-                section="library"
-                onContinue={advance}
-              />
-            )}
-            {index === 4 && (
-              <ProfileSettings
-                key="conversation"
-                {...props}
-                section="conversation"
-                onContinue={advance}
-              />
-            )}
-            {index === 5 && (
-              <ProfileSettings
-                key="answers"
-                {...props}
-                section="answers"
-                onContinue={advance}
-              />
-            )}
-            {index === 6 && (
-              <PreferenceSettings {...props} onContinue={advance} />
-            )}
-            {index === 7 && <SourceSettings {...props} onContinue={advance} />}
-            {index === 8 && <Connections {...props} inboxOnly />}
-            <div className="setup-footer">
-              {index > 0 && (
-                <button
-                  onClick={() =>
-                    void run(
-                      { type: "settings", patch: { step: index - 1 } },
-                      "back",
-                    )
-                  }
-                >
-                  Back
-                </button>
-              )}
-              <button
-                className="primary"
-                type={formStep ? "submit" : "button"}
-                form={formStep ? "setup-form" : undefined}
-                onClick={formStep ? undefined : () => void advance()}
-              >
-                {index === setup.length - 1 ? "Go to Overview" : "Continue"}
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            </div>
-          </>
-        ) : (
-          <div className="screen" key={route}>
-            {view === "Overview" && <Overview {...props} navigate={navigate} />}
-            {view === "Jobs" && (
-              <Jobs {...props} selected={job} initialFilter={filter} />
-            )}
-            {view === "Applications" && (
-              <Applications {...props} selected={job} />
-            )}
-            {view === "Activity" && <Activity {...props} />}
-            {view === "Sources" && (
-              <>
-                <div className="page-header">
-                  <div>
-                    <h1>Sources</h1>
-                    <p>
-                      Choose where Falcon collects postings and review each run.
-                    </p>
-                  </div>
+              <SourceSettings {...props} />
+              <Panel title="Search history">
+                {data.searches.length ? (
+                  <ul className="rows">
+                    {data.searches.map((item) => (
+                      <li className="list-row" key={item.id}>
+                        <details>
+                          <summary>
+                            {stamp(item.started)} ·{" "}
+                            {item.finished ? "Finished" : "Running"}
+                          </summary>
+                          <p>
+                            {item.criteria.occupations.join(", ") ||
+                              "All configured occupations"}
+                            {item.criteria.places.length
+                              ? " · " +
+                                item.criteria.places
+                                  .map(
+                                    (place) =>
+                                      place.name +
+                                      " (" +
+                                      place.modes.join(", ") +
+                                      ")",
+                                  )
+                                  .join(", ")
+                              : ""}
+                          </p>
+                          <ul>
+                            {item.results.map((result) => (
+                              <li key={result.source}>
+                                {data.settings.sources.find(
+                                  (source) => source.id === result.source,
+                                )?.label ?? result.source}{" "}
+                                · {result.state} · {result.count}
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="muted">
+                    Searches and the criteria used will appear here.
+                  </p>
+                )}
+              </Panel>
+            </>
+          )}
+          {view === "Documents & profile" && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1>Documents &amp; profile</h1>
+                  <p>
+                    Keep your original PDFs, CV details and application answers
+                    together.
+                  </p>
                 </div>
-                <SourceSettings {...props} />
-                <Panel title="Search history">
-                  {data.searches.length ? (
-                    <ul className="rows">
-                      {data.searches.map((item) => (
-                        <li className="list-row" key={item.id}>
-                          <details>
-                            <summary>
-                              {stamp(item.started)} ·{" "}
-                              {item.finished ? "Finished" : "Running"}
-                            </summary>
-                            <p>
-                              {item.criteria.occupations.join(", ") ||
-                                "All configured occupations"}
-                              {item.criteria.places.length
-                                ? " · " +
-                                  item.criteria.places
-                                    .map(
-                                      (place) =>
-                                        place.name +
-                                        " (" +
-                                        place.modes.join(", ") +
-                                        ")",
-                                    )
-                                    .join(", ")
-                                : ""}
-                            </p>
-                            <ul>
-                              {item.results.map((result) => (
-                                <li key={result.source}>
-                                  {data.settings.sources.find(
-                                    (source) => source.id === result.source,
-                                  )?.label ?? result.source}{" "}
-                                  · {result.state} · {result.count}
-                                </li>
-                              ))}
-                            </ul>
-                          </details>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="muted">
-                      Searches and the criteria used will appear here.
-                    </p>
-                  )}
-                </Panel>
-              </>
-            )}
-            {view === "Documents & profile" && (
-              <>
-                <div className="page-header">
-                  <div>
-                    <h1>Documents &amp; profile</h1>
-                    <p>
-                      Keep your original PDFs, CV details and application
-                      answers together.
-                    </p>
-                  </div>
+              </div>
+              <ProfileSettings {...props} />
+            </>
+          )}
+          {view === "Search preferences" && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1>Search preferences</h1>
+                  <p>
+                    These criteria apply to your next scheduled or manual
+                    search.
+                  </p>
                 </div>
-                <ProfileSettings {...props} />
-              </>
-            )}
-            {view === "Search preferences" && (
-              <>
-                <div className="page-header">
-                  <div>
-                    <h1>Search preferences</h1>
-                    <p>
-                      These criteria apply to your next scheduled or manual
-                      search.
-                    </p>
-                  </div>
+              </div>
+              <PreferenceSettings {...props} />
+            </>
+          )}
+          {view === "Connections" && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1>Connections</h1>
+                  <p>
+                    Manage job-source credentials, inboxes and career-site
+                    identities.
+                  </p>
                 </div>
-                <PreferenceSettings {...props} />
-              </>
-            )}
-            {view === "Connections" && (
-              <>
-                <div className="page-header">
-                  <div>
-                    <h1>Connections</h1>
-                    <p>
-                      Manage job-source credentials, inboxes and career-site
-                      identities.
-                    </p>
-                  </div>
+              </div>
+              <Connections {...props} />
+              <BrowserSetup {...props} />
+            </>
+          )}
+          {view === "Settings" && (
+            <>
+              <div className="page-header">
+                <div>
+                  <h1>Settings</h1>
+                  <p>Manage the subscription and background session limits.</p>
                 </div>
-                <Connections {...props} />
-                <BrowserSetup {...props} />
-              </>
-            )}
-            {view === "Settings" && (
-              <>
-                <div className="page-header">
-                  <div>
-                    <h1>Settings</h1>
-                    <p>
-                      Manage the subscription and background session limits.
-                    </p>
-                  </div>
-                </div>
-                <ProviderSettings {...props} />
-              </>
-            )}
-          </div>
-        )}
+              </div>
+              <ProviderSettings {...props} />
+            </>
+          )}
+        </div>
       </main>
     </div>
   );
