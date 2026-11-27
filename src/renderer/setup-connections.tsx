@@ -18,7 +18,11 @@ import type {
   Snapshot,
 } from "../shared/types";
 import { Dropdown } from "./dropdown";
-import { initialAttachmentRows, SetupDocuments } from "./setup-documents";
+import {
+  emptyAttachmentRow,
+  initialAttachmentRows,
+  SetupDocuments,
+} from "./setup-documents";
 import { cvSetupIssue } from "../shared/setup-cv";
 import type { Run } from "./ui";
 
@@ -219,7 +223,12 @@ export function ConnectionSetup({
 }: {
   data: Pick<
     Snapshot,
-    "settings" | "providers" | "browser" | "documents" | "stagedAttachments"
+    | "settings"
+    | "providers"
+    | "browser"
+    | "documents"
+    | "stagedAttachments"
+    | "attachmentChanges"
   >;
   run: Run;
   dropCv?: (file: File) => Promise<boolean>;
@@ -237,10 +246,21 @@ export function ConnectionSetup({
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [documentBusy, setDocumentBusy] = useState("");
-  const [attachmentRows, setAttachmentRows] = useState(() =>
-    initialAttachmentRows(data),
-  );
-  const [removedAttachments, setRemovedAttachments] = useState<string[]>([]);
+  const [emptyAttachment] = useState(emptyAttachmentRow);
+  const [editedAttachments, setEditedAttachments] =
+    useState<AttachmentChanges>();
+  const restoredRows = initialAttachmentRows(data);
+  const draftAttachments = editedAttachments ?? data.attachmentChanges;
+  const rows = draftAttachments?.rows ?? [];
+  const removed = draftAttachments?.removed ?? [];
+  const knownRows = new Set([...removed, ...rows.map(({ id }) => id)]);
+  const attachmentChanges = {
+    rows:
+      draftAttachments || restoredRows.length
+        ? [...rows, ...restoredRows.filter(({ id }) => !knownRows.has(id))]
+        : [emptyAttachment],
+    removed,
+  };
   const hints = useId();
   const browser = data.settings.step === 1;
   const documents = data.settings.step === 2;
@@ -284,15 +304,16 @@ export function ConnectionSetup({
     }
   }
 
+  function editAttachments(changes: AttachmentChanges) {
+    setEditedAttachments(changes);
+    void run({ type: "edit-attachments", changes });
+  }
+
   async function next() {
     if (saving || blocked) return;
     setSaving(true);
     try {
-      if (documents)
-        await finishDocuments({
-          rows: attachmentRows,
-          removed: removedAttachments,
-        });
+      if (documents) await finishDocuments(attachmentChanges);
       else if (browser) await advance();
       else
         await advance({
@@ -417,14 +438,20 @@ export function ConnectionSetup({
                 onCvSelected={onCvSelected}
                 busy={saving ? "Saving documents" : documentBusy}
                 setBusy={setDocumentBusy}
-                attachmentRows={attachmentRows}
-                setAttachmentRows={setAttachmentRows}
+                attachmentRows={attachmentChanges.rows}
+                setAttachmentRows={(update) =>
+                  editAttachments({
+                    ...attachmentChanges,
+                    rows: update(attachmentChanges.rows),
+                  })
+                }
                 removeAttachments={(ids) => {
-                  setAttachmentRows((rows) =>
-                    rows.filter(({ id }) => !ids.includes(id)),
-                  );
-                  setRemovedAttachments((previous) => [...previous, ...ids]);
-                  void run({ type: "discard-staged-attachments", ids });
+                  editAttachments({
+                    rows: attachmentChanges.rows.filter(
+                      ({ id }) => !ids.includes(id),
+                    ),
+                    removed: [...attachmentChanges.removed, ...ids],
+                  });
                 }}
               />
             ) : browser ? (

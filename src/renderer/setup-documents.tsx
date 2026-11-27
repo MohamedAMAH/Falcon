@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type DragEvent,
-  type SetStateAction,
-} from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import {
   Check,
   FileText,
@@ -32,7 +25,7 @@ const CHECKING_FORMAT = "Preparing CV review";
 const UPLOADING_ATTACHMENT = "Uploading document";
 const SAVING_CV = "Saving your CV";
 
-const emptyAttachmentRow = (): AttachmentChoice => ({
+export const emptyAttachmentRow = (): AttachmentChoice => ({
   id: crypto.randomUUID(),
   kind: "recommendation",
 });
@@ -50,7 +43,7 @@ export function initialAttachmentRows({
   for (const { id } of stagedAttachments ?? []) {
     if (!rows.has(id)) rows.set(id, { id, kind: "recommendation" });
   }
-  return rows.size ? [...rows.values()] : [emptyAttachmentRow()];
+  return [...rows.values()];
 }
 
 function CvVersionSummary({
@@ -117,7 +110,9 @@ export function SetupDocuments({
   busy: string;
   setBusy: (value: string) => void;
   attachmentRows: AttachmentChoice[];
-  setAttachmentRows: Dispatch<SetStateAction<AttachmentChoice[]>>;
+  setAttachmentRows: (
+    update: (rows: AttachmentChoice[]) => AttachmentChoice[],
+  ) => void;
   removeAttachments: (ids: string[]) => void;
 }) {
   const { profile } = data.settings;

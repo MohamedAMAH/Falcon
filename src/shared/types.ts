@@ -319,6 +319,7 @@ export interface Snapshot {
   providerPause: string | null;
   documents: DocumentRecord[];
   stagedAttachments?: StagedAttachment[];
+  attachmentChanges?: AttachmentChanges;
   connections: Connection[];
   providers: Partial<Record<Provider, Detection>>;
   browser: BrowserStatus | null;
@@ -342,7 +343,7 @@ export type Command =
   | { type: "import"; kind: DocumentRecord["kind"] }
   | { type: "stage-attachment"; id: string }
   | { type: "open-staged-attachment"; id: string }
-  | { type: "discard-staged-attachments"; ids: string[] }
+  | { type: "edit-attachments"; changes: AttachmentChanges }
   | { type: "finish-documents"; changes: AttachmentChanges }
   | { type: "extract"; id?: string; language?: Language }
   | { type: "refresh-cv-format" }

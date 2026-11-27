@@ -81,7 +81,7 @@ let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
 let store: Store;
-const attachmentDrafts = new AttachmentDrafts();
+let attachmentDrafts: AttachmentDrafts;
 let fixture: Awaited<ReturnType<typeof loadTestFixture>> | undefined;
 let engine: Engine;
 let root: string;
@@ -367,10 +367,12 @@ async function run(command: Command) {
       return attachmentDrafts.pick(window, command.id);
     case "open-staged-attachment":
       return attachmentDrafts.open(command.id);
-    case "discard-staged-attachments":
-      return attachmentDrafts.discard(command.ids);
+    case "edit-attachments":
+      if (store.settings().step !== 2)
+        throw new Error("Edit additional documents during the Documents step.");
+      return attachmentDrafts.edit(command.changes);
     case "finish-documents":
-      await attachmentDrafts.save(store, root, command.changes, () => {
+      await attachmentDrafts.save(root, command.changes, () => {
         if (store.settings().step !== 2)
           throw new Error("Return to the Documents step before saving.");
         settingsPatch({ step: 3 });
@@ -628,6 +630,7 @@ async function initialize() {
   root = engineRoot(app.getPath("userData"));
   await mkdir(root, { recursive: true });
   store = new Store(join(root, "falcon.sqlite"));
+  attachmentDrafts = new AttachmentDrafts(store);
   if (!testRoot) store.set("providers", {});
   fixture =
     testRoot && process.env.FALCON_TEST_FIXTURE
@@ -665,7 +668,7 @@ async function initialize() {
           (item) => item.jobId,
         ),
       ),
-      stagedAttachments: attachmentDrafts.snapshot(),
+      ...attachmentDrafts.snapshot(),
     };
   });
   ipcMain.handle("falcon:run", (event, command: Command) => {

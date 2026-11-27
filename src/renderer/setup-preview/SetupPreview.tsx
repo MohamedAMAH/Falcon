@@ -28,7 +28,10 @@ declare global {
       run(command: {
         type: "document-snapshot";
       }): Promise<
-        Pick<Snapshot, "settings" | "documents" | "stagedAttachments">
+        Pick<
+          Snapshot,
+          "settings" | "documents" | "stagedAttachments" | "attachmentChanges"
+        >
       >;
       run(
         command: Extract<
@@ -41,7 +44,7 @@ declare global {
               | "import"
               | "stage-attachment"
               | "open-staged-attachment"
-              | "discard-staged-attachments"
+              | "edit-attachments"
               | "finish-documents"
               | "extract"
               | "refresh-cv-format"
@@ -82,6 +85,8 @@ export function SetupPreview() {
   const [documents, setDocuments] = useState<Snapshot["documents"]>([]);
   const [stagedAttachments, setStagedAttachments] =
     useState<Snapshot["stagedAttachments"]>();
+  const [attachmentChanges, setAttachmentChanges] =
+    useState<Snapshot["attachmentChanges"]>();
   const [error, setError] = useState("");
 
   const refreshDocuments = useCallback(async () => {
@@ -92,6 +97,7 @@ export function SetupPreview() {
       setSettings(snapshot.settings);
       setDocuments(snapshot.documents);
       setStagedAttachments(snapshot.stagedAttachments);
+      setAttachmentChanges(snapshot.attachmentChanges);
     }
   }, []);
 
@@ -130,7 +136,7 @@ export function SetupPreview() {
           case "settings":
           case "import":
           case "stage-attachment":
-          case "discard-staged-attachments":
+          case "edit-attachments":
           case "finish-documents":
           case "extract":
           case "refresh-cv-format":
@@ -256,6 +262,7 @@ export function SetupPreview() {
           browser,
           documents,
           stagedAttachments,
+          attachmentChanges,
         }}
         steps={stepNames}
         error={connectionError}

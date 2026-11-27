@@ -6,11 +6,18 @@ import { currentDocuments, isDocumentKind } from "../shared/documents.js";
 import type {
   AttachmentChanges,
   DocumentRecord,
-  StagedAttachment,
+  Snapshot,
 } from "../shared/types.js";
 import { pickPdfs } from "./document-dialog.js";
 import { readDocumentPdf } from "./documents.js";
 import { now, type Store } from "./store.js";
+
+const DRAFT_KEY = "setup-attachment-drafts";
+
+interface DraftState {
+  files: [id: string, source: string][];
+  changes?: AttachmentChanges;
+}
 
 function originalFolder(root: string, document: DocumentRecord) {
   return join(root, "originals", document.id);
@@ -23,14 +30,26 @@ async function removeOriginal(root: string, document: DocumentRecord) {
 }
 
 export class AttachmentDrafts {
-  private files = new Map<string, { source: string; bytes: Buffer }>();
   private saving = false;
 
-  snapshot(): StagedAttachment[] {
-    return [...this.files].map(([id, file]) => ({
-      id,
-      filename: basename(file.source),
-    }));
+  constructor(private store: Store) {
+    if (!store.get("settings", null))
+      store.run("DELETE FROM kv WHERE key=?", DRAFT_KEY);
+  }
+
+  private get state() {
+    return this.store.get<DraftState>(DRAFT_KEY, { files: [] });
+  }
+
+  snapshot(): Pick<Snapshot, "stagedAttachments" | "attachmentChanges"> {
+    const { files, changes } = this.state;
+    return {
+      stagedAttachments: files.map(([id, source]) => ({
+        id,
+        filename: basename(source),
+      })),
+      attachmentChanges: changes,
+    };
   }
 
   async pick(window: BrowserWindow, id: string) {
@@ -39,27 +58,35 @@ export class AttachmentDrafts {
       filePaths: [source],
     } = await pickPdfs(window, "Choose an additional document");
     if (canceled || !source) return false;
-    this.files.set(id, { source, bytes: await readDocumentPdf(source) });
+    await readDocumentPdf(source);
+    const state = this.state;
+    const files = new Map(state.files);
+    files.set(id, source);
+    this.store.set(DRAFT_KEY, { ...state, files: [...files] });
     return true;
   }
 
   async open(id: string) {
-    const file = this.files.get(id);
-    if (!file || (await shell.openPath(file.source)))
+    const source = new Map(this.state.files).get(id);
+    if (!source || (await shell.openPath(source)))
       throw new Error("The selected PDF could not be opened.");
   }
 
-  discard(ids: string[]) {
-    for (const id of ids) this.files.delete(id);
+  edit(changes: AttachmentChanges) {
+    const files = this.state.files.filter(
+      ([id]) => !changes.removed.includes(id),
+    );
+    this.store.set(DRAFT_KEY, { files, changes });
   }
 
   async save(
-    store: Store,
     root: string,
     { rows, removed }: AttachmentChanges,
     advance: () => void,
   ) {
     if (this.saving) throw new Error("Documents are already being saved.");
+    const { store } = this;
+    const files = new Map(this.state.files);
     const saved = store
       .documents()
       .filter((document) => document.kind !== "cv");
@@ -86,12 +113,18 @@ export class AttachmentDrafts {
         )
           throw new Error("Check the additional document types.");
         seen.add(id);
-        const draft = this.files.get(id);
+        const source = files.get(id);
         const previous = existing.get(id);
-        if (draft) {
+        if (source) {
+          const filename = basename(source);
+          const bytes = await readDocumentPdf(source).catch(() => {
+            throw new Error(
+              `Couldn’t read ${filename}. Choose the PDF again before continuing.`,
+            );
+          });
           const document = {
             id: randomUUID(),
-            filename: basename(draft.source),
+            filename,
             kind,
             imported: now(),
             attachmentSlot: id,
@@ -99,7 +132,7 @@ export class AttachmentDrafts {
           const folder = originalFolder(root, document);
           await mkdir(folder, { recursive: true });
           created.push(document);
-          await writeFile(join(folder, document.filename), draft.bytes);
+          await writeFile(join(folder, document.filename), bytes);
         } else if (previous && previous.kind !== kind) {
           updated.push({ ...previous, kind });
         }
@@ -109,6 +142,7 @@ export class AttachmentDrafts {
         for (const document of updated) store.updateDocument(document);
         for (const document of toRemove) store.removeDocument(document.id);
         advance();
+        store.run("DELETE FROM kv WHERE key=?", DRAFT_KEY);
       });
     } catch (error) {
       await Promise.allSettled(
@@ -118,7 +152,6 @@ export class AttachmentDrafts {
     } finally {
       this.saving = false;
     }
-    this.files.clear();
     await Promise.allSettled(
       toRemove.map((document) => removeOriginal(root, document)),
     );
