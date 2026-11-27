@@ -973,7 +973,9 @@ export function MasterEditor({
   return (
     <section className="master cv-display">
       <header className="panel-heading">
-        <h3>{reviewTitle ?? `${language} CV details`}</h3>
+        <h3 tabIndex={reviewTitle ? -1 : undefined}>
+          {reviewTitle ?? `${language} CV details`}
+        </h3>
         {approved && !reviewTitle && (
           <span className="tag">
             <Check size={13} /> Confirmed

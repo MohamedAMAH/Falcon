@@ -86,10 +86,75 @@
   color: var(--card);
 }
 .sp-attachments h2,
-.sp-document-editor h3 {
+.sp-document-editor h3,
+.sp-cv-overview h2,
+.sp-cv-version h3 {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
+}
+.sp-cv-workflow {
+  scroll-margin-block-start: 16px;
+}
+.sp-review-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 220ms var(--out),
+    opacity 160ms var(--out);
+}
+.sp-review-collapse[data-collapsed="true"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.sp-review-collapse-body {
+  min-height: 0;
+  overflow: hidden;
+}
+.sp-cv-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  font-size: 0.92rem;
+}
+.sp-cv-progress .sp-drop-progress {
+  flex: none;
+  margin: 0;
+  background: var(--well);
+}
+.sp-cv-versions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
+  gap: 10px;
+}
+.sp-cv-version {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sp-cv-overview .sp-cv-version ul {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+.sp-cv-version li {
+  gap: 12px;
+}
+.sp-cv-version li small {
+  flex: none;
+}
+.sp-cv-version > button {
+  align-self: flex-start;
+  margin-top: auto;
+}
+.sp-cv-version .sp-cv-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--forest);
 }
 .sp-document-editor {
   display: grid;

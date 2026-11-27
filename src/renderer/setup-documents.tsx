@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type Dispatch,
@@ -6,6 +7,7 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  Check,
   FileText,
   LoaderCircle,
   Plus,
@@ -13,7 +15,12 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import type { AttachmentChoice, Language, Snapshot } from "../shared/types";
+import type {
+  AttachmentChoice,
+  Language,
+  Resume,
+  Snapshot,
+} from "../shared/types";
 import { ATTACHMENT_KINDS, currentDocuments } from "../shared/documents";
 import { Dropdown } from "./dropdown";
 import { MasterEditor } from "./settings";
@@ -23,6 +30,7 @@ const ANALYZING = "Analyzing your CV";
 const IMPORTING_CV = "Uploading your CV";
 const CHECKING_FORMAT = "Preparing CV review";
 const UPLOADING_ATTACHMENT = "Uploading document";
+const SAVING_CV = "Saving your CV";
 
 const emptyAttachmentRow = (): AttachmentChoice => ({
   id: crypto.randomUUID(),
@@ -43,6 +51,52 @@ export function initialAttachmentRows({
     if (!rows.has(id)) rows.set(id, { id, kind: "recommendation" });
   }
   return rows.size ? [...rows.values()] : [emptyAttachmentRow()];
+}
+
+function CvVersionSummary({
+  resume,
+  approved,
+  disabled,
+  action,
+  onReview,
+}: {
+  resume: Resume;
+  approved: boolean;
+  disabled: boolean;
+  action: string;
+  onReview: () => void;
+}) {
+  return (
+    <div className="sp-master sp-cv-version">
+      <div className="sp-master-head">
+        <h3 tabIndex={-1}>{languageName[resume.language]} CV</h3>
+        {approved && (
+          <small className="sp-cv-saved">
+            <Check size={14} aria-hidden="true" /> Saved
+          </small>
+        )}
+      </div>
+      <ul>
+        {resume.sections.map((section, index) => (
+          <li key={index}>
+            <span>{section.heading}</span>
+            <small>
+              {section.entries.length}{" "}
+              {section.entries.length === 1 ? "entry" : "entries"}
+            </small>
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="sp-ghost sp-compact-action"
+        disabled={disabled}
+        onClick={onReview}
+      >
+        {action}
+      </button>
+    </div>
+  );
 }
 
 export function SetupDocuments({
@@ -74,6 +128,8 @@ export function SetupDocuments({
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState("");
   const choosingCv = useRef(false);
+  const cvWorkflow = useRef<HTMLDivElement>(null);
+  const refocusReview = useRef(false);
   const attachments = currentDocuments(data.documents).filter(
     (item) => item.kind !== "cv",
   );
@@ -88,6 +144,18 @@ export function SetupDocuments({
   const canTranslate = approved && Boolean(details);
   const translation = profile.masters[second];
   const reviewed = review === "translation" ? translation : details;
+  const translating = `Translating your CV into ${languageName[second]}`;
+  const cvProgress = busy === SAVING_CV || busy === translating ? busy : "";
+  const bothSaved =
+    approved && Boolean(translation && profile.approved[second]);
+
+  useEffect(() => {
+    if (busy || !refocusReview.current) return;
+    refocusReview.current = false;
+    cvWorkflow.current
+      ?.querySelector<HTMLElement>("h2, h3")
+      ?.focus({ preventScroll: true });
+  }, [busy]);
 
   async function perform(label: string, action: () => Promise<boolean>) {
     if (busy) return false;
@@ -149,15 +217,47 @@ export function SetupDocuments({
     void run({ type: "open-file", group: "originals", id });
   }
 
-  /* Runs right after the original details are confirmed. */
-  async function translate() {
+  async function prepareTranslation() {
     setTranslateFailed(false);
-    const prepared = await perform(
-      `Translating your CV into ${languageName[second]}`,
-      () => run({ type: "translate" }),
-    );
+    const prepared = await run({ type: "translate" });
     setTranslateFailed(!prepared);
-    if (prepared) setReview("translation");
+    setReview(prepared ? "translation" : undefined);
+    return prepared;
+  }
+
+  function showReviewProgress() {
+    refocusReview.current = true;
+    cvWorkflow.current?.scrollIntoView({ block: "start" });
+  }
+
+  async function saveReview(resume: Resume, nextApproved: boolean) {
+    if (busy) return;
+    showReviewProgress();
+    await perform(SAVING_CV, async () => {
+      const collapsing = matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => window.setTimeout(resolve, 220));
+      const [saved] = await Promise.all([
+        run({ type: "save-master", resume, approved: nextApproved }),
+        collapsing,
+      ]);
+      if (!saved) return false;
+
+      if (review === "original") {
+        const changed = JSON.stringify(resume) !== JSON.stringify(details);
+        if (!translation || changed || translateFailed) {
+          setBusy(translating);
+          return prepareTranslation();
+        }
+        if (!profile.approved[second]) {
+          setReview("translation");
+          return true;
+        }
+      }
+
+      setReview(undefined);
+      return true;
+    });
   }
 
   async function openReview(version: "original" | "translation") {
@@ -296,107 +396,114 @@ export function SetupDocuments({
         )}
       </div>
 
-      {details && !review && !loadingCv && (
-        <div className={`sp-master${approved ? " is-approved" : ""}`}>
-          <div className="sp-master-head">
-            <span>
-              <strong>{languageName[original]} CV details</strong>
-              <small>
-                {approved
-                  ? "Confirmed for applications."
-                  : "Check what Falcon read from your PDF."}
-              </small>
-            </span>
-            <button
-              type="button"
-              className="sp-quiet"
-              disabled={!!busy}
-              onClick={() => void openReview("original")}
-            >
-              {busy === CHECKING_FORMAT
-                ? "Preparing review…"
-                : "Review CV details"}
-            </button>
-          </div>
-          <ul>
-            {details.sections.map((section, index) => (
-              <li key={index}>
-                <span>{section.heading}</span>
-                <small>
-                  {section.entries.length}{" "}
-                  {section.entries.length === 1 ? "entry" : "entries"}
-                </small>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {canTranslate && !review && !loadingCv && (
-        <div className="sp-row">
-          <span>
-            <strong>{languageName[second]} version</strong>
-            <small>
-              {profile.approved[second]
-                ? "Confirmed for applications."
-                : profile.masters[second]
-                  ? "Review and confirm the translation before Falcon uses it."
-                  : translateFailed
-                    ? "Falcon couldn’t translate your CV. Try again."
-                    : `Falcon translates your CV into ${languageName[second]} for postings in that language.`}
-            </small>
-          </span>
-          {translateFailed && (
-            <button
-              type="button"
-              className="sp-quiet"
-              disabled={!!busy}
-              onClick={() => void translate()}
-            >
-              <RefreshCw size={14} aria-hidden="true" /> Try again
-            </button>
+      {details && !loadingCv && (
+        <div className="sp-stack sp-cv-workflow" ref={cvWorkflow}>
+          {cvProgress && (
+            <div className="sp-cv-progress" role="status">
+              <span className="sp-drop-progress">
+                <LoaderCircle
+                  className="sp-spin"
+                  size={20}
+                  aria-hidden="true"
+                />
+              </span>
+              <strong>{cvProgress}…</strong>
+            </div>
           )}
-          {translation && !translateFailed && (
-            <button
-              type="button"
-              className="sp-quiet"
-              disabled={!!busy}
-              onClick={() => void openReview("translation")}
-            >{`Review ${languageName[second]} CV details`}</button>
+          {review && reviewed ? (
+            <div
+              className="sp-review-collapse"
+              data-collapsed={Boolean(cvProgress)}
+              inert={Boolean(cvProgress)}
+            >
+              <div className="sp-review-collapse-body">
+                <div className="sp-document-editor">
+                  <MasterEditor
+                    key={reviewed.language + JSON.stringify(reviewed)}
+                    value={reviewed}
+                    approved={!!profile.approved[reviewed.language]}
+                    reviewTitle={
+                      review === "original"
+                        ? "Review your CV"
+                        : `Review the ${languageName[second]} translation`
+                    }
+                    disabled={!!busy}
+                    onSave={saveReview}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            !cvProgress && (
+              <section
+                className="sp-stack sp-cv-overview"
+                aria-label="CV versions"
+              >
+                {bothSaved && translation && <h2 tabIndex={-1}>CV versions</h2>}
+                <div
+                  className={
+                    bothSaved && translation ? "sp-cv-versions" : "sp-stack"
+                  }
+                >
+                  <CvVersionSummary
+                    resume={details}
+                    approved={approved}
+                    disabled={!!busy}
+                    action={
+                      busy === CHECKING_FORMAT
+                        ? "Preparing review…"
+                        : bothSaved
+                          ? `Review ${languageName[original]} CV`
+                          : "Review CV details"
+                    }
+                    onReview={() => void openReview("original")}
+                  />
+                  {bothSaved && translation && (
+                    <CvVersionSummary
+                      resume={translation}
+                      approved
+                      disabled={!!busy}
+                      action={`Review ${languageName[second]} CV`}
+                      onReview={() => void openReview("translation")}
+                    />
+                  )}
+                </div>
+                {canTranslate && !bothSaved && (
+                  <div className="sp-row">
+                    <span>
+                      <strong>{languageName[second]} version</strong>
+                      <small>
+                        {translateFailed
+                          ? "Falcon couldn’t translate your CV. Try again."
+                          : translation
+                            ? "Review and save the translation before Falcon uses it."
+                            : `For applications in ${languageName[second]}.`}
+                      </small>
+                    </span>
+                    <button
+                      type="button"
+                      className="sp-quiet"
+                      disabled={!!busy}
+                      onClick={() => {
+                        if (translation && !translateFailed)
+                          void openReview("translation");
+                        else {
+                          showReviewProgress();
+                          void perform(translating, prepareTranslation);
+                        }
+                      }}
+                    >
+                      {translateFailed
+                        ? "Try again"
+                        : translation
+                          ? "Review translation"
+                          : `Translate to ${languageName[second]}`}
+                    </button>
+                  </div>
+                )}
+              </section>
+            )
           )}
-        </div>
-      )}
-
-      {review && reviewed && !loadingCv && (
-        <div className="sp-document-editor">
-          <MasterEditor
-            key={reviewed.language + JSON.stringify(reviewed)}
-            value={reviewed}
-            approved={!!profile.approved[reviewed.language]}
-            reviewTitle={
-              review === "original"
-                ? "Review your CV"
-                : `Review the ${languageName[second]} translation`
-            }
-            disabled={!!busy}
-            onSave={async (resume, nextApproved) => {
-              const saved = await perform("Saving your CV details", () =>
-                run({
-                  type: "save-master",
-                  resume,
-                  approved: nextApproved,
-                }),
-              );
-              if (!saved) return;
-              setReview(undefined);
-              if (review === "original") {
-                const changed =
-                  JSON.stringify(resume) !== JSON.stringify(details);
-                if (!translation || changed) await translate();
-                else if (!profile.approved[second]) setReview("translation");
-              }
-            }}
-          />
         </div>
       )}
 
@@ -536,6 +643,7 @@ export function SetupDocuments({
         </small>
       </section>
       {busy &&
+        !cvProgress &&
         !loadingCv &&
         busy !== UPLOADING_ATTACHMENT &&
         busy !== CHECKING_FORMAT && (

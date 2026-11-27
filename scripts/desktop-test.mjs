@@ -403,13 +403,12 @@ try {
   );
   await button(page, "Save").click();
   await expect(
-    page.locator(".sp-master").getByText("Confirmed for applications."),
+    page.getByRole("heading", { name: "CV versions" }),
   ).toBeVisible();
-  await expect(
-    page
-      .locator(".sp-documents .sp-row")
-      .getByText("Confirmed for applications."),
-  ).toBeVisible();
+  const versions = page.getByRole("region", { name: "CV versions" });
+  await expect(button(versions, "Review English CV")).toBeVisible();
+  await expect(button(versions, "Review German CV")).toBeVisible();
+  await expect(versions.getByText("Saved", { exact: true })).toHaveCount(2);
   const originals = await page.evaluate(async () => {
     const { settings, documents } = await window.falcon.snapshot();
     return {
