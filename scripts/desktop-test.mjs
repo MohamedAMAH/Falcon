@@ -490,6 +490,25 @@ try {
   await expect(page.locator(".sidebar")).toHaveCount(0);
   await button(page, "Continue").click();
   await heading(page, "Talk to Falcon about your rules");
+  const conversationPreparations = () =>
+    page.evaluate(
+      async () =>
+        (await window.falcon.snapshot()).sessions.filter(
+          ({ task }) => task === "Prepare setup conversation",
+        ).length,
+    );
+  assert.equal(await conversationPreparations(), 1);
+  await button(page, "Back").click();
+  await heading(page, "How Falcon tailors");
+  await button(page, "Continue").click();
+  await heading(page, "Talk to Falcon about your rules");
+  assert.equal(await conversationPreparations(), 1);
+  await button(page, "Back").click();
+  await heading(page, "How Falcon tailors");
+  await button(page, "More pages").click();
+  await button(page, "Continue").click();
+  await heading(page, "Talk to Falcon about your rules");
+  assert.equal(await conversationPreparations(), 2);
   await page
     .getByLabel("Message", { exact: true })
     .fill("Show B2 German when the posting asks for German.");

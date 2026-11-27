@@ -1,3 +1,5 @@
+import type { Profile } from "./types.js";
+
 export const cvWritingOptions = [
   {
     id: "hyphens",
@@ -33,3 +35,27 @@ export const letterWritingOptions = [
       "Mention immediate availability only when the candidate has confirmed it.",
   },
 ] as const;
+type TailoringChoices = Pick<
+  Profile,
+  "pageLimit" | "preferredLanguage" | "tailoring"
+>;
+
+export function tailoringChanged(
+  saved: TailoringChoices,
+  draft: TailoringChoices,
+) {
+  const previous = saved.tailoring;
+  const next = draft.tailoring;
+  const sameOptions = (left: string[], right: string[]) =>
+    left.length === right.length && left.every((id) => right.includes(id));
+  return (
+    !previous ||
+    !next ||
+    saved.pageLimit !== draft.pageLimit ||
+    saved.preferredLanguage !== draft.preferredLanguage ||
+    previous.fillLastPage !== next.fillLastPage ||
+    previous.coverLetterLanguage !== next.coverLetterLanguage ||
+    !sameOptions(previous.cvWriting, next.cvWriting) ||
+    !sameOptions(previous.coverLetterWriting, next.coverLetterWriting)
+  );
+}

@@ -47,7 +47,11 @@ import {
 import { chooseDocuments } from "./document-dialog.js";
 import { AttachmentDrafts } from "./attachment-drafts.js";
 import { cvSetupIssue } from "../shared/setup-cv.js";
-import { cvWritingOptions, letterWritingOptions } from "../shared/tailoring.js";
+import {
+  cvWritingOptions,
+  letterWritingOptions,
+  tailoringChanged,
+} from "../shared/tailoring.js";
 import {
   addBusinessDays,
   dateInBerlin,
@@ -416,6 +420,10 @@ async function run(command: Command) {
         )
       )
         throw new Error("Check the tailoring choices before continuing.");
+      if (!tailoringChanged(current.profile, command)) {
+        settingsPatch({ step: 4 });
+        return;
+      }
       const profile = {
         ...current.profile,
         pageLimit,

@@ -9,6 +9,7 @@ import {
 import { AlertTriangle, ArrowLeft, ArrowRight, Check } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
 import { defaultSettings } from "../../main/defaults";
+import { tailoringChanged } from "../../shared/tailoring";
 import type { Command, Settings, Snapshot } from "../../shared/types";
 import { ConnectionSetup, SetupWelcome } from "../setup-connections";
 import type { Run } from "../ui";
@@ -486,11 +487,15 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                       data={connected.data}
                       busy={saving}
                       onSave={async (command) => {
-                        setSaving(true);
+                        const changed = tailoringChanged(
+                          connected.data.settings.profile,
+                          command,
+                        );
+                        if (changed) setSaving(true);
                         try {
                           await connected.finishTailoring(command);
                         } finally {
-                          setSaving(false);
+                          if (changed) setSaving(false);
                         }
                       }}
                     />
