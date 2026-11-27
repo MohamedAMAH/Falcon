@@ -5,18 +5,6 @@ export const cvWritingOptions = [
     instruction:
       "Avoid hyphens and dashes in sentences. Keep date ranges, names and links intact.",
   },
-  {
-    id: "security",
-    label: "Describe security work in its authorized context",
-    instruction:
-      "Describe security work with its documented authorization, impact, disclosure and verified fixes.",
-  },
-  {
-    id: "ta",
-    label: "Leave out teaching assistant work",
-    instruction:
-      "Leave out teaching assistant work unless a locked or mandatory entry requires it.",
-  },
 ] as const;
 
 export const letterWritingOptions = [

@@ -1271,10 +1271,6 @@ export async function tailor(
         },
       })
     : language;
-  const reference = preferences?.referenceId
-    ? store.documents().find(({ id }) => id === preferences.referenceId)
-        ?.filename
-    : undefined;
   const writing = [
     ...(preferences
       ? cvWritingOptions
@@ -1285,11 +1281,6 @@ export async function tailor(
       ? letterWritingOptions
           .filter(({ id }) => preferences.coverLetterWriting.includes(id))
           .map(({ instruction }) => `Cover letter: ${instruction}`)
-      : []),
-    ...(reference
-      ? [
-          `Mention the attached reference PDF named ${JSON.stringify(reference)} in the cover letter.`,
-        ]
       : []),
   ];
   const master = profile.masters[language];

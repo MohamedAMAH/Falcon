@@ -17,6 +17,7 @@ import type {
 } from "../shared/types.js";
 import { defaultSettings } from "./defaults.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
+import { cvWritingOptions } from "../shared/tailoring.js";
 
 const encode = JSON.stringify;
 const decode = <T>(value: unknown): T => JSON.parse(String(value)) as T;
@@ -194,7 +195,24 @@ export class Store {
     );
   }
   settings() {
-    return this.get<Settings>("settings", defaultSettings);
+    const settings = this.get<Settings>("settings", defaultSettings);
+    const { profile } = settings;
+    const { tailoring } = profile;
+    if (!tailoring) return settings;
+    return {
+      ...settings,
+      profile: {
+        ...profile,
+        tailoring: {
+          fillLastPage: tailoring.fillLastPage,
+          coverLetterLanguage: tailoring.coverLetterLanguage,
+          cvWriting: tailoring.cvWriting.filter((id) =>
+            cvWritingOptions.some((option) => option.id === id),
+          ),
+          coverLetterWriting: tailoring.coverLetterWriting,
+        },
+      },
+    };
   }
   event(message: string, error = false) {
     this.run(

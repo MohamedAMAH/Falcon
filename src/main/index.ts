@@ -416,20 +416,6 @@ async function run(command: Command) {
         )
       )
         throw new Error("Check the tailoring choices before continuing.");
-      if (
-        tailoring.referenceId &&
-        !store
-          .documents()
-          .some(
-            ({ id, kind }) =>
-              id === tailoring.referenceId &&
-              (kind === "recommendation" ||
-                kind === "employment_reference" ||
-                kind === "interim_reference" ||
-                kind === "internship_certificate"),
-          )
-      )
-        throw new Error("Choose a reference from your additional documents.");
       const profile = {
         ...current.profile,
         pageLimit,

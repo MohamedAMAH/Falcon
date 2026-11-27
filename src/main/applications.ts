@@ -316,23 +316,7 @@ export async function prepareApplication(
     savedAnswers,
   );
   const documents = store.documents();
-  const reference = currentDocuments(documents).find(
-    ({ id }) => id === settings.profile.tailoring?.referenceId,
-  );
-  const selectedAttachments = chooseAttachments(
-    attachments,
-    reference
-      ? [reference, ...documents.filter(({ id }) => id !== reference.id)]
-      : documents,
-  );
-  if (reference && !selectedAttachments.some(({ id }) => id === reference.id))
-    selectedAttachments.push({
-      name: reference.filename,
-      kind: reference.kind,
-      id: reference.id,
-      required: false,
-      blocked: false,
-    });
+  const selectedAttachments = chooseAttachments(attachments, documents);
   const required = selectedAttachments.filter((item) => item.blocked);
   if (required.length)
     return block(

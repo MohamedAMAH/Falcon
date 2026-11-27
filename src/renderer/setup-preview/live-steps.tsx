@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Check, RefreshCw, Send, Trash2 } from "lucide-react";
-import { currentDocuments } from "../../shared/documents";
 import { cvWritingOptions, letterWritingOptions } from "../../shared/tailoring";
 import type {
   Command,
@@ -30,31 +29,18 @@ export function LiveTailoring({
   busy: boolean;
 }) {
   const { profile } = data.settings;
-  const references = currentDocuments(data.documents).filter(
-    ({ kind }) =>
-      kind === "recommendation" ||
-      kind === "employment_reference" ||
-      kind === "interim_reference" ||
-      kind === "internship_certificate",
-  );
   const [pageLimit, setPageLimit] = useState(profile.pageLimit);
   const [preferredLanguage, setPreferredLanguage] = useState(
     profile.preferredLanguage,
   );
-  const [tailoring, setTailoring] = useState<TailoringPreferences>(() =>
-    profile.tailoring
-      ? {
-          ...profile.tailoring,
-          referenceId: references.find(
-            ({ id }) => id === profile.tailoring?.referenceId,
-          )?.id,
-        }
-      : {
-          fillLastPage: true,
-          coverLetterLanguage: profile.preferredLanguage,
-          cvWriting: [],
-          coverLetterWriting: ["short", "stack", "greeting"],
-        },
+  const [tailoring, setTailoring] = useState<TailoringPreferences>(
+    () =>
+      profile.tailoring ?? {
+        fillLastPage: true,
+        coverLetterLanguage: profile.preferredLanguage,
+        cvWriting: [],
+        coverLetterWriting: ["short", "stack", "greeting"],
+      },
   );
   const toggle = (
     key: "cvWriting" | "coverLetterWriting",
@@ -159,28 +145,6 @@ export function LiveTailoring({
               />
             ))}
           </ul>
-          {references.length > 0 && (
-            <Group label="Reference to mention and attach">
-              <Dropdown
-                appearance="setup"
-                label="Reference letter"
-                value={tailoring.referenceId ?? ""}
-                options={[
-                  { value: "", label: "No reference" },
-                  ...references.map(({ id, filename }) => ({
-                    value: id,
-                    label: filename,
-                  })),
-                ]}
-                onChange={(referenceId) =>
-                  setTailoring({
-                    ...tailoring,
-                    referenceId: referenceId || undefined,
-                  })
-                }
-              />
-            </Group>
-          )}
         </Section>
       </fieldset>
     </form>

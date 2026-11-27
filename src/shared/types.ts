@@ -125,7 +125,6 @@ export interface TailoringPreferences {
   coverLetterLanguage: Language | "posting";
   cvWriting: string[];
   coverLetterWriting: string[];
-  referenceId?: string;
 }
 
 export interface Answers {
