@@ -107,10 +107,11 @@ function App() {
   const movingStep = useRef(false);
   const connectionSetup = data !== null && data.settings.step < 3;
   const onboarding = data !== null && data.settings.step < ONBOARDING_COMPLETE;
+  const useSettingsForms = data !== null && data.settings.step >= 5;
   useLayoutEffect(() => {
-    workspaceStyles.media = onboarding ? "not all" : "all";
+    workspaceStyles.media = onboarding && !useSettingsForms ? "not all" : "all";
     setupStyles.media = onboarding ? "all" : "not all";
-  }, [onboarding]);
+  }, [onboarding, useSettingsForms]);
   const refresh = useCallback(async () => {
     setData(await window.falcon.snapshot());
   }, []);
@@ -171,11 +172,6 @@ function App() {
       }
     },
     [refresh],
-  );
-  const backFromPreview = useCallback(
-    (position: number) =>
-      run({ type: "settings", patch: { step: position - 1 } }, "back"),
-    [run],
   );
   function navigate(
     destination: View,
@@ -286,11 +282,28 @@ function App() {
       <PreviewProvider>
         <SetupPreview
           connected={{
-            settings: data.settings,
-            browser: data.browser,
+            data,
             main,
             error,
-            back: backFromPreview,
+            run,
+            finishTailoring: (command) => run(command, "forward"),
+            move: async (position, patch) => {
+              if (patch?.preferences && !patch.preferences.occupations.length) {
+                setError("Add at least one occupation before continuing.");
+                return false;
+              }
+              if (
+                patch?.sources &&
+                !patch.sources.some((source) => source.enabled)
+              ) {
+                setError("Enable at least one source before continuing.");
+                return false;
+              }
+              return run(
+                { type: "settings", patch: { ...patch, step: position - 1 } },
+                position - 1 < index ? "back" : "forward",
+              );
+            },
           }}
         />
       </PreviewProvider>

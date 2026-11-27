@@ -9,11 +9,23 @@ import {
 import { AlertTriangle, ArrowLeft, ArrowRight, Check } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
 import { defaultSettings } from "../../main/defaults";
-import type { Command, Snapshot } from "../../shared/types";
+import type { Command, Settings, Snapshot } from "../../shared/types";
 import { ConnectionSetup, SetupWelcome } from "../setup-connections";
 import type { Run } from "../ui";
+import {
+  Connections,
+  PreferenceSettings,
+  ProfileSettings,
+  SourceSettings,
+} from "../settings";
 import { STEPS } from "./steps";
 import { Complete } from "./moments";
+import {
+  LiveRulesChat,
+  LiveTailoring,
+  SavingSetup,
+  tailoringFormId,
+} from "./live-steps";
 import {
   blocked,
   FIRST_PREVIEW_STEP,
@@ -72,23 +84,27 @@ const DONE = COUNT + 1;
 const quiet = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 interface ConnectedSetup {
-  settings: Snapshot["settings"];
-  browser: Snapshot["browser"];
+  data: Snapshot;
   main: Ref<HTMLElement>;
   error: string;
-  back: (position: number) => Promise<boolean>;
+  run: Run;
+  move: (position: number, patch?: Partial<Settings>) => Promise<boolean>;
+  finishTailoring: (
+    command: Extract<Command, { type: "finish-tailoring" }>,
+  ) => Promise<boolean>;
 }
 
 export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
   const { state } = usePreview();
-  const [step, setStep] = useState(() => {
-    if (!connected) return 0;
-    const previous = connected.settings.step;
-    // The Rules screen is new, so later saved positions move one screen forward.
-    return previous > 3 ? previous + 2 : FIRST_PREVIEW_STEP;
-  });
+  const [previewStep, setStep] = useState(0);
+  const step =
+    connected && previewStep !== DONE
+      ? connected.data.settings.step + 1
+      : previewStep;
   const [direction, setDirection] = useState<1 | -1>(1);
   const [leaving, setLeaving] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [chatting, setChatting] = useState(false);
   const content = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLElement>(null);
   const moving = useRef(false);
@@ -102,7 +118,14 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
   const [attachmentChanges, setAttachmentChanges] =
     useState<Snapshot["attachmentChanges"]>();
   const [error, setError] = useState("");
-  const backToSetup = connected?.back;
+  const moveInSetup = connected?.move;
+  const formId = !connected
+    ? undefined
+    : step === 4
+      ? tailoringFormId
+      : step >= 6 && step <= 8
+        ? "setup-form"
+        : undefined;
 
   const refreshDocuments = useCallback(async () => {
     const snapshot = await window.falconSetupPreview?.run({
@@ -172,26 +195,51 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
   );
 
   useEffect(() => {
-    if (backToSetup || !window.falconSetupPreview) return;
+    if (moveInSetup || !window.falconSetupPreview) return;
     void run({ type: "detect" });
     void run({ type: "detect-browser" });
     void refreshDocuments().catch((error) => setError(fail(error)));
-  }, [backToSetup, run, refreshDocuments]);
+  }, [moveInSetup, run, refreshDocuments]);
 
   const go = useCallback(
     async (next: number, force = false) => {
-      if (moving.current || next === step || next < 0 || next > DONE) return;
-      if (!force && next > step && step <= COUNT && blocked(step, state))
+      if (
+        moving.current ||
+        saving ||
+        chatting ||
+        next === step ||
+        next < 0 ||
+        next > DONE
+      )
         return;
-      moving.current = true;
-      if (backToSetup && next < FIRST_PREVIEW_STEP) {
+      if (
+        !moveInSetup &&
+        !force &&
+        next > step &&
+        step <= COUNT &&
+        blocked(step, state)
+      )
+        return;
+      if (moveInSetup) {
+        if (formId && next > step) {
+          (
+            document.getElementById(formId) as HTMLFormElement | null
+          )?.requestSubmit();
+          return;
+        }
+        if (next === DONE || (step === DONE && next === COUNT)) {
+          setStep(next === DONE ? DONE : 0);
+          return;
+        }
+        moving.current = true;
         try {
-          await backToSetup(next);
+          if (await moveInSetup(next)) setStep(0);
         } finally {
           moving.current = false;
         }
         return;
       }
+      moving.current = true;
       const forward = next > step ? 1 : -1;
       const current = content.current;
       if (current && !quiet())
@@ -206,7 +254,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
       setStep(next);
       moving.current = false;
     },
-    [backToSetup, step, state],
+    [moveInSetup, step, state, saving, chatting, formId],
   );
 
   useLayoutEffect(() => {
@@ -217,7 +265,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
     const entering = content.current;
     entering?.querySelector<HTMLElement>("h1")?.focus({ preventScroll: true });
     entering?.scrollTo?.(0, 0);
-    if (!entering || quiet()) return;
+    if (!entering || quiet() || moveInSetup) return;
     entering.animate(
       [
         { opacity: 0, transform: `translateX(${64 * direction}px)` },
@@ -225,7 +273,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
       ],
       { duration: 420, easing: "cubic-bezier(.16,1,.3,1)" },
     );
-  }, [step, direction]);
+  }, [step, direction, moveInSetup]);
 
   useEffect(() => {
     if (step < FIRST_PREVIEW_STEP) return;
@@ -257,6 +305,15 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
       onJump={(index) => void go(index, true)}
     />
   );
+  async function saveSettings(patch: Partial<Settings>) {
+    if (!connected || saving) return;
+    setSaving(true);
+    try {
+      await connected.move(step + 1, patch);
+    } finally {
+      setSaving(false);
+    }
+  }
   if (step === 0) {
     return (
       <SetupWelcome
@@ -321,7 +378,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
 
   const inStep = step <= COUNT;
   const current = inStep ? STEPS[step - FIRST_PREVIEW_STEP] : null;
-  const block = inStep ? blocked(step, state) : null;
+  const block = inStep && !connected ? blocked(step, state) : null;
   const phase = step === DONE ? "done" : "step";
 
   return (
@@ -334,7 +391,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
         <div className="sp-brand">
           <img src={logo} alt="" />
           <strong>Falcon</strong>
-          {statesPanel}
+          {!connected && statesPanel}
         </div>
         {current && (
           <div className="sp-progress">
@@ -357,7 +414,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                     }
                   >
                     <button
-                      disabled={position >= step}
+                      disabled={position >= step || saving || chatting}
                       onClick={() => void go(position)}
                       aria-label={`${label}${position < step ? ", done. Return to this step" : position === step ? ", current step" : ""}`}
                       title={label}
@@ -367,7 +424,11 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
               })}
             </ol>
             {current.optional && (
-              <button className="sp-ghost" onClick={() => void go(step + 1)}>
+              <button
+                className="sp-ghost"
+                disabled={saving || chatting}
+                onClick={() => void go(step + 1)}
+              >
                 Skip
               </button>
             )}
@@ -385,12 +446,18 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
           {step === DONE ? (
             <Complete
               provider={
-                connected?.settings.provider ??
+                connected?.data.settings.provider ??
                 (settings.setupStarted ? settings.provider : undefined)
               }
-              browser={connected ? connected.browser : browser}
+              browser={connected ? connected.data.browser : browser}
+              settings={connected?.data.settings}
+              gmailConnected={connected?.data.connections.some(
+                ({ kind }) => kind === "gmail",
+              )}
               onReview={() => void go(COUNT)}
-              onFinish={() => setLeaving(true)}
+              onFinish={() =>
+                connected ? void connected.move(DONE) : setLeaving(true)
+              }
             />
           ) : (
             current && (
@@ -413,7 +480,63 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                     {block}
                   </span>
                 )}
-                <current.Body />
+                {connected ? (
+                  step === 4 ? (
+                    <LiveTailoring
+                      data={connected.data}
+                      busy={saving}
+                      onSave={async (command) => {
+                        setSaving(true);
+                        try {
+                          await connected.finishTailoring(command);
+                        } finally {
+                          setSaving(false);
+                        }
+                      }}
+                    />
+                  ) : step === 5 ? (
+                    <LiveRulesChat
+                      profile={connected.data.settings.profile}
+                      run={connected.run}
+                      busy={chatting}
+                      onBusy={setChatting}
+                    />
+                  ) : (
+                    <div className="sp-connected-form">
+                      {step === 6 && (
+                        <ProfileSettings
+                          data={connected.data}
+                          run={connected.run}
+                          section="answers"
+                          onContinue={saveSettings}
+                        />
+                      )}
+                      {step === 7 && (
+                        <PreferenceSettings
+                          data={connected.data}
+                          run={connected.run}
+                          onContinue={saveSettings}
+                        />
+                      )}
+                      {step === 8 && (
+                        <SourceSettings
+                          data={connected.data}
+                          run={connected.run}
+                          onContinue={saveSettings}
+                        />
+                      )}
+                      {step === 9 && (
+                        <Connections
+                          data={connected.data}
+                          run={connected.run}
+                          inboxOnly
+                        />
+                      )}
+                    </div>
+                  )
+                ) : (
+                  <current.Body />
+                )}
               </section>
             )
           )}
@@ -422,16 +545,24 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
 
       {inStep && (
         <footer className="sp-foot">
-          <button className="sp-back" onClick={() => void go(step - 1)}>
+          <button
+            className="sp-back"
+            disabled={saving || chatting}
+            onClick={() => void go(step - 1)}
+          >
             <ArrowLeft size={16} />
             Back
           </button>
           <button
             className="sp-primary"
-            disabled={Boolean(block)}
-            onClick={() => void go(step + 1)}
+            type={formId ? "submit" : "button"}
+            form={formId}
+            disabled={Boolean(block) || saving || chatting}
+            onClick={formId ? undefined : () => void go(step + 1)}
           >
-            {step === COUNT ? (
+            {saving ? (
+              <SavingSetup />
+            ) : step === COUNT ? (
               <>
                 Finish setup
                 <Check size={16} />

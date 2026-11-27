@@ -13,7 +13,6 @@ import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
 export const FIRST_PREVIEW_STEP = 4;
 export type Chat = "new" | "idle" | "thinking" | "limit";
 export type Gmail = "none" | "waiting" | "connected" | "failed";
-export type RulesImport = "idle" | "reading" | "done" | "failed";
 export interface Source {
   name: string;
   note: string;
@@ -23,9 +22,6 @@ export interface Source {
 }
 
 export interface PreviewState {
-  library: "filled" | "empty";
-  ownRules: "some" | "none";
-  rulesImport: RulesImport;
   chat: Chat;
   occupations: string[];
   sources: Source[];
@@ -79,9 +75,6 @@ const SOURCES: Source[] = [
 ];
 
 export const initialState: PreviewState = {
-  library: "filled",
-  ownRules: "some",
-  rulesImport: "idle",
   chat: "idle",
   occupations: OCCUPATIONS,
   sources: SOURCES,
@@ -94,7 +87,6 @@ export const initialState: PreviewState = {
 /* Preview steps in order, starting at FIRST_PREVIEW_STEP. */
 export const PREVIEW_STEPS = [
   "Tailoring",
-  "Rules",
   "Conversation",
   "Answers",
   "Search",
@@ -224,41 +216,6 @@ export function StatesPanel({
                   </button>
                 ))}
               </div>
-            </section>
-            <section>
-              <h2>Tailoring</h2>
-              <Choice
-                label="Extra work"
-                value={state.library}
-                options={[
-                  ["filled", "Two entries"],
-                  ["empty", "Empty"],
-                ]}
-                onChange={(library) => set({ library })}
-              />
-            </section>
-            <section>
-              <h2>Rules</h2>
-              <Choice
-                label="Your own rules"
-                value={state.ownRules}
-                options={[
-                  ["some", "Some"],
-                  ["none", "None"],
-                ]}
-                onChange={(ownRules) => set({ ownRules })}
-              />
-              <Choice
-                label="Import from a file"
-                value={state.rulesImport}
-                options={[
-                  ["idle", "Not started"],
-                  ["reading", "Reading"],
-                  ["done", "Imported"],
-                  ["failed", "Failed"],
-                ]}
-                onChange={(rulesImport) => set({ rulesImport })}
-              />
             </section>
             <section>
               <h2>Conversation</h2>

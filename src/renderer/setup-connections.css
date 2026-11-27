@@ -230,6 +230,90 @@
   justify-content: flex-end;
   margin-top: 4px;
 }
+.cv-aligned-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.cv-display input.cv-aligned-detail {
+  text-align: right;
+}
+.cv-source-divider {
+  border-top: 1px solid var(--sage);
+}
+.cv-source-divider-dashed {
+  border-top-style: dashed;
+}
+.cv-display .cv-numbered {
+  padding-left: 23px;
+}
+.cv-display .cv-numbered li {
+  list-style: decimal;
+}
+.cv-display .cv-numbered li::before {
+  display: none;
+}
+.sp-setup-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sp-rules-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+  gap: 20px;
+  align-items: start;
+}
+.sp-rules-grid > .sp-section {
+  border-top: 0;
+  border-inline-start: 1px solid var(--line);
+  padding: 0 0 0 16px;
+}
+.sp-rules-grid .sp-suggestions {
+  align-items: start;
+}
+.sp-rules-grid .sp-suggestions button {
+  padding-block: 6px;
+  text-align: left;
+  white-space: normal;
+}
+.sp-rules-grid li.sp-rule-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.sp-rule-card textarea {
+  box-sizing: border-box;
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.4;
+  padding: 8px 10px;
+  min-height: 3.8em;
+  resize: none;
+  field-sizing: content;
+}
+.sp-rule-card textarea:focus-visible {
+  border-color: var(--moss);
+  box-shadow: none;
+}
+.sp-rule-card .sp-actions {
+  justify-content: flex-start;
+}
+.sp-connected-form .panel {
+  box-shadow: none;
+  border-color: var(--line);
+}
+@media (max-width: 680px) {
+  .sp-rules-grid {
+    grid-template-columns: 1fr;
+  }
+  .sp-rules-grid > .sp-section {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+    padding: 14px 0 0;
+  }
+}
 .sp-document-editor small {
   color: var(--muted);
   font-size: 0.79rem;

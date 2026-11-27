@@ -767,18 +767,20 @@ function EntryText({
   value,
   index,
   paragraph,
+  numbered,
   change,
 }: {
   value: string;
   index: number;
   paragraph: boolean;
+  numbered: boolean;
   change: (value: string) => void;
 }) {
   return (
     <textarea
       className="cv-body-text"
       rows={1}
-      aria-label={`${paragraph ? "Paragraph" : "Bullet"} ${index + 1}`}
+      aria-label={`${paragraph ? "Paragraph" : numbered ? "List item" : "Bullet"} ${index + 1}`}
       value={value}
       onKeyDown={(event) => {
         if (event.key === "Enter") event.preventDefault();
@@ -806,14 +808,22 @@ function Sections({
           change(value.map((item, i) => (i === index ? next : item)));
         return (
           <section className="cv-section" key={index}>
-            <input
-              className="cv-heading"
-              aria-label="Heading"
-              value={section.heading}
-              onChange={(event) =>
-                update({ ...section, heading: event.target.value })
-              }
-            />
+            {original[index].heading && (
+              <input
+                className="cv-heading"
+                aria-label="Heading"
+                value={section.heading}
+                onChange={(event) =>
+                  update({ ...section, heading: event.target.value })
+                }
+              />
+            )}
+            {section.divider && section.divider !== "none" && (
+              <div
+                className={`cv-source-divider cv-source-divider-${section.divider}`}
+                aria-hidden="true"
+              />
+            )}
             {section.entries.map((entry, entryIndex) => {
               const source = original[index].entries[entryIndex];
               const edit = (patch: Partial<typeof entry>) =>
@@ -825,35 +835,81 @@ function Sections({
                 });
               return (
                 <article className="cv-entry" key={entry.id}>
-                  {source.title && (
-                    <input
-                      className="cv-title"
-                      aria-label="Title"
-                      value={entry.title}
-                      onChange={(event) => edit({ title: event.target.value })}
-                    />
-                  )}
-                  {source.subtitle && (
-                    <input
-                      className="cv-subtitle"
-                      aria-label="Employer, dates or context"
-                      value={entry.subtitle}
-                      onChange={(event) =>
-                        edit({ subtitle: event.target.value })
+                  {(source.title || source.rightTitle) && (
+                    <div
+                      className={
+                        source.rightTitle ? "cv-aligned-row" : undefined
                       }
-                    />
+                    >
+                      {source.title && (
+                        <input
+                          className="cv-title"
+                          aria-label="Title"
+                          value={entry.title}
+                          onChange={(event) =>
+                            edit({ title: event.target.value })
+                          }
+                        />
+                      )}
+                      {source.rightTitle && (
+                        <input
+                          className="cv-aligned-detail"
+                          aria-label="Detail aligned with title"
+                          value={entry.rightTitle ?? ""}
+                          onChange={(event) =>
+                            edit({ rightTitle: event.target.value })
+                          }
+                        />
+                      )}
+                    </div>
+                  )}
+                  {(source.subtitle || source.rightSubtitle) && (
+                    <div
+                      className={
+                        source.rightSubtitle ? "cv-aligned-row" : undefined
+                      }
+                    >
+                      {source.subtitle && (
+                        <input
+                          className="cv-subtitle"
+                          aria-label="Employer, dates or context"
+                          value={entry.subtitle}
+                          onChange={(event) =>
+                            edit({ subtitle: event.target.value })
+                          }
+                        />
+                      )}
+                      {source.rightSubtitle && (
+                        <input
+                          className="cv-aligned-detail"
+                          aria-label="Detail aligned with subtitle"
+                          value={entry.rightSubtitle ?? ""}
+                          onChange={(event) =>
+                            edit({ rightSubtitle: event.target.value })
+                          }
+                        />
+                      )}
+                    </div>
                   )}
                   {entryTextRuns(entry).map(({ paragraph, lines }) => {
-                    const Group = paragraph ? "div" : "ul";
+                    const numbered = entry.listStyle === "numbered";
+                    const Group = paragraph ? "div" : numbered ? "ol" : "ul";
                     const Line = paragraph ? "div" : "li";
+                    const label = numbered ? "Numbered list" : "Bullets";
                     return (
                       <div className="cv-body-group" key={lines[0].index}>
                         {!paragraph && (
-                          <span className="cv-label">Bullets</span>
+                          <span className="cv-label">{label}</span>
                         )}
                         <Group
-                          className={paragraph ? "cv-prose" : "cv-bullets"}
-                          aria-label={paragraph ? undefined : "Bullets"}
+                          className={
+                            paragraph
+                              ? "cv-prose"
+                              : numbered
+                                ? "cv-bullets cv-numbered"
+                                : "cv-bullets"
+                          }
+                          aria-label={paragraph ? undefined : label}
                         >
                           {lines.map(({ text, index }) => (
                             <Line key={index}>
@@ -861,6 +917,7 @@ function Sections({
                                 value={text}
                                 index={index}
                                 paragraph={paragraph}
+                                numbered={numbered}
                                 change={(updated) =>
                                   edit({
                                     bullets: entry.bullets.map((item, i) =>

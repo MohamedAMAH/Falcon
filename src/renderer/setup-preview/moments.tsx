@@ -5,18 +5,25 @@ import { usePreview } from "./PreviewStates";
 export function Complete({
   provider,
   browser,
+  settings,
+  gmailConnected,
   onReview,
   onFinish,
 }: {
   provider?: Provider;
   browser: BrowserStatus | null;
+  settings?: import("../../shared/types").Settings;
+  gmailConnected?: boolean;
   onReview: () => void;
   onFinish: () => void;
 }) {
   const { state } = usePreview();
-  const on = state.sources
-    .filter((source) => source.on)
-    .map((source) => source.name);
+  const on = settings
+    ? settings.sources
+        .filter((source) => source.enabled)
+        .map((source) => source.label)
+    : state.sources.filter((source) => source.on).map((source) => source.name);
+  const occupations = settings?.preferences.occupations ?? state.occupations;
   const summary = [
     [
       "AI",
@@ -27,11 +34,13 @@ export function Complete({
           : "Not selected",
     ],
     ["Browser", browser === "ready" ? "BrowserOS Neo" : "Not connected"],
-    ["Search", `${state.occupations.length} occupations · Dortmund and remote`],
+    ["Search", occupations.join(", ") || "No occupations selected"],
     ["Sources", on.length ? on.join(", ") : "None"],
     [
       "Inbox",
-      state.gmail === "connected" ? "Gmail, read only" : "Not connected",
+      (gmailConnected ?? state.gmail === "connected")
+        ? "Gmail, read only"
+        : "Not connected",
     ],
   ];
   return (

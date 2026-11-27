@@ -5,10 +5,10 @@ import { _electron, expect } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { appInfo } from "../dist/desktop/main/app-info.js";
 import { Store } from "../dist/desktop/main/store.js";
-import { ONBOARDING_COMPLETE } from "../dist/desktop/shared/types.js";
 import { posting, sampleProfile } from "../tests/samples.mjs";
 
 const packaged = process.argv.includes("--packaged");
+const setupOnly = process.argv.includes("--setup-only");
 const out = resolve(
   "test-results",
   process.platform + (packaged ? "-package" : "-desktop"),
@@ -312,9 +312,7 @@ try {
   await expect(cvStatus).toHaveText(
     "Wait until Falcon finishes analyzing your CV.",
   );
-  await expect(page.getByRole("alert")).toContainText(
-    "Upload a PDF with selectable text.",
-  );
+  await expect(page.getByRole("alert")).toContainText("Upload a readable CV.");
   await expect(button(page, "Continue")).toBeDisabled();
   await expect(button(page, "Try again")).toBeVisible();
   await expect(page.getByLabel("First name", { exact: true })).toHaveCount(0);
@@ -410,6 +408,7 @@ try {
   await expect(review.getByLabel("Paragraph 1").first()).toHaveValue(
     "Entwickelt Datenprodukte mit Python.",
   );
+  await review.getByLabel("Professional title").fill("Softwareentwicklung");
   await button(page, "Save").click();
   await expect(
     page.getByRole("heading", { name: "CV versions" }),
@@ -443,6 +442,11 @@ try {
     originals.profile.masters.de.sections[0].heading,
     "Berufserfahrung",
   );
+  assert.equal(originals.profile.masters.de.headline, "Softwareentwicklung");
+  assert.equal(
+    originals.profile.masters.en.layout.textRuns[0].text,
+    "Alex Example",
+  );
   assert.deepEqual(
     await readFile(
       join(
@@ -456,6 +460,12 @@ try {
     await readFile(cvPath),
   );
   const additional = page.getByRole("region", { name: "Additional documents" });
+  await desktop.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [file],
+    });
+  }, cvPath);
   await expect(additional.getByText("No file selected")).toBeVisible();
   await button(additional, "Upload PDF").click();
   await expect(button(additional, "Open sample-cv.pdf")).toBeVisible();
@@ -478,205 +488,221 @@ try {
   assert.equal(uploaded.documents[0].kind, "recommendation");
   assert.equal(uploaded.stagedAttachments.length, 0);
   await expect(page.locator(".sidebar")).toHaveCount(0);
-  for (const title of [
-    "Your rules",
-    "Talk to Falcon",
-    "Save common answers",
-    "What are you looking for?",
-    "Where should Falcon look?",
-    "Follow the replies",
-  ]) {
-    await button(page, "Continue").click();
-    await heading(page, title);
-  }
+  await button(page, "Continue").click();
+  await heading(page, "Talk to Falcon about your rules");
+  await page
+    .getByLabel("Message", { exact: true })
+    .fill("Show B2 German when the posting asks for German.");
+  await button(page, "Send").click();
+  const rule = page.getByRole("textbox", { name: /^Rule: Show B2 German/ });
+  await expect(rule).toBeVisible();
+  await rule.fill(
+    "Show my confirmed B2 German when the posting asks for German.",
+  );
+  await button(page, "Approve").click();
+  await expect(button(page, "Approved")).toBeVisible();
+  await screenshot(page, "setup-rules-chat");
+  await button(page, "Continue").click();
+  await heading(page, "Save common answers");
+  await page.getByLabel("Enrollment", { exact: true }).fill("Enrolled");
+  await page.getByLabel("Weekly hours", { exact: true }).fill("20");
+  await button(page, "Continue").click();
+  await heading(page, "What are you looking for?");
+  await page
+    .getByLabel("Occupations", { exact: true })
+    .fill("Softwareentwickler");
+  await button(page, "Add occupation").click();
+  await button(page, "Continue").click();
+  await heading(page, "Where should Falcon look?");
+  await page.getByLabel("Bundesagentur für Arbeit", { exact: true }).uncheck();
+  await button(page, "Continue").click();
+  await heading(page, "Follow the replies");
   await button(page, "Finish setup").click();
   await heading(page, "Setup complete");
   assert.equal(
     (await page.evaluate(() => window.falcon.snapshot())).settings.step,
-    3,
+    8,
   );
-  await desktop.close();
-
-  desktop = await launch();
-  page = await start();
-  await heading(page, "How Falcon tailors");
-  await page.evaluate(async (step) => {
-    const { settings } = await window.falcon.snapshot();
-    await window.falcon.run({
-      type: "settings",
-      patch: {
-        step,
-        profile: {
-          ...settings.profile,
-          pageLimit: 2,
-          corrections: ["Fixture correction"],
-        },
-        answers: {
-          ...settings.answers,
-          enrollment: "Enrolled",
-          weeklyHours: 20,
-        },
-        preferences: {
-          ...settings.preferences,
-          occupations: ["Softwareentwickler"],
-        },
-        sources: settings.sources.map((source) =>
-          source.id === "ba" ? { ...source, enabled: false } : source,
-        ),
-      },
-    });
-  }, ONBOARDING_COMPLETE);
+  await button(page, "Go to dashboard").click();
   await heading(page, "Overview");
-  await screenshot(page, "first-search");
-  await button(page, "Run first search").click();
-  await expect(
-    page.getByText("Newest Data Engineer", { exact: true }),
-  ).toBeVisible({ timeout: 20_000 });
-  await screenshot(page, "overview");
-  await button(page, "Pause sorting").click();
-  await expect(button(page, "Resume sorting")).toBeVisible();
-  await button(page, "Jobs").click();
-  await heading(page, "Jobs");
-  await expect(page.locator(".job-rows > li").first()).toContainText(
-    "Newest Data Engineer",
-  );
-  await page.getByRole("button", { name: /^Newest Data Engineer/ }).click();
-  const draft = sampleProfile().masters.en;
-  const previous = await page.evaluate(() => window.falcon.snapshot());
-  await page.evaluate(
-    (profile) => window.falcon.run({ type: "settings", patch: { profile } }),
-    {
-      ...previous.settings.profile,
-      masters: { en: draft },
-      approved: { en: true },
-    },
-  );
-  await button(page, "Tailor").click();
-  await expect(button(page, "Preview CV")).toBeVisible({ timeout: 20_000 });
-  await button(page, "Preview CV").click();
-  await expect(page.locator("canvas")).toBeVisible({ timeout: 20_000 });
-  await expect(
-    page.getByRole("region", { name: "CV preview", exact: true }),
-  ).toBeFocused();
-  await expect(button(page, "Open original draft PDF")).toBeVisible();
-  await screenshot(page, "job-preview");
-  await desktop.evaluate(({ shell }) => {
-    shell.openPath = async (path) => {
-      globalThis.falconOpenedTestPath = path;
-      return "";
-    };
-  });
-  await button(page, "Open original draft PDF").click();
-  const openedPdf = await desktop.evaluate(
-    () => globalThis.falconOpenedTestPath,
-  );
-  assert.match(
-    openedPdf,
-    /example-systems-newest-data-engineer.*draft-\d+.*cv\.pdf$/,
-  );
-  assert.equal((await readFile(openedPdf)).subarray(0, 5).toString(), "%PDF-");
-  await button(page, "Close preview").click();
-  await expect(button(page, "Preview CV")).toBeFocused();
-  await button(page, "Apply").click();
-  await expect(page.getByText(/Entry point ready/).first()).toBeVisible({
-    timeout: 20_000,
-  });
-  await button(page, "Open application folder").click();
-  const opened = await desktop.evaluate(() => globalThis.falconOpenedTestPath);
-  assert.match(opened, /example-systems-newest-data-engineer/);
-  assert.match(await readFile(join(opened, "posting.txt"), "utf8"), /Python/);
-
-  await desktop.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()
-      .find((window) => window.isVisible())
-      .close(),
-  );
-  await expect
-    .poll(() =>
-      desktop.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().some(
-          (window) => !window.isDestroyed() && !window.isVisible(),
-        ),
-      ),
-    )
-    .toBe(true);
-  await desktop.evaluate(({ app }) => app.emit("second-instance"));
-  await expect
-    .poll(() =>
-      desktop.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().some((window) => window.isVisible()),
-      ),
-    )
-    .toBe(true);
-  await desktop.close();
-  desktop = await launch();
-  page = await start();
-  await heading(page, "Overview");
-  await expect(button(page, "Resume sorting")).toBeVisible();
-  const state = await page.evaluate(() => window.falcon.snapshot());
-  assert.equal(state.documents.length, 3);
-  assert.equal(state.applications[0].state, "entry-point");
-  assert.equal(state.applications[0].preparedAnswers.schedule, "20");
-  assert.equal(state.drafts.length, 1);
-  assert.ok(state.sessions.some((session) => session.usage.input === 120));
+  const configured = (await page.evaluate(() => window.falcon.snapshot()))
+    .settings;
+  assert.equal(configured.answers.weeklyHours, 20);
+  assert.deepEqual(configured.preferences.occupations, ["Softwareentwickler"]);
   assert.ok(
-    state.sessions.some(
-      (session) =>
-        session.task === "Sort posting" && session.model === "other-model",
+    configured.profile.rules.some(
+      ({ text, approved }) =>
+        approved &&
+        text ===
+          "Show my confirmed B2 German when the posting asks for German.",
     ),
   );
-  assert.ok(
-    state.sessions.some(
-      (session) =>
-        session.task === "Tailor documents" && session.model === "other-model",
-    ),
-  );
-  assert.ok(
-    state.sessions.some(
-      (session) =>
-        session.task === "Match application answers" &&
-        session.model === "gpt-6.2-sol",
-    ),
-  );
-  await page.getByRole("button", { name: /^Drafts ready/ }).click();
-  const jobFilter = page.getByRole("combobox", { name: "Filter jobs" });
-  await expect(jobFilter).toHaveText("Ready drafts");
-  await expect(page.locator(".job-rows > li")).toHaveCount(1);
-  await screenshot(page, "ready-drafts");
-  await jobFilter.click();
-  await expect(page.getByRole("option", { selected: true })).toHaveText(
-    "Ready drafts",
-  );
-  await page.getByRole("option", { name: "All jobs" }).click();
-  await expect(page.locator(".job-rows > li")).toHaveCount(2);
-  await writeFile(
-    join(out, "result.json"),
-    JSON.stringify(
+  if (setupOnly) {
+    await desktop.close();
+    desktop = await launch();
+    page = await start();
+    await heading(page, "Overview");
+    console.log(
+      "Centered setup passed through CV review, tailoring, rules, and restart.",
+    );
+  } else {
+    await screenshot(page, "first-search");
+    await button(page, "Run first search").click();
+    await expect(
+      page.getByText("Newest Data Engineer", { exact: true }),
+    ).toBeVisible({ timeout: 20_000 });
+    await screenshot(page, "overview");
+    await button(page, "Pause sorting").click();
+    await expect(button(page, "Resume sorting")).toBeVisible();
+    await button(page, "Jobs").click();
+    await heading(page, "Jobs");
+    await expect(page.locator(".job-rows > li").first()).toContainText(
+      "Newest Data Engineer",
+    );
+    await page.getByRole("button", { name: /^Newest Data Engineer/ }).click();
+    const draft = sampleProfile().masters.en;
+    const previous = await page.evaluate(() => window.falcon.snapshot());
+    await page.evaluate(
+      (profile) => window.falcon.run({ type: "settings", patch: { profile } }),
       {
-        platform: process.platform,
-        packaged,
-        onboarding: true,
-        keyboard: true,
-        persistAfterRestart: true,
-        newestPostingFirst: true,
-        folderOpened: opened,
-        trayHideRestore: true,
-        pdfPreview: true,
-        independentQueues: true,
-        submissions: 0,
-        emailsSent: 0,
-        accountsCreated: 0,
-        paidCalls: 0,
+        ...previous.settings.profile,
+        masters: { en: draft },
+        approved: { en: true },
       },
-      null,
-      2,
-    ),
-  );
-  console.log(
-    "Desktop smoke passed",
-    process.platform,
-    packaged ? "packaged" : "development",
-  );
+    );
+    await button(page, "Tailor").click();
+    await expect(button(page, "Preview CV")).toBeVisible({ timeout: 20_000 });
+    await button(page, "Preview CV").click();
+    await expect(page.locator("canvas")).toBeVisible({ timeout: 20_000 });
+    await expect(
+      page.getByRole("region", { name: "CV preview", exact: true }),
+    ).toBeFocused();
+    await expect(button(page, "Open original draft PDF")).toBeVisible();
+    await screenshot(page, "job-preview");
+    await desktop.evaluate(({ shell }) => {
+      shell.openPath = async (path) => {
+        globalThis.falconOpenedTestPath = path;
+        return "";
+      };
+    });
+    await button(page, "Open original draft PDF").click();
+    const openedPdf = await desktop.evaluate(
+      () => globalThis.falconOpenedTestPath,
+    );
+    assert.match(
+      openedPdf,
+      /example-systems-newest-data-engineer.*draft-\d+.*cv\.pdf$/,
+    );
+    assert.equal(
+      (await readFile(openedPdf)).subarray(0, 5).toString(),
+      "%PDF-",
+    );
+    await button(page, "Close preview").click();
+    await expect(button(page, "Preview CV")).toBeFocused();
+    await button(page, "Apply").click();
+    await expect(page.getByText(/Entry point ready/).first()).toBeVisible({
+      timeout: 20_000,
+    });
+    await button(page, "Open application folder").click();
+    const opened = await desktop.evaluate(
+      () => globalThis.falconOpenedTestPath,
+    );
+    assert.match(opened, /example-systems-newest-data-engineer/);
+    assert.match(await readFile(join(opened, "posting.txt"), "utf8"), /Python/);
+
+    await desktop.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()
+        .find((window) => window.isVisible())
+        .close(),
+    );
+    await expect
+      .poll(() =>
+        desktop.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().some(
+            (window) => !window.isDestroyed() && !window.isVisible(),
+          ),
+        ),
+      )
+      .toBe(true);
+    await desktop.evaluate(({ app }) => app.emit("second-instance"));
+    await expect
+      .poll(() =>
+        desktop.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows().some((window) => window.isVisible()),
+        ),
+      )
+      .toBe(true);
+    await desktop.close();
+    desktop = await launch();
+    page = await start();
+    await heading(page, "Overview");
+    await expect(button(page, "Resume sorting")).toBeVisible();
+    const state = await page.evaluate(() => window.falcon.snapshot());
+    assert.equal(state.documents.length, 3);
+    assert.equal(state.applications[0].state, "entry-point");
+    assert.equal(state.applications[0].preparedAnswers.schedule, "20");
+    assert.equal(state.drafts.length, 1);
+    assert.ok(state.sessions.some((session) => session.usage.input === 120));
+    assert.ok(
+      state.sessions.some(
+        (session) =>
+          session.task === "Sort posting" && session.model === "other-model",
+      ),
+    );
+    assert.ok(
+      state.sessions.some(
+        (session) =>
+          session.task === "Tailor documents" &&
+          session.model === "other-model",
+      ),
+    );
+    assert.ok(
+      state.sessions.some(
+        (session) =>
+          session.task === "Match application answers" &&
+          session.model === "gpt-6.2-sol",
+      ),
+    );
+    await page.getByRole("button", { name: /^Drafts ready/ }).click();
+    const jobFilter = page.getByRole("combobox", { name: "Filter jobs" });
+    await expect(jobFilter).toHaveText("Ready drafts");
+    await expect(page.locator(".job-rows > li")).toHaveCount(1);
+    await screenshot(page, "ready-drafts");
+    await jobFilter.click();
+    await expect(page.getByRole("option", { selected: true })).toHaveText(
+      "Ready drafts",
+    );
+    await page.getByRole("option", { name: "All jobs" }).click();
+    await expect(page.locator(".job-rows > li")).toHaveCount(2);
+    await writeFile(
+      join(out, "result.json"),
+      JSON.stringify(
+        {
+          platform: process.platform,
+          packaged,
+          onboarding: true,
+          keyboard: true,
+          persistAfterRestart: true,
+          newestPostingFirst: true,
+          folderOpened: opened,
+          trayHideRestore: true,
+          pdfPreview: true,
+          independentQueues: true,
+          submissions: 0,
+          emailsSent: 0,
+          accountsCreated: 0,
+          paidCalls: 0,
+        },
+        null,
+        2,
+      ),
+    );
+    console.log(
+      "Desktop smoke passed",
+      process.platform,
+      packaged ? "packaged" : "development",
+    );
+  }
 } finally {
   await desktop.close();
 }
