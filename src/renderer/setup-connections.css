@@ -228,13 +228,13 @@
 .sp-document-editor .cv-review-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 24px;
+  margin-top: 4px;
 }
 .sp-document-editor small {
   color: var(--muted);
   font-size: 0.79rem;
 }
-.sp-document-editor button:not(.sp-picker-trigger) {
+.sp-document-editor button:not(.sp-picker-trigger, .sp-primary) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -328,6 +328,9 @@ textarea.bullets {
 }
 .sp-upload-row .sp-primary {
   min-width: 10.5rem;
+}
+.sp-upload-row .sp-primary,
+.sp-document-editor .cv-review-actions .sp-primary {
   min-height: 40px;
   justify-content: center;
 }

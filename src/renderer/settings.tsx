@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  Save,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -1015,8 +1016,12 @@ export function MasterEditor({
         />
         {reviewTitle ? (
           <div className="cv-review-actions">
-            <button type="submit" className="primary" disabled={disabled}>
-              Save
+            <button
+              type="submit"
+              className="sp-primary sp-small"
+              disabled={disabled}
+            >
+              <Save size={15} aria-hidden="true" /> Save
             </button>
           </div>
         ) : (
