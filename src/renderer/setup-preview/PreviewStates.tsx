@@ -11,8 +11,9 @@ import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
    detect, so every state of the setup can be seen without wiring. */
 
 export const FIRST_PREVIEW_STEP = 4;
-export type Chat = "idle" | "thinking" | "limit";
-export type Gmail = "none" | "connected" | "failed";
+export type Chat = "new" | "idle" | "thinking" | "limit";
+export type Gmail = "none" | "waiting" | "connected" | "failed";
+export type RulesImport = "idle" | "reading" | "done" | "failed";
 export interface Source {
   name: string;
   note: string;
@@ -22,11 +23,15 @@ export interface Source {
 }
 
 export interface PreviewState {
+  library: "filled" | "empty";
+  ownRules: "some" | "none";
+  rulesImport: RulesImport;
   chat: Chat;
   occupations: string[];
   sources: Source[];
   apifyToken: boolean;
   secretStore: boolean;
+  googleClient: boolean;
   gmail: Gmail;
 }
 
@@ -74,13 +79,28 @@ const SOURCES: Source[] = [
 ];
 
 export const initialState: PreviewState = {
+  library: "filled",
+  ownRules: "some",
+  rulesImport: "idle",
   chat: "idle",
   occupations: OCCUPATIONS,
   sources: SOURCES,
   apifyToken: false,
   secretStore: true,
+  googleClient: false,
   gmail: "none",
 };
+
+/* Preview steps in order, starting at FIRST_PREVIEW_STEP. */
+export const PREVIEW_STEPS = [
+  "Tailoring",
+  "Rules",
+  "Conversation",
+  "Answers",
+  "Search",
+  "Sources",
+  "Inbox",
+] as const;
 
 type Store = {
   state: PreviewState;
@@ -98,9 +118,10 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
 
 /* What the real setup would refuse on each step, from the same rules. */
 export function blocked(step: number, state: PreviewState): string | null {
-  if (step === 7 && !state.occupations.length)
+  const name = PREVIEW_STEPS[step - FIRST_PREVIEW_STEP];
+  if (name === "Search" && !state.occupations.length)
     return "Add at least one occupation before continuing.";
-  if (step === 8 && !state.sources.some((source) => source.on))
+  if (name === "Sources" && !state.sources.some((source) => source.on))
     return "Turn on at least one source before continuing.";
   return null;
 }
@@ -205,11 +226,47 @@ export function StatesPanel({
               </div>
             </section>
             <section>
+              <h2>Tailoring</h2>
+              <Choice
+                label="Extra work"
+                value={state.library}
+                options={[
+                  ["filled", "Two entries"],
+                  ["empty", "Empty"],
+                ]}
+                onChange={(library) => set({ library })}
+              />
+            </section>
+            <section>
+              <h2>Rules</h2>
+              <Choice
+                label="Your own rules"
+                value={state.ownRules}
+                options={[
+                  ["some", "Some"],
+                  ["none", "None"],
+                ]}
+                onChange={(ownRules) => set({ ownRules })}
+              />
+              <Choice
+                label="Import from a file"
+                value={state.rulesImport}
+                options={[
+                  ["idle", "Not started"],
+                  ["reading", "Reading"],
+                  ["done", "Imported"],
+                  ["failed", "Failed"],
+                ]}
+                onChange={(rulesImport) => set({ rulesImport })}
+              />
+            </section>
+            <section>
               <h2>Conversation</h2>
               <Choice
                 label="Falcon"
                 value={state.chat}
                 options={[
+                  ["new", "Just started"],
                   ["idle", "Ready"],
                   ["thinking", "Writing a reply"],
                   ["limit", "Usage limit"],
@@ -282,10 +339,20 @@ export function StatesPanel({
                 onChange={(secretStore) => set({ secretStore })}
               />
               <Choice
+                label="Google client"
+                value={state.googleClient}
+                options={[
+                  [false, "Not saved"],
+                  [true, "Saved"],
+                ]}
+                onChange={(googleClient) => set({ googleClient })}
+              />
+              <Choice
                 label="Gmail"
                 value={state.gmail}
                 options={[
                   ["none", "Not connected"],
+                  ["waiting", "Waiting for Google"],
                   ["connected", "Connected"],
                   ["failed", "Failed"],
                 ]}

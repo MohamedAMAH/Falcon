@@ -296,7 +296,7 @@ export function SetupPreview() {
 
   return (
     <div
-      className="sp-app"
+      className="sp-app sp-desktop"
       data-phase={phase}
       data-leaving={leaving || undefined}
     >
