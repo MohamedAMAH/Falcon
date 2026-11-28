@@ -557,7 +557,10 @@ try {
   await page.getByLabel("Add an occupation", { exact: true }).press("Enter");
   await button(page, "Continue").click();
   await heading(page, "Where should Falcon look?");
-  await page.getByLabel("Bundesagentur für Arbeit", { exact: true }).uncheck();
+  await screenshot(page, "setup-sources");
+  await page
+    .getByRole("switch", { name: "Bundesagentur für Arbeit", exact: true })
+    .click();
   await button(page, "Continue").click();
   await heading(page, "Follow the replies");
   await button(page, "Finish setup").click();

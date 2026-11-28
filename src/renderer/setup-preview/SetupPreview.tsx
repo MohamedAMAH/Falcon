@@ -14,9 +14,9 @@ import type { Command, Settings, Snapshot } from "../../shared/types";
 import { ConnectionSetup, SetupWelcome } from "../setup-connections";
 import { animateNavigation } from "../navigation-motion";
 import type { Run } from "../ui";
-import { SourceSettings, Connections } from "../settings";
+import { Connections } from "../settings";
 import { STEPS } from "./steps";
-import { LiveAnswers, LiveSearch } from "./live-forms";
+import { LiveAnswers, LiveSearch, LiveSources } from "./live-forms";
 import { Complete } from "./moments";
 import {
   LiveRulesChat,
@@ -497,10 +497,10 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                         />
                       )}
                       {step === 8 && (
-                        <SourceSettings
+                        <LiveSources
                           data={connected.data}
                           run={connected.run}
-                          onContinue={saveSettings}
+                          onSave={saveSettings}
                         />
                       )}
                       {step === 9 && (

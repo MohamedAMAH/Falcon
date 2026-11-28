@@ -1,14 +1,16 @@
 import { useState } from "react";
-import { Plus, Trash2, X } from "lucide-react";
+import { Check, KeyRound, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { opportunities, places as knownPlaces } from "../../main/defaults";
 import type {
   Answers,
   Place,
   Preferences,
   Settings,
+  Snapshot,
   WorkMode,
 } from "../../shared/types";
 import { Dropdown } from "../dropdown";
+import type { Run } from "../ui";
 import {
   Chips,
   Empty,
@@ -24,6 +26,9 @@ import {
 
 export const setupFormId = "setup-form";
 type Save = (patch: Partial<Settings>) => Promise<void> | void;
+
+const cx = (...parts: (string | false | null | undefined)[]) =>
+  parts.filter(Boolean).join(" ");
 
 const modes: [WorkMode, string][] = [
   ["on-site", "On site"],
@@ -614,6 +619,134 @@ export function LiveSearch({
           />
         </span>
       </div>
+    </form>
+  );
+}
+
+/* 8 · Sources */
+export function LiveSources({
+  data,
+  run,
+  onSave,
+}: {
+  data: Snapshot;
+  run: Run;
+  onSave: Save;
+}) {
+  const [sources, setSources] = useState(data.settings.sources);
+  const [token, setToken] = useState("");
+  const [savingToken, setSavingToken] = useState(false);
+  const [tried, setTried] = useState(false);
+  const hasToken = data.connections.some(({ kind }) => kind === "apify");
+  const paidOn = sources.some((source) => source.paid && source.enabled);
+  const latest = data.searches[0];
+  const update = (id: string, change: Partial<(typeof sources)[number]>) =>
+    setSources(
+      sources.map((source) =>
+        source.id === id ? { ...source, ...change } : source,
+      ),
+    );
+  const row = (source: (typeof sources)[number]) => {
+    const progress = latest?.results.find((item) => item.source === source.id);
+    return (
+      <li key={source.id} className={cx(source.enabled && "is-on")}>
+        <span>
+          <strong>{source.label}</strong>
+          <small>
+            {source.paid ? "Through Apify · paid per result" : "Free"}
+            {progress && ` · last search ${progress.count} postings`}
+          </small>
+        </span>
+        <Switch
+          on={source.enabled}
+          onChange={(enabled) => update(source.id, { enabled })}
+          label={source.label}
+        />
+        {source.enabled && source.paid && (
+          <div className="sp-budget">
+            <small>Results per run</small>
+            <Stepper
+              value={source.budget}
+              onChange={(budget) => update(source.id, { budget })}
+              min={0}
+              max={500}
+              step={10}
+              unit="results"
+              label="Results"
+            />
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  return (
+    <form
+      id={setupFormId}
+      className="sp-stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setTried(true);
+        if (!sources.some((source) => source.enabled)) return;
+        void onSave({ sources });
+      }}
+    >
+      {tried && !sources.some((source) => source.enabled) && (
+        <Notice tone="error" title="Turn on at least one source to continue" />
+      )}
+      <Section title="Free">
+        <ul className="sp-list sp-sources">
+          {sources.filter((source) => !source.paid).map(row)}
+        </ul>
+      </Section>
+      <Section
+        title="Paid through Apify"
+        note="Each run costs a little per result. Falcon makes no paid calls until a token and a budget are set."
+      >
+        <ul className="sp-list sp-sources">
+          {sources.filter((source) => source.paid).map(row)}
+        </ul>
+        {paidOn && !hasToken && (
+          <div className="sp-token-row" data-own-enter>
+            <KeyRound size={16} aria-hidden="true" />
+            <input
+              className="sp-input"
+              type="password"
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              placeholder="Apify token"
+              aria-label="Apify token"
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.preventDefault();
+              }}
+            />
+            <button
+              type="button"
+              className="sp-primary sp-small"
+              disabled={!token.trim() || savingToken}
+              onClick={async () => {
+                setSavingToken(true);
+                const saved = await run({
+                  type: "connection",
+                  kind: "apify",
+                  label: "Apify",
+                  secret: token.trim(),
+                });
+                if (saved) setToken("");
+                setSavingToken(false);
+              }}
+            >
+              {savingToken && <RefreshCw size={14} className="sp-spin" />}
+              Save token
+            </button>
+          </div>
+        )}
+        {paidOn && hasToken && (
+          <p className="sp-legend">
+            <Check size={13} /> Apify token saved in your system’s secret store.
+          </p>
+        )}
+      </Section>
     </form>
   );
 }
