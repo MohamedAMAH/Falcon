@@ -2022,3 +2022,8 @@ code {
   font-size: 0.78rem;
   font-weight: 560;
 }
+.sp-field-inner {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}

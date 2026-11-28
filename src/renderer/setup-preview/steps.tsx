@@ -41,7 +41,7 @@ function useLater() {
 
 /* Shared pieces */
 
-function Field({
+export function Field({
   label,
   hint,
   children,
@@ -51,11 +51,13 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <label className="sp-field">
-      <span className="sp-field-label">{label}</span>
-      {children}
+    <div className="sp-field">
+      <label className="sp-field-inner">
+        <span className="sp-field-label">{label}</span>
+        {children}
+      </label>
       {hint && <small>{hint}</small>}
-    </label>
+    </div>
   );
 }
 
@@ -97,7 +99,7 @@ export function Section({
   );
 }
 
-function Notice({
+export function Notice({
   tone = "info",
   title,
   children,
@@ -124,7 +126,7 @@ function Notice({
   );
 }
 
-function Segments<T extends string>({
+export function Segments<T extends string>({
   value,
   options,
   onChange,
@@ -152,7 +154,7 @@ function Segments<T extends string>({
   );
 }
 
-function Switch({
+export function Switch({
   on,
   onChange,
   label,
@@ -249,7 +251,7 @@ export function Toggle({
   );
 }
 
-function Chips({
+export function Chips({
   values,
   onChange,
   placeholder,
@@ -300,7 +302,13 @@ function Chips({
   );
 }
 
-function Empty({ title, children }: { title: string; children?: ReactNode }) {
+export function Empty({
+  title,
+  children,
+}: {
+  title: string;
+  children?: ReactNode;
+}) {
   return (
     <div className="sp-empty">
       <strong>{title}</strong>
