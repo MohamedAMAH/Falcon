@@ -188,6 +188,7 @@ export function queueApplication(
   store: Store,
   jobId: number,
   selected?: number,
+  autoSubmit = false,
 ) {
   const job = store.job(jobId);
   const route = canonicalRoute(job.route ?? job.url);
@@ -204,7 +205,12 @@ export function queueApplication(
   const existing = store.application(jobId);
   if (
     existing &&
-    ["uncertain", "submitted", "rejected", "interview"].includes(existing.state)
+    (["uncertain", "submitted", "rejected", "interview"].includes(
+      existing.state,
+    ) ||
+      (existing.autoSubmit &&
+        existing.draftId &&
+        ["entry-point", "needs-input"].includes(existing.state)))
   )
     throw new Error(
       "Review the existing application before starting another attempt.",
@@ -215,6 +221,7 @@ export function queueApplication(
     throw new Error("Choose a draft belonging to this job.");
   let revision = store.activeTask("tailoring", jobId);
   store.atomic(() => {
+    store.run("DELETE FROM kv WHERE key=?", `application-browser:${jobId}`);
     if (
       !draft &&
       !revision &&
@@ -226,6 +233,7 @@ export function queueApplication(
     store.saveApplication({
       ...newApplication(jobId, route, revision ? null : (draft?.id ?? null)),
       details: revision ? "Waiting for this job’s tailoring." : "",
+      autoSubmit,
     });
     store.enqueue("applying", jobId, {
       draftId: revision ? undefined : draft?.id,

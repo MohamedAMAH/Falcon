@@ -232,6 +232,7 @@ export interface Application {
   lastMailAt?: string;
   questions?: ApplicationQuestion[];
   preparedAnswers?: Record<string, string>;
+  autoSubmit?: boolean;
 }
 
 export interface QueueItem {

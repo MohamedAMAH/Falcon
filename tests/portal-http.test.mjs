@@ -11,8 +11,12 @@ import {
   queueApplication,
 } from "../dist/desktop/main/applications.js";
 import { importDocuments } from "../dist/desktop/main/documents.js";
+import {
+  resumeApplication,
+  runApplication,
+} from "../dist/desktop/main/portal.js";
 import { folderName, Store } from "../dist/desktop/main/store.js";
-import { posting } from "./samples.mjs";
+import { posting, sampleProfile } from "./samples.mjs";
 
 test("the loopback career portal requires missing details, permits fixture verification and records uncertain outcomes", async (t) => {
   const submits = [];
@@ -158,4 +162,154 @@ test("application preparation asks for required answers and keeps selected attac
       join(folder, `attachment-${store.documents()[0].id.slice(0, 8)}.pdf`),
     ),
   );
+});
+
+test("applying carries a pinned draft through the form, resumes missing answers, and submits once", async (t) => {
+  for (const disconnected of [false, true]) {
+    await t.test(disconnected ? "lost confirmation" : "confirmed", async () => {
+      const root = await mkdtemp(join(tmpdir(), "falcon-submit-"));
+      const store = new Store(":memory:");
+      const settings = { ...store.settings(), profile: sampleProfile() };
+      store.set("settings", settings);
+      const id = store.ingest(posting()).jobId;
+      const draftId = store.saveDraft(1, {
+        jobId: id,
+        createdAt: "",
+        profileUpdatedAt: "",
+        language: "en",
+        files: ["cv.pdf"],
+        folder: root,
+        status: "ready",
+        pages: 1,
+        notes: "",
+      }).id;
+      await writeFile(join(root, "cv.pdf"), "pinned CV");
+      queueApplication(store, id, draftId, true);
+      const tab = { page: 42 };
+      const answers = new Map();
+      let opens = 0;
+      let submits = 0;
+      let uploads = 0;
+      let page = 0;
+      const stepFields = [
+        [
+          { key: "email", label: "Email", type: "email" },
+          { key: "cv", label: "CV", type: "file" },
+        ],
+        [{ key: "summary", label: "Why this role?", type: "textarea" }],
+        [],
+      ];
+      const href = new URL("/apply", store.job(id).url).href;
+      const browser = {
+        async open(url) {
+          assert.equal(url, href);
+          opens++;
+          return tab;
+        },
+        async snapshot(selected) {
+          assert.equal(selected.page, tab.page);
+          const fields = stepFields[page].map((field) => ({
+            ...field,
+            required: true,
+            filled: answers.has(field.key),
+            invalid: !answers.has(field.key),
+            autocomplete: "",
+            options: [],
+          }));
+          const refs = fields.map(({ key, label, type }) => ({
+            ref: key,
+            name: label,
+            role: type === "file" ? "button" : "textbox",
+          }));
+          if (page < 2)
+            refs.push({
+              ref: "advance",
+              role: "button",
+              name: page === 0 ? "Continue" : "Submit application",
+            });
+          return {
+            url: page ? href + "/" + page : href,
+            fields,
+            refs,
+            formActions: [href],
+            text:
+              page === 2
+                ? "Thank you for applying\nApplication reference: FIXTURE-42"
+                : "Application",
+          };
+        },
+        async upload(_tab, ref, file) {
+          assert.equal(ref, "cv");
+          assert.equal(await readFile(file, "utf8"), "pinned CV");
+          uploads++;
+          answers.set(ref, true);
+        },
+        async fill(_tab, ref, value) {
+          answers.set(ref, value);
+        },
+        async click(_tab, ref) {
+          assert.equal(ref, "advance");
+          assert.equal(store.application(id).state, "uncertain");
+          if (page++ === 1) {
+            submits++;
+            if (disconnected) throw new Error("Connection lost after click");
+          }
+        },
+      };
+      const options = {
+        transport: async () =>
+          new Response('<h1>Job</h1><a href="/apply">Apply now</a>'),
+        browser: async () => browser,
+      };
+      const first = store.claim("applying");
+      await runApplication(store, root, first, settings, options);
+      store.settle(first.id, "done");
+      const pending = store.application(id);
+      assert.equal(pending.state, "needs-input");
+      assert.deepEqual(pending.questions, [
+        { key: "portal:summary", label: "Why this role?" },
+      ]);
+      store.saveApplication({
+        ...pending,
+        preparedAnswers: {
+          ...pending.preparedAnswers,
+          "portal:summary": "Relevant work",
+        },
+      });
+      resumeApplication(store, id);
+      const second = store.claim("applying");
+      await runApplication(store, root, second, settings, options);
+      await runApplication(store, root, second, settings, options);
+      assert.equal(opens, 1);
+      assert.equal(uploads, 1);
+      assert.equal(submits, 1);
+      assert.equal(answers.get("email"), settings.profile.masters.en.email);
+      assert.equal(answers.get("summary"), "Relevant work");
+      if (disconnected) {
+        assert.equal(store.application(id).state, "uncertain");
+        assert.throws(
+          () => queueApplication(store, id, draftId, true),
+          /existing application/,
+        );
+      } else {
+        assert.equal(store.application(id).state, "submitted");
+        assert.equal(store.application(id).reference, "FIXTURE-42");
+        const record = JSON.parse(
+          await readFile(
+            join(
+              root,
+              "applications",
+              folderName(store.job(id)),
+              "submission-record.json",
+            ),
+            "utf8",
+          ),
+        );
+        assert.equal(record.draftId, draftId);
+        assert.deepEqual(record.uploadedFiles, ["cv.pdf"]);
+        assert.equal(record.actualAnswers["Why this role?"], "Relevant work");
+      }
+      store.db.close();
+    });
+  }
 });
