@@ -1,10 +1,54 @@
 import { useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
-import type { Answers, Settings } from "../../shared/types";
-import { Field, Section, Segments, Stepper } from "./steps";
+import { opportunities, places as knownPlaces } from "../../main/defaults";
+import type {
+  Answers,
+  Place,
+  Preferences,
+  Settings,
+  WorkMode,
+} from "../../shared/types";
+import { Dropdown } from "../dropdown";
+import {
+  Chips,
+  Empty,
+  Field,
+  Group,
+  Notice,
+  Section,
+  Segments,
+  Stepper,
+  Switch,
+  Toggle,
+} from "./steps";
 
 export const setupFormId = "setup-form";
 type Save = (patch: Partial<Settings>) => Promise<void> | void;
+
+const modes: [WorkMode, string][] = [
+  ["on-site", "On site"],
+  ["hybrid", "Hybrid"],
+  ["remote", "Remote"],
+];
+const regions = ["Ruhrgebiet", "Nordrhein-Westfalen", "Deutschland"];
+const holidays: [string, string][] = [
+  ["BW", "Baden-Württemberg"],
+  ["BY", "Bayern"],
+  ["BE", "Berlin"],
+  ["BB", "Brandenburg"],
+  ["HB", "Bremen"],
+  ["HH", "Hamburg"],
+  ["HE", "Hessen"],
+  ["MV", "Mecklenburg-Vorpommern"],
+  ["NI", "Niedersachsen"],
+  ["NW", "Nordrhein-Westfalen"],
+  ["RP", "Rheinland-Pfalz"],
+  ["SL", "Saarland"],
+  ["SN", "Sachsen"],
+  ["ST", "Sachsen-Anhalt"],
+  ["SH", "Schleswig-Holstein"],
+  ["TH", "Thüringen"],
+];
 
 /* A number answer that can stay empty: forms then ask you instead. */
 function NumberAnswer({
@@ -292,6 +336,284 @@ export function LiveAnswers({
           </button>
         </div>
       </Section>
+    </form>
+  );
+}
+
+/* 7 · Search */
+export function LiveSearch({
+  settings,
+  onSave,
+}: {
+  settings: Settings;
+  onSave: Save;
+}) {
+  const [prefs, setPrefs] = useState<Preferences>(settings.preferences);
+  const [holidayRegion, setHolidayRegion] = useState(settings.holidayRegion);
+  const [newPlace, setNewPlace] = useState("");
+  const [tried, setTried] = useState(false);
+  const patch = (change: Partial<Preferences>) =>
+    setPrefs((current) => ({ ...current, ...change }));
+  const available = knownPlaces.filter(
+    (name) => !prefs.places.some((place) => place.name === name),
+  );
+  const chosen = available.includes(newPlace) ? newPlace : available[0];
+  const updatePlace = (index: number, change: Partial<Place>) =>
+    patch({
+      places: prefs.places.map((place, i) =>
+        i === index ? { ...place, ...change } : place,
+      ),
+    });
+  const minHours = prefs.hoursMin ?? 5;
+  const maxHours = prefs.hoursMax ?? 40;
+
+  return (
+    <form
+      id={setupFormId}
+      className="sp-stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setTried(true);
+        if (!prefs.occupations.length) return;
+        void onSave({ preferences: prefs, holidayRegion });
+      }}
+    >
+      {tried && !prefs.occupations.length && (
+        <Notice tone="error" title="Add at least one occupation to continue" />
+      )}
+      <Group label="Occupations" hint="Falcon searches for each one.">
+        <Chips
+          label="Add an occupation"
+          values={prefs.occupations}
+          onChange={(occupations) => patch({ occupations })}
+          placeholder="Add another"
+          emptyPlaceholder="Type an occupation and press Enter"
+        />
+      </Group>
+
+      <Group label="Opportunity types">
+        <div className="sp-toggles">
+          {opportunities.map((kind) => (
+            <button
+              type="button"
+              key={kind}
+              aria-pressed={prefs.opportunities.includes(kind)}
+              onClick={() =>
+                patch({
+                  opportunities: prefs.opportunities.includes(kind)
+                    ? prefs.opportunities.filter((item) => item !== kind)
+                    : [...prefs.opportunities, kind],
+                })
+              }
+            >
+              {kind}
+            </button>
+          ))}
+        </div>
+      </Group>
+      <ul className="sp-list sp-toggles-list">
+        <Toggle
+          title="Only these types"
+          note="Off keeps other types as possible matches."
+          on={prefs.opportunityRequired}
+          onChange={(opportunityRequired) => patch({ opportunityRequired })}
+        />
+      </ul>
+
+      <Section title="Places" note="Pick how you can work in each place.">
+        {prefs.places.length ? (
+          <ul className="sp-list">
+            {prefs.places.map((place, index) => (
+              <li key={place.name} className="sp-place">
+                <span>
+                  <strong>{place.name}</strong>
+                  <small>{place.required ? "Required" : "Preferred"}</small>
+                </span>
+                <span className="sp-place-actions">
+                  <span className="sp-toggles sp-toggles-small">
+                    {modes.map(([mode, label]) => (
+                      <button
+                        type="button"
+                        key={mode}
+                        aria-pressed={place.modes.includes(mode)}
+                        onClick={() =>
+                          updatePlace(index, {
+                            modes: place.modes.includes(mode)
+                              ? place.modes.filter((item) => item !== mode)
+                              : [...place.modes, mode],
+                          })
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </span>
+                  <span className="sp-switch-label">Required</span>
+                  <Switch
+                    on={place.required}
+                    label={`Require ${place.name}`}
+                    onChange={(required) => updatePlace(index, { required })}
+                  />
+                  <button
+                    type="button"
+                    className="sp-icon"
+                    aria-label={`Remove ${place.name}`}
+                    onClick={() =>
+                      patch({
+                        places: prefs.places.filter((_, i) => i !== index),
+                      })
+                    }
+                  >
+                    <X size={15} />
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <Empty title="No places yet">Falcon searches all of Germany.</Empty>
+        )}
+        {chosen && (
+          <div className="sp-add-row">
+            <Dropdown
+              appearance="setup"
+              label="Place"
+              value={chosen}
+              options={available}
+              onChange={setNewPlace}
+            />
+            <button
+              type="button"
+              className="sp-ghost sp-compact-action"
+              onClick={() =>
+                patch({
+                  places: [
+                    ...prefs.places,
+                    {
+                      name: chosen,
+                      kind: regions.includes(chosen)
+                        ? "region"
+                        : "municipality",
+                      modes: ["on-site", "hybrid", "remote"],
+                      required: false,
+                    },
+                  ],
+                })
+              }
+            >
+              <Plus size={14} /> Add place
+            </button>
+          </div>
+        )}
+        <p className="sp-legend">
+          Required places filter out postings elsewhere. Preferred places only
+          rank higher.
+        </p>
+      </Section>
+
+      <Section title="Weekly hours">
+        <div className="sp-row">
+          <span>
+            <strong>Between</strong>
+          </span>
+          <span className="sp-range">
+            <Stepper
+              value={minHours}
+              onChange={(value) =>
+                patch({ hoursMin: Math.min(value, maxHours) })
+              }
+              min={1}
+              max={40}
+              unit="hours"
+              label="Minimum hours"
+            />
+            <span>and</span>
+            <Stepper
+              value={maxHours}
+              onChange={(value) =>
+                patch({ hoursMax: Math.max(value, minHours) })
+              }
+              min={1}
+              max={40}
+              unit="hours"
+              label="Maximum hours"
+            />
+          </span>
+        </div>
+        <ul className="sp-list sp-toggles-list">
+          <Toggle
+            title="Only within this range"
+            note="Off keeps postings outside the range as possible matches."
+            on={prefs.hoursRequired}
+            onChange={(hoursRequired) =>
+              patch({
+                hoursRequired,
+                hoursMin: prefs.hoursMin ?? minHours,
+                hoursMax: prefs.hoursMax ?? maxHours,
+              })
+            }
+          />
+        </ul>
+      </Section>
+
+      <Group
+        label="Dealbreakers"
+        hint="Falcon filters out postings that ask for any of these."
+      >
+        <Chips
+          label="Add a dealbreaker"
+          values={prefs.dealbreakers}
+          onChange={(dealbreakers) => patch({ dealbreakers })}
+          placeholder="Add another"
+          emptyPlaceholder="Such as shift work"
+        />
+      </Group>
+
+      <div className="sp-row">
+        <span>
+          <strong>Search again every</strong>
+          <small>Falcon keeps searching while it runs in the tray.</small>
+        </span>
+        <span className="sp-level sp-level-wide">
+          <Dropdown
+            appearance="setup"
+            label="Search interval"
+            value={String(prefs.intervalMinutes)}
+            options={[
+              { value: "30", label: "30 minutes" },
+              { value: "60", label: "Hour" },
+              { value: "120", label: "2 hours" },
+              { value: "240", label: "4 hours" },
+              ...(["30", "60", "120", "240"].includes(
+                String(prefs.intervalMinutes),
+              )
+                ? []
+                : [
+                    {
+                      value: String(prefs.intervalMinutes),
+                      label: `${prefs.intervalMinutes} minutes`,
+                    },
+                  ]),
+            ]}
+            onChange={(value) => patch({ intervalMinutes: Number(value) })}
+          />
+        </span>
+      </div>
+      <div className="sp-row">
+        <span>
+          <strong>Public holidays</strong>
+          <small>Follow up reminders skip these days.</small>
+        </span>
+        <span className="sp-level sp-level-wide">
+          <Dropdown
+            appearance="setup"
+            label="Holiday region"
+            value={holidayRegion}
+            options={holidays.map(([value, label]) => ({ value, label }))}
+            onChange={setHolidayRegion}
+          />
+        </span>
+      </div>
     </form>
   );
 }
