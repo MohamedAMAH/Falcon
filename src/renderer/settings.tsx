@@ -22,13 +22,9 @@ import type {
   Settings,
   WorkMode,
 } from "../shared/types";
-import {
-  modelDefaults,
-  occupations,
-  opportunities,
-  places,
-} from "../main/defaults";
+import { occupations, opportunities, places } from "../main/defaults";
 import { Dropdown } from "./dropdown";
+import { modelChoices, selectedModels } from "./model-choices";
 import {
   date,
   Field,
@@ -52,42 +48,7 @@ export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
     claude: "Claude Code",
   };
   const provider = data.providers[form.provider];
-  const options = (provider?.models ?? []).map(({ id, label }) => ({
-    value: id,
-    label,
-  }));
-  const modelFields = [
-    {
-      key: "models",
-      label: "Sorting and tailoring model",
-      use: "Used to sort jobs and prepare tailored documents.",
-    },
-    {
-      key: "applyingModels",
-      label: "Applying model",
-      use: "Matches form questions to saved answers.",
-    },
-  ] as const;
-  const choices = modelFields.map((field) => {
-    const preferred = modelDefaults[field.key][form.provider];
-    const savedModel = form[field.key][form.provider];
-    const recommended = options.find((option) => option.value === preferred.id);
-    const selected =
-      options.find((option) => option.value === savedModel) ??
-      recommended ??
-      options[0];
-    const hint =
-      checking || !provider
-        ? "Checking available models…"
-        : provider.signIn !== "subscription"
-          ? `Sign in to ${providerNames[form.provider]}, then select Check again.`
-          : !options.length
-            ? "Model list unavailable. Select Check again to reload it."
-            : recommended
-              ? `${recommended.label} is recommended. ${field.use}`
-              : `${preferred.label} is unavailable with this subscription. ${field.use}`;
-    return { ...field, hint, selected, savedModel, preferred };
-  });
+  const choices = modelChoices(form, provider);
   return (
     <Panel
       title="Subscription provider"
@@ -112,16 +73,7 @@ export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
           event.preventDefault();
           const patch = {
             provider: form.provider,
-            models: {
-              ...form.models,
-              [form.provider]:
-                choices[0].selected?.value ?? choices[0].savedModel,
-            },
-            applyingModels: {
-              ...form.applyingModels,
-              [form.provider]:
-                choices[1].selected?.value ?? choices[1].savedModel,
-            },
+            ...selectedModels(form, choices),
             concurrency: form.concurrency,
             contextChars: form.contextChars,
           };
@@ -152,26 +104,22 @@ export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
           ))}
         </div>
         <div className="fields">
-          {choices.map(
-            ({ key, label, hint, selected, savedModel, preferred }) => (
-              <Field key={key} label={label} note={hint}>
-                <Dropdown
-                  value={selected?.value ?? savedModel}
-                  options={options}
-                  placeholder={
-                    savedModel === preferred.id ? preferred.label : savedModel
-                  }
-                  onChange={(value) => {
-                    setSaved(false);
-                    setForm({
-                      ...form,
-                      [key]: { ...form[key], [form.provider]: value },
-                    });
-                  }}
-                />
-              </Field>
-            ),
-          )}
+          {choices.map(({ key, label, hint, value, options, placeholder }) => (
+            <Field key={key} label={label + " model"} note={hint}>
+              <Dropdown
+                value={value}
+                options={checking ? [] : options}
+                placeholder={placeholder}
+                onChange={(value) => {
+                  setSaved(false);
+                  setForm({
+                    ...form,
+                    [key]: { ...form[key], [form.provider]: value },
+                  });
+                }}
+              />
+            </Field>
+          ))}
         </div>
         <div className="fields">
           <Field
@@ -1101,7 +1049,7 @@ export function MasterEditor({
   );
 }
 
-type ProfileSection = "documents" | "library" | "conversation" | "answers";
+type ProfileSection = "documents" | "library" | "answers";
 
 export function ProfileSettings({
   data,
@@ -1127,7 +1075,6 @@ export function ProfileSettings({
             [
               ["documents", "Documents"],
               ["library", "Tailoring library"],
-              ["conversation", "Profile conversation"],
               ["answers", "Application answers"],
             ] as const
           ).map(([key, label]) => (
@@ -1291,14 +1238,6 @@ export function ProfileSettings({
           onContinue={onContinue}
         />
       )}
-      {active === "conversation" && (
-        <Conversation
-          profile={profile}
-          run={run}
-          save={save}
-          onContinue={onContinue}
-        />
-      )}
       {active === "answers" && (
         <AnswerSettings
           settings={data.settings}
@@ -1320,7 +1259,6 @@ function Library({
   onContinue?: SetupFormProps["onContinue"];
 }) {
   const [library, setLibrary] = useState(profile.library);
-  const [limit, setLimit] = useState(profile.pageLimit);
   const [language, setLanguage] = useState(profile.preferredLanguage);
   return (
     <Panel title="Tailoring library">
@@ -1331,7 +1269,6 @@ function Library({
           event.preventDefault();
           const patch = {
             library,
-            pageLimit: limit,
             preferredLanguage: language,
           };
           if (onContinue)
@@ -1341,20 +1278,7 @@ function Library({
       >
         <div className="fields">
           <Field
-            label="CV page limit"
-            note="Set the maximum length of a tailored CV, from 1 to 10 pages."
-          >
-            <input
-              type="number"
-              min="1"
-              max="10"
-              value={limit}
-              onChange={(event) => setLimit(Number(event.target.value))}
-              required
-            />
-          </Field>
-          <Field
-            label="Document language"
+            label="CV language"
             note="Apply this choice to the tailored CV and cover letter."
           >
             <Dropdown
@@ -1385,203 +1309,6 @@ function Library({
         )}
       </form>
     </Panel>
-  );
-}
-
-function Conversation({
-  profile,
-  run,
-  save,
-  onContinue,
-}: {
-  profile: Profile;
-  run: ScreenProps["run"];
-  save: (patch: Partial<Profile>) => Promise<boolean>;
-  onContinue?: SetupFormProps["onContinue"];
-}) {
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [rule, setRule] = useState("");
-  const [corrections, setCorrections] = useState(
-    profile.corrections.join("\n"),
-  );
-  const [examples, setExamples] = useState(profile.examples.join("\n"));
-  return (
-    <>
-      <Panel
-        title="Profile conversation"
-        action={
-          <button
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              await run({ type: "import-instructions" });
-              setBusy(false);
-            }}
-          >
-            Import old instructions
-          </button>
-        }
-      >
-        {profile.chat.length ? (
-          <ol className="chat">
-            {profile.chat.map((turn, index) => (
-              <li key={index}>
-                <strong>{turn.role === "user" ? "You" : "Falcon"}</strong>
-                <p>{turn.text}</p>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="muted">
-            Describe work, projects or application preferences you want to keep.
-          </p>
-        )}
-        <form
-          className="stack"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            setBusy(true);
-            if (await run({ type: "chat", text: message })) setMessage("");
-            setBusy(false);
-          }}
-        >
-          <Field
-            label="Message"
-            note="Share a work example or correction, then review what Falcon proposes to save."
-          >
-            <textarea
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              rows={3}
-              required
-            />
-          </Field>
-          <div>
-            <button className="primary" type="submit" disabled={busy}>
-              {busy
-                ? "Waiting for the subscription…"
-                : "Send to profile conversation"}
-            </button>
-          </div>
-        </form>
-      </Panel>
-      <Panel title="Standing rules">
-        <ul className="rows">
-          {profile.rules.map((item) => (
-            <li className="list-row" key={item.id}>
-              <div>
-                {item.text}
-                <small>
-                  {item.approved ? "Approved" : "Awaiting approval"}
-                </small>
-              </div>
-              <div className="actions">
-                <button
-                  onClick={() =>
-                    void save({
-                      rules: profile.rules.map((other) =>
-                        other.id === item.id
-                          ? { ...other, approved: !other.approved }
-                          : other,
-                      ),
-                    })
-                  }
-                >
-                  {item.approved ? "Unapprove" : "Approve exact rule"}
-                </button>
-                <button
-                  onClick={() =>
-                    void save({
-                      rules: profile.rules.filter(
-                        (other) => other.id !== item.id,
-                      ),
-                    })
-                  }
-                >
-                  Remove
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <div className="inline-entry">
-          <Field
-            label="Write a rule"
-            note="Add a preference to apply to future drafts, such as keeping a project title unchanged."
-          >
-            <input
-              value={rule}
-              onChange={(event) => setRule(event.target.value)}
-            />
-          </Field>
-          <button
-            disabled={!rule.trim()}
-            onClick={async () => {
-              if (
-                await save({
-                  rules: [
-                    ...profile.rules,
-                    {
-                      id: crypto.randomUUID(),
-                      text: rule.trim(),
-                      approved: false,
-                    },
-                  ],
-                })
-              )
-                setRule("");
-            }}
-          >
-            Add for approval
-          </button>
-        </div>
-      </Panel>
-      <Panel title="Corrections and examples">
-        <form
-          id={onContinue ? "setup-form" : undefined}
-          className="stack"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const patch = {
-              corrections: lines(corrections),
-              examples: lines(examples),
-            };
-            if (onContinue)
-              void onContinue({ profile: { ...profile, ...patch } });
-            else void save(patch);
-          }}
-        >
-          <Field
-            label="Factual corrections"
-            note="Correct details such as job dates or tools used. Enter one correction per line."
-          >
-            <textarea
-              rows={4}
-              value={corrections}
-              onChange={(event) => setCorrections(event.target.value)}
-            />
-          </Field>
-          <Field
-            label="One-off examples"
-            note="Save examples you can draw on for employer questions. Enter one per line."
-          >
-            <textarea
-              rows={4}
-              value={examples}
-              onChange={(event) => setExamples(event.target.value)}
-            />
-          </Field>
-          {!onContinue && (
-            <div>
-              <button className="primary" type="submit">
-                Save corrections and examples
-              </button>
-            </div>
-          )}
-        </form>
-      </Panel>
-    </>
   );
 }
 

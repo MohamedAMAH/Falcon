@@ -171,16 +171,16 @@ try {
   ).toBeFocused();
   const list = page.getByRole("listbox");
   const picker = page.getByRole("combobox", {
-    name: "Sorting and tailoring model",
+    name: "Sorting model",
   });
   const applyPicker = page.getByRole("combobox", { name: "Applying model" });
   await expect(picker).toHaveText("GPT-6-Luna");
   await expect(applyPicker).toHaveText("GPT-6.2-Sol");
   await expect(picker).toHaveAccessibleDescription(
-    "Reads postings and tailors documents.",
+    "Checks how well each posting fits.",
   );
   await expect(applyPicker).toHaveAccessibleDescription(
-    "Matches form questions.",
+    "Matches form questions to saved answers.",
   );
   await picker.press("ArrowDown");
   await expect(picker).toBeFocused();
@@ -256,6 +256,16 @@ try {
   await expect(picker).toHaveText("Other model");
   await expect(applyPicker).toHaveText("GPT-6.2-Sol");
   await expect(picker).toBeFocused();
+  const tailorPicker = page.getByRole("combobox", { name: "Tailoring model" });
+  await expect(tailorPicker).toHaveText("GPT-6-Luna");
+  await expect(
+    page.getByRole("combobox", { name: "CV review model" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("combobox", { name: "Inbox matching model" }),
+  ).toHaveText("GPT-6-Luna");
+  await tailorPicker.click();
+  await list.getByRole("option", { name: "Extra model 1" }).click();
   await expect(page.getByText("Sessions at once", { exact: true })).toHaveCount(
     0,
   );
@@ -275,6 +285,7 @@ try {
   await button(page, "Back").click();
   await heading(page, "Choose your AI");
   await expect(picker).toHaveText("Other model");
+  await expect(tailorPicker).toHaveText("Extra model 1");
   await button(page, "Continue").click();
   await heading(page, "Connect the browser");
   await desktop.close();
@@ -285,12 +296,31 @@ try {
   await heading(page, "Bring your CV");
   assert.deepEqual(
     await page.evaluate(async () => {
-      const { models, applyingModels, concurrency, contextChars } = (
-        await window.falcon.snapshot()
-      ).settings;
-      return [models.codex, applyingModels.codex, concurrency, contextChars];
+      const {
+        models,
+        tailoringModels,
+        applyingModels,
+        inboxModels,
+        concurrency,
+        contextChars,
+      } = (await window.falcon.snapshot()).settings;
+      return [
+        models.codex,
+        tailoringModels.codex,
+        applyingModels.codex,
+        inboxModels.codex,
+        concurrency,
+        contextChars,
+      ];
     }),
-    ["other-model", "gpt-6.2-sol", 3, 170000],
+    [
+      "other-model",
+      "extra-1",
+      "gpt-6.2-sol",
+      "gpt-6-luna",
+      3,
+      170000,
+    ],
   );
   await desktop.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({
@@ -483,69 +513,24 @@ try {
   await expect(button(restoredDocuments, "Open sample-cv.pdf")).toBeVisible();
   await screenshot(page, "documents-setup");
   await button(page, "Continue").click();
-  await heading(page, "How Falcon tailors");
+  await heading(page, "Set up your applications");
   const uploaded = await page.evaluate(() => window.falcon.snapshot());
   assert.equal(uploaded.documents[0].kind, "recommendation");
   assert.equal(uploaded.stagedAttachments.length, 0);
   await expect(page.locator(".sidebar")).toHaveCount(0);
-  await button(page, "Continue").click();
-  await heading(page, "Talk to Falcon about your rules");
-  const setupSessions = () =>
-    page.evaluate(async () => (await window.falcon.snapshot()).sessions);
-  const tailoringPreparations = async () =>
-    (await setupSessions()).filter(
-      ({ task }) => task === "Prepare setup tailoring",
-    );
-  assert.equal((await tailoringPreparations()).length, 1);
-  await button(page, "Back").click();
-  await heading(page, "How Falcon tailors");
-  await button(page, "Continue").click();
-  await heading(page, "Talk to Falcon about your rules");
-  assert.equal((await tailoringPreparations()).length, 1);
-  await button(page, "Back").click();
-  await heading(page, "How Falcon tailors");
-  await button(page, "More pages").click();
-  await button(page, "Continue").click();
-  await heading(page, "Talk to Falcon about your rules");
-  assert.equal((await tailoringPreparations()).length, 2);
-  await page
-    .getByLabel("Message", { exact: true })
-    .fill("Show B2 German when the posting asks for German.");
-  await button(page, "Send").click();
-  const rule = page.getByRole("textbox", { name: /^Rule: Show B2 German/ });
-  await expect(rule).toBeVisible();
-  await page
-    .getByLabel("Message", { exact: true })
-    .fill("Can you check that wording?");
-  await button(page, "Send").click();
-  await expect(
-    page.getByText("I’ve suggested a rule for you to review.", { exact: true }),
-  ).toHaveCount(2);
-  const sessions = await setupSessions();
-  const documents = sessions.filter(
+  const documents = uploaded.sessions.filter(
     ({ task }) => task === "Extract CV" || task === "Translate CV details",
   );
-  const tailoring = await tailoringPreparations();
-  const rules = sessions.filter(({ task }) => task === "Profile conversation");
-  for (const step of [documents, tailoring, rules]) {
-    assert.equal(step.length, 2);
-    assert.ok(step[0].sessionId);
-    assert.equal(step[0].sessionId, step[1].sessionId);
-  }
-  assert.equal(
-    new Set([documents[0].sessionId, tailoring[0].sessionId, rules[0].sessionId])
-      .size,
-    3,
-  );
-  await rule.fill(
-    "Show my confirmed B2 German when the posting asks for German.",
-  );
-  await button(page, "Approve").click();
-  await expect(button(page, "Approved")).toBeVisible();
-  await screenshot(page, "setup-rules-chat");
-  await button(page, "Continue").click();
-  await heading(page, "Save common answers");
+  assert.equal(documents.length, 2);
+  assert.ok(documents[0].sessionId);
+  assert.equal(documents[0].sessionId, documents[1].sessionId);
+  assert.ok(documents.every(({ model }) => model === "gpt-6.2-sol"));
+  assert.equal(uploaded.sessions.length, 2);
+  const cvLanguage = page.getByRole("combobox", { name: "CV language" });
+  await expect(cvLanguage).toHaveText("Match the posting");
   await screenshot(page, "setup-answers");
+  await cvLanguage.click();
+  await page.getByRole("option", { name: "English", exact: true }).click();
   await page.getByLabel("Enrollment", { exact: true }).fill("Enrolled");
   await button(page, "Set weekly hours").click();
   await button(page, "Continue").click();
@@ -568,7 +553,7 @@ try {
   await heading(page, "Setup complete");
   assert.equal(
     (await page.evaluate(() => window.falcon.snapshot())).settings.step,
-    8,
+    6,
   );
   await button(page, "Go to dashboard").click();
   await heading(page, "Overview");
@@ -576,21 +561,14 @@ try {
     .settings;
   assert.equal(configured.answers.weeklyHours, 20);
   assert.deepEqual(configured.preferences.occupations, ["Softwareentwickler"]);
-  assert.ok(
-    configured.profile.rules.some(
-      ({ text, approved }) =>
-        approved &&
-        text ===
-          "Show my confirmed B2 German when the posting asks for German.",
-    ),
-  );
+  assert.equal(configured.profile.preferredLanguage, "en");
   if (setupOnly) {
     await desktop.close();
     desktop = await launch();
     page = await start();
     await heading(page, "Overview");
     console.log(
-      "Centered setup passed through CV review, tailoring, rules, and restart.",
+      "Seven-step setup passed through CV review, application settings, and restart.",
     );
   } else {
     await screenshot(page, "first-search");
@@ -699,8 +677,7 @@ try {
     assert.ok(
       state.sessions.some(
         (session) =>
-          session.task === "Tailor documents" &&
-          session.model === "other-model",
+          session.task === "Tailor documents" && session.model === "extra-1",
       ),
     );
     assert.ok(

@@ -9,7 +9,6 @@ import {
   Minus,
   Plus,
   RefreshCw,
-  Send,
   Trash2,
   X,
 } from "lucide-react";
@@ -317,284 +316,41 @@ export function Empty({
   );
 }
 
-function Tailoring() {
-  const [pages, setPages] = useState(1);
-  const [fill, setFill] = useState(true);
-  const [cvLanguage, setCvLanguage] = useState("english");
-  const [letterLanguage, setLetterLanguage] = useState("posting");
+const cvLanguages = [
+  { value: "posting", label: "Match the posting" },
+  { value: "en", label: "English" },
+  { value: "de", label: "German" },
+] as const;
+
+export function CvLanguage({
+  value,
+  onChange,
+}: {
+  value: (typeof cvLanguages)[number]["value"];
+  onChange: (value: (typeof cvLanguages)[number]["value"]) => void;
+}) {
   return (
-    <div className="sp-stack">
-      <div className="sp-row">
-        <span>
-          <strong>CV length</strong>
-          <small>Falcon cuts the least relevant content first.</small>
-        </span>
-        <Stepper
-          value={pages}
-          onChange={setPages}
-          min={1}
-          max={3}
-          unit={pages === 1 ? "page" : "pages"}
-          label="Pages"
+    <div className="sp-row">
+      <span>
+        <strong>CV language</strong>
+        <small>Used for tailored application documents.</small>
+      </span>
+      <span className="sp-row-picker">
+        <Dropdown
+          appearance="setup"
+          label="CV language"
+          value={value}
+          options={cvLanguages}
+          onChange={onChange}
         />
-      </div>
-      <ul className="sp-list sp-toggles-list">
-        <Toggle
-          title="Fill the last page to the bottom"
-          note="When space is left, Falcon adds the next most relevant work from your CV."
-          on={fill}
-          onChange={setFill}
-        />
-      </ul>
-      <div className="sp-pair">
-        <Group label="CV language">
-          <Dropdown
-            appearance="setup"
-            label="CV language"
-            value={cvLanguage}
-            options={[
-              { value: "english", label: "Always English" },
-              { value: "posting", label: "Match the posting" },
-              { value: "german", label: "Always German" },
-            ]}
-            onChange={setCvLanguage}
-          />
-        </Group>
-        <Group label="Cover letter language">
-          <Dropdown
-            appearance="setup"
-            label="Cover letter language"
-            value={letterLanguage}
-            options={[
-              { value: "posting", label: "Match the posting" },
-              { value: "english", label: "Always English" },
-              { value: "german", label: "Always German" },
-            ]}
-            onChange={setLetterLanguage}
-          />
-        </Group>
-      </div>
+      </span>
     </div>
   );
 }
 
-/* 6 · Conversation */
-function Conversation() {
-  const { state, set } = usePreview();
-  const later = useLater();
-  const opening = {
-    from: "falcon",
-    text: "Hi! A few questions about things your CV doesn’t say. Which German level should your applications state?",
-  };
-  const history = [
-    opening,
-    { from: "you", text: "B2 by default. C2 only when I ask for it." },
-    {
-      from: "falcon",
-      text: "Got it, I suggested that as a rule below. Did you work directly with your freelance clients?",
-    },
-  ];
-  const [messages, setMessages] = useState(
-    state.chat === "new" ? [opening] : history,
-  );
-  useEffect(() => {
-    setMessages(state.chat === "new" ? [opening] : history);
-  }, [state.chat === "new"]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [proposals, setProposals] = useState([
-    "German level is B2 unless I ask for C2.",
-    "The title under my name is always Software Engineer.",
-  ]);
-  const [facts, setFacts] = useState([
-    "I worked directly with my freelance clients and supported them after launch.",
-    "The eJad internship continued my BLE graduation project into the Volvo prototype.",
-  ]);
-  const [examples, setExamples] = useState([
-    "When asked for a hard bug: tracing a BLE timing issue between ECUs and the app.",
-  ]);
-  const [draft, setDraft] = useState("");
-  const busy = state.chat === "thinking" || state.chat === "limit";
-  const send = (text: string) => {
-    if (!text.trim() || busy) return;
-    setMessages([...messages, { from: "you", text: text.trim() }]);
-    setDraft("");
-    set({ chat: "thinking" });
-    later(() => {
-      setMessages((current) => [
-        ...current,
-        {
-          from: "falcon",
-          text: "Thanks. I noted that as a fact you can check below.",
-        },
-      ]);
-      set({ chat: "idle" });
-    }, 1600);
-  };
-  const isNew = state.chat === "new" && messages.length === 1;
-
-  return (
-    <div className="sp-stack">
-      <ol className="sp-chat">
-        {messages.map((message, index) => (
-          <li
-            key={index}
-            className={message.from === "you" ? "from-you" : "from-falcon"}
-          >
-            {message.text}
-          </li>
-        ))}
-        {state.chat === "thinking" && (
-          <li className="from-falcon sp-typing" aria-label="Falcon is writing">
-            <i />
-            <i />
-            <i />
-          </li>
-        )}
-      </ol>
-      {isNew && (
-        <div className="sp-suggestions" aria-label="Suggested answers">
-          {["B2, and C2 only when I ask", "Use my CV as it is"].map((text) => (
-            <button
-              type="button"
-              key={text}
-              className="sp-ghost sp-compact-action"
-              onClick={() => send(text)}
-            >
-              {text}
-            </button>
-          ))}
-        </div>
-      )}
-      {state.chat === "limit" && (
-        <Notice tone="warn" title="Your plan reached its usage limit">
-          Falcon can continue at 14:20. Skip this step and come back to it from
-          Documents and profile.
-        </Notice>
-      )}
-      <form
-        className="sp-compose"
-        data-own-enter
-        onSubmit={(event) => {
-          event.preventDefault();
-          send(draft);
-        }}
-      >
-        <input
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder={busy ? "Falcon is busy" : "Answer Falcon"}
-          aria-label="Message"
-          disabled={state.chat === "limit"}
-        />
-        <button
-          className="sp-icon sp-send"
-          aria-label="Send"
-          disabled={!draft.trim() || busy}
-        >
-          <Send size={16} />
-        </button>
-      </form>
-
-      {!isNew && (
-        <>
-          <Section
-            title="Suggested rules"
-            note="Approved rules move to Your rules."
-          >
-            {proposals.length ? (
-              <ul className="sp-list">
-                {proposals.map((rule) => (
-                  <li key={rule}>
-                    <span>
-                      <strong>{rule}</strong>
-                    </span>
-                    <span className="sp-icon-toggles">
-                      <button
-                        type="button"
-                        className="sp-chip-toggle"
-                        onClick={() =>
-                          setProposals(
-                            proposals.filter((item) => item !== rule),
-                          )
-                        }
-                      >
-                        <Check size={14} strokeWidth={3} /> Approve
-                      </button>
-                      <button
-                        type="button"
-                        className="sp-icon"
-                        aria-label="Dismiss"
-                        onClick={() =>
-                          setProposals(
-                            proposals.filter((item) => item !== rule),
-                          )
-                        }
-                      >
-                        <X size={15} />
-                      </button>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <Empty title="All suggestions handled" />
-            )}
-          </Section>
-          <Section
-            title="Facts Falcon may use"
-            note="True things your CV doesn’t say. Falcon uses them in CVs and letters."
-          >
-            <ul className="sp-list">
-              {facts.map((fact) => (
-                <li key={fact}>
-                  <span>
-                    <strong>{fact}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="sp-icon"
-                    aria-label="Remove this fact"
-                    onClick={() =>
-                      setFacts(facts.filter((item) => item !== fact))
-                    }
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Section>
-          <Section
-            title="Examples for application questions"
-            note="Used when a form asks for a personal example, if you allow it in the next step."
-          >
-            <ul className="sp-list">
-              {examples.map((example) => (
-                <li key={example}>
-                  <span>
-                    <strong>{example}</strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="sp-icon"
-                    aria-label="Remove this example"
-                    onClick={() =>
-                      setExamples(examples.filter((item) => item !== example))
-                    }
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Section>
-        </>
-      )}
-    </div>
-  );
-}
-
-/* 7 · Application answers */
 function Answers() {
+  const [cvLanguage, setCvLanguage] =
+    useState<(typeof cvLanguages)[number]["value"]>("posting");
   const [start, setStart] = useState<"Immediately" | "Weeks after an offer">(
     "Immediately",
   );
@@ -602,15 +358,13 @@ function Answers() {
   const [hours, setHours] = useState(20);
   const [salary, setSalary] = useState(55000);
   const [hourly, setHourly] = useState(16);
-  const [examples, setExamples] = useState<
-    "Ask me each time" | "Use my examples"
-  >("Ask me each time");
   const [extra, setExtra] = useState([
     { question: "Willing to relocate", answer: "Yes, within Germany" },
     { question: "Notice period", answer: "None" },
   ]);
   return (
     <div className="sp-stack">
+      <CvLanguage value={cvLanguage} onChange={setCvLanguage} />
       <div className="sp-row">
         <span>
           <strong>Start date</strong>
@@ -701,22 +455,6 @@ function Answers() {
             defaultValue="Residence permit, work allowed in Germany"
           />
         </Field>
-      </div>
-      <div className="sp-row">
-        <span>
-          <strong>Questions that ask for a personal example</strong>
-          <small>
-            {examples === "Ask me each time"
-              ? "Falcon stops and asks you."
-              : "Falcon uses your saved examples when one fits."}
-          </small>
-        </span>
-        <Segments
-          label="Personal examples"
-          value={examples}
-          options={["Ask me each time", "Use my examples"] as const}
-          onChange={setExamples}
-        />
       </div>
       <Section
         title="More answers"
@@ -1379,22 +1117,9 @@ function Inbox() {
 
 export const STEPS: StepDef[] = [
   {
-    short: "Tailoring",
-    title: "How Falcon tailors",
-    note: "Falcon picks and orders your work for each job. It never adds anything that isn’t true.",
-    Body: Tailoring,
-  },
-  {
-    short: "Conversation",
-    title: "Talk to Falcon about your rules",
-    note: "Decide how Falcon should adapt your CV. Review and approve the rules it suggests.",
-    optional: true,
-    Body: Conversation,
-  },
-  {
     short: "Answers",
-    title: "Save common answers",
-    note: "Falcon fills these into application forms and asks you when a question doesn’t match.",
+    title: "Set up your applications",
+    note: "Choose a CV language and save answers Falcon can reuse on application forms.",
     Body: Answers,
   },
   {

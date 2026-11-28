@@ -44,52 +44,8 @@ export async function loadTestFixture(path: string) {
     setup,
   ) => {
     const documentsSession = "desktop-documents-fixture";
-    const tailoringSession = "desktop-tailoring-fixture";
-    const rulesSession = "desktop-rules-fixture";
     const matching = JSON.stringify(schema).includes('"matches"');
     const resume = JSON.stringify(schema).includes('"sections"');
-    if (JSON.stringify(schema).includes('"acknowledged"')) {
-      if (
-        !setup ||
-        (setup.resume !== undefined && setup.resume !== tailoringSession) ||
-        models[provider] !== "gpt-6.2-sol" ||
-        !prompt.includes('"headline":"Softwareentwicklung"') ||
-        !prompt.includes('"tailoring"')
-      )
-        throw new Error(
-          "Expected the separate tailoring session and confirmed CV versions.",
-        );
-      return {
-        output: '{"acknowledged":true}',
-        id: tailoringSession,
-        model: models[provider],
-        usage: { input: 120, cached: null, output: 22 },
-      };
-    }
-    if (
-      JSON.stringify(schema).includes('"response"') &&
-      JSON.stringify(schema).includes('"rules"')
-    ) {
-      if (
-        setup &&
-        ((setup.resume !== undefined && setup.resume !== rulesSession) ||
-          !prompt.includes('"headline":"Softwareentwicklung"') ||
-          !prompt.includes('"approvedSetup"'))
-      )
-        throw new Error(
-          "Expected the current setup context in the rules session.",
-        );
-      return {
-        output: JSON.stringify({
-          response: "I’ve suggested a rule for you to review.",
-          rules: ["Show B2 German when the posting asks for German."],
-          ...(!setup && { corrections: [], examples: [] }),
-        }),
-        id: setup ? rulesSession : "desktop-fixture",
-        model: models[provider],
-        usage: { input: 120, cached: null, output: 22 },
-      };
-    }
     if (resume) {
       const translation = prompt.startsWith("Translate");
       if (
@@ -191,6 +147,7 @@ export async function loadTestFixture(path: string) {
             profile: "Python and PostgreSQL data engineering experience.",
             selections: [{ id: "locked", bullets: [], subtitle: "" }],
             libraryHeadings: [],
+            reserveIds: [],
             coverLetter: [
               "Dear hiring team,",
               "I built a public metrics dashboard in Python and PostgreSQL.",

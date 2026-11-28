@@ -25,6 +25,7 @@ import type {
 } from "../shared/types.js";
 import {
   BROWSEROS_DOWNLOAD_URL,
+  modelKeys,
   ONBOARDING_COMPLETE,
   PROVIDER_INSTALL_URLS,
 } from "../shared/types.js";
@@ -37,8 +38,6 @@ import { detectBrowser, openApplicationInNeo } from "./browser.js";
 import {
   extractResume,
   importDocuments,
-  prepareSetupTailoring,
-  profileChat,
   refreshCvFormat,
   saveMaster,
   tailor,
@@ -47,11 +46,6 @@ import {
 import { chooseDocuments } from "./document-dialog.js";
 import { AttachmentDrafts } from "./attachment-drafts.js";
 import { cvSetupIssue } from "../shared/setup-cv.js";
-import {
-  cvWritingOptions,
-  letterWritingOptions,
-  tailoringChanged,
-} from "../shared/tailoring.js";
 import {
   addBusinessDays,
   dateInBerlin,
@@ -139,6 +133,7 @@ function decrypt(id: string) {
     return null;
   }
 }
+
 function connect(
   kind: Connection["kind"],
   label: string,
@@ -256,7 +251,7 @@ function settingsPatch(patch: Partial<Settings>) {
     {},
   );
   for (const provider of ["codex", "claude"] as const) {
-    for (const key of ["models", "applyingModels"] as const) {
+    for (const key of modelKeys) {
       const model = updated[key][provider];
       if (
         model !== current[key][provider] &&
@@ -279,6 +274,7 @@ function settingsPatch(patch: Partial<Settings>) {
     updated.contextChars > 2_000_000 ||
     !Number.isInteger(updated.preferences.intervalMinutes) ||
     updated.preferences.intervalMinutes < 15 ||
+    !["posting", "en", "de"].includes(updated.profile.preferredLanguage) ||
     !Number.isInteger(updated.profile.pageLimit) ||
     updated.profile.pageLimit < 1 ||
     updated.profile.pageLimit > 10
@@ -299,11 +295,9 @@ function settingsPatch(patch: Partial<Settings>) {
     const master = (settings: Settings) => ({
       masters: settings.profile.masters,
       library: settings.profile.library,
-      rules: settings.profile.rules,
       corrections: settings.profile.corrections,
       pageLimit: settings.profile.pageLimit,
       preferredLanguage: settings.profile.preferredLanguage,
-      tailoring: settings.profile.tailoring,
     });
     if (JSON.stringify(master(current)) !== JSON.stringify(master(updated)))
       updated.profile = { ...updated.profile, updatedAt: now() };
@@ -401,67 +395,10 @@ async function run(command: Command) {
         fixture?.runner,
         store.settings().step === 2 ? root : undefined,
       );
-    case "finish-tailoring": {
-      const current = store.settings();
-      const { pageLimit, preferredLanguage, tailoring } = command;
-      if (
-        current.step !== 3 ||
-        !Number.isInteger(pageLimit) ||
-        pageLimit < 1 ||
-        pageLimit > 10 ||
-        !["en", "de", "posting"].includes(preferredLanguage) ||
-        !["en", "de", "posting"].includes(tailoring.coverLetterLanguage) ||
-        typeof tailoring.fillLastPage !== "boolean" ||
-        !tailoring.cvWriting.every((id) =>
-          cvWritingOptions.some((option) => option.id === id),
-        ) ||
-        !tailoring.coverLetterWriting.every((id) =>
-          letterWritingOptions.some((option) => option.id === id),
-        )
-      )
-        throw new Error("Check the tailoring choices before continuing.");
-      if (!tailoringChanged(current.profile, command)) {
-        settingsPatch({ step: 4 });
-        return;
-      }
-      const profile = {
-        ...current.profile,
-        pageLimit,
-        preferredLanguage,
-        tailoring,
-      };
-      await prepareSetupTailoring(
-        store,
-        root,
-        { ...current, profile },
-        fixture?.runner,
-      );
-      if (store.settings().step !== 3)
-        throw new Error("Return to the tailoring step before saving.");
-      settingsPatch({ profile, step: 4 });
-      return;
-    }
     case "refresh-cv-format":
       return refreshCvFormat(store, root);
     case "save-master":
       return saveMaster(store, command.resume, command.approved);
-    case "chat":
-      return profileChat(
-        store,
-        command.text,
-        fixture?.runner,
-        store.settings().step === 4 ? root : undefined,
-      );
-    case "import-instructions": {
-      const result = await dialog.showOpenDialog(window, {
-        title: "Import old instructions",
-        properties: ["openFile"],
-        filters: [{ name: "Text or Markdown", extensions: ["txt", "md"] }],
-      });
-      if (!result.canceled)
-        await profileChat(store, await readFile(result.filePaths[0], "utf8"));
-      return;
-    }
     case "tailor": {
       store.job(command.id);
       if (

@@ -17,7 +17,6 @@ import type {
 } from "../shared/types.js";
 import { defaultSettings } from "./defaults.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
-import { cvWritingOptions } from "../shared/tailoring.js";
 
 const encode = JSON.stringify;
 const decode = <T>(value: unknown): T => JSON.parse(String(value)) as T;
@@ -162,6 +161,43 @@ export class Store {
         this.db.exec("PRAGMA user_version=5");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 5) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const profile = { ...settings.profile } as Settings["profile"] &
+            Partial<Record<"rules" | "chat" | "tailoring", unknown>>;
+          delete profile.rules;
+          delete profile.chat;
+          delete profile.tailoring;
+          const step = [0, 1, 2, 3, 3, 3, 4, 5, 6, 7][settings.step] ?? 0;
+          this.set("settings", {
+            ...settings,
+            step,
+            profile,
+            tailoringModels: settings.models,
+            inboxModels: settings.models,
+          });
+        }
+        this.run(
+          "DELETE FROM kv WHERE key GLOB 'setup-session:*:rules:*' OR key GLOB 'setup-session:*:tailoring:*'",
+        );
+        this.db.exec("PRAGMA user_version=6");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 6) {
+      this.atomic(() => {
+        const settings = this.get<(Settings & { cvModels?: unknown }) | null>(
+          "settings",
+          null,
+        );
+        if (settings && "cvModels" in settings) {
+          delete settings.cvModels;
+          this.set("settings", settings);
+        }
+        this.db.exec("PRAGMA user_version=7");
+      });
+    }
   }
   atomic<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -195,24 +231,7 @@ export class Store {
     );
   }
   settings() {
-    const settings = this.get<Settings>("settings", defaultSettings);
-    const { profile } = settings;
-    const { tailoring } = profile;
-    if (!tailoring) return settings;
-    return {
-      ...settings,
-      profile: {
-        ...profile,
-        tailoring: {
-          fillLastPage: tailoring.fillLastPage,
-          coverLetterLanguage: tailoring.coverLetterLanguage,
-          cvWriting: tailoring.cvWriting.filter((id) =>
-            cvWritingOptions.some((option) => option.id === id),
-          ),
-          coverLetterWriting: tailoring.coverLetterWriting,
-        },
-      },
-    };
+    return this.get<Settings>("settings", defaultSettings);
   }
   event(message: string, error = false) {
     this.run(

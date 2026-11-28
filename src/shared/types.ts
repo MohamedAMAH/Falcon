@@ -1,6 +1,12 @@
 import type { DocumentKind } from "./documents.js";
 
-export const ONBOARDING_COMPLETE = 9;
+export const ONBOARDING_COMPLETE = 7;
+export const modelKeys = [
+  "models",
+  "tailoringModels",
+  "applyingModels",
+  "inboxModels",
+] as const;
 export const BROWSEROS_DOWNLOAD_URL = "https://browseros.com/download/";
 export const PROVIDER_INSTALL_URLS = {
   codex: "https://learn.chatgpt.com/docs/codex/cli",
@@ -111,20 +117,10 @@ export interface Profile {
   originalLanguage: Language;
   updatedAt: string;
   library: Section[];
-  rules: { id: string; text: string; approved: boolean }[];
   corrections: string[];
   examples: string[];
-  chat: { role: "user" | "assistant"; text: string }[];
   pageLimit: number;
   preferredLanguage: Language | "posting";
-  tailoring?: TailoringPreferences;
-}
-
-export interface TailoringPreferences {
-  fillLastPage: boolean;
-  coverLetterLanguage: Language | "posting";
-  cvWriting: string[];
-  coverLetterWriting: string[];
 }
 
 export interface Answers {
@@ -152,7 +148,9 @@ export interface Settings {
   setupStarted: boolean;
   provider: Provider;
   models: Record<Provider, string>;
+  tailoringModels: Record<Provider, string>;
   applyingModels: Record<Provider, string>;
+  inboxModels: Record<Provider, string>;
   contextChars: number;
   concurrency: number;
   sources: SourceConfig[];
@@ -374,18 +372,10 @@ export type Command =
   | { type: "open-staged-attachment"; id: string }
   | { type: "edit-attachments"; changes: AttachmentChanges }
   | { type: "finish-documents"; changes: AttachmentChanges }
-  | {
-      type: "finish-tailoring";
-      pageLimit: number;
-      preferredLanguage: Profile["preferredLanguage"];
-      tailoring: TailoringPreferences;
-    }
   | { type: "extract"; id?: string; language?: Language }
   | { type: "refresh-cv-format" }
   | { type: "translate" }
   | { type: "save-master"; resume: Resume; approved: boolean }
-  | { type: "chat"; text: string }
-  | { type: "import-instructions" }
   | { type: "tailor"; id: number; comments: string }
   | { type: "apply"; id: number; draftId?: number }
   | {

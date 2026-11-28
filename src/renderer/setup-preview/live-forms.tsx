@@ -21,6 +21,7 @@ import { Dropdown } from "../dropdown";
 import type { Run } from "../ui";
 import {
   Chips,
+  CvLanguage,
   Empty,
   Field,
   Group,
@@ -32,7 +33,7 @@ import {
   Toggle,
 } from "./steps";
 
-/* Setup steps 6 to 9 in the setup style, wired to the real settings. Each
+/* Setup steps 4 to 7 in the setup style, wired to the real settings. Each
    form keeps the id the footer submits, so Continue saves and moves on. */
 
 export const setupFormId = "setup-form";
@@ -134,7 +135,7 @@ function NumberAnswer({
   );
 }
 
-/* 6 · Application answers */
+/* 4 · Application answers */
 export function LiveAnswers({
   settings,
   onSave,
@@ -143,6 +144,9 @@ export function LiveAnswers({
   onSave: Save;
 }) {
   const [answers, setAnswers] = useState<Answers>(settings.answers);
+  const [cvLanguage, setCvLanguage] = useState(
+    settings.profile.preferredLanguage,
+  );
   const [extra, setExtra] = useState(() =>
     Object.entries(settings.answers.extra).map(([question, answer]) => ({
       question,
@@ -160,6 +164,7 @@ export function LiveAnswers({
       onSubmit={(event) => {
         event.preventDefault();
         void onSave({
+          profile: { ...settings.profile, preferredLanguage: cvLanguage },
           answers: {
             ...answers,
             availability: answers.availability || "immediate",
@@ -178,6 +183,7 @@ export function LiveAnswers({
         });
       }}
     >
+      <CvLanguage value={cvLanguage} onChange={setCvLanguage} />
       <div className="sp-row">
         <span>
           <strong>Start date</strong>
@@ -272,26 +278,30 @@ export function LiveAnswers({
           />
         </Field>
       </div>
-      <div className="sp-row">
-        <span>
-          <strong>Questions that ask for a personal example</strong>
-          <small>
-            {answers.examples === "ask"
-              ? "Falcon stops and asks you."
-              : "Falcon uses your saved examples when one fits."}
-          </small>
-        </span>
-        <Segments
-          label="Personal examples"
-          value={
-            answers.examples === "ask" ? "Ask me each time" : "Use my examples"
-          }
-          options={["Ask me each time", "Use my examples"] as const}
-          onChange={(value) =>
-            patch({ examples: value === "Ask me each time" ? "ask" : "use" })
-          }
-        />
-      </div>
+      {settings.profile.examples.length === 1 && (
+        <div className="sp-row">
+          <span>
+            <strong>Questions that ask for a personal example</strong>
+            <small>
+              {answers.examples === "ask"
+                ? "Falcon stops and asks you."
+                : "Falcon uses your saved examples when one fits."}
+            </small>
+          </span>
+          <Segments
+            label="Personal examples"
+            value={
+              answers.examples === "ask"
+                ? "Ask me each time"
+                : "Use my examples"
+            }
+            options={["Ask me each time", "Use my examples"] as const}
+            onChange={(value) =>
+              patch({ examples: value === "Ask me each time" ? "ask" : "use" })
+            }
+          />
+        </div>
+      )}
       <Section
         title="More answers"
         note="Anything else forms often ask. Falcon matches them by meaning."

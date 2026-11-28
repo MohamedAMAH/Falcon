@@ -7,20 +7,24 @@ import {
   importDocuments,
   translateResume,
 } from "../dist/desktop/main/documents.js";
+import { subscription } from "../dist/desktop/main/subscription.js";
 
 const root = resolve("test-results", "live", "profile");
 const source = resolve("test-results", "live", "documents", "master-en.pdf");
 const store = new Store(":memory:");
-const initial = store.settings();
-store.set("settings", {
-  ...initial,
-  models: {
-    ...initial.models,
-    codex: process.env.FALCON_LIVE_CODEX_MODEL || "",
-  },
-});
+const run = (settings, ...args) =>
+  subscription(
+    {
+      ...settings,
+      models: {
+        ...settings.models,
+        codex: process.env.FALCON_LIVE_CODEX_MODEL || settings.models.codex,
+      },
+    },
+    ...args,
+  );
 const [record] = await importDocuments(store, root, [source], "cv");
-await extractResume(store, root, record.id, "en");
+await extractResume(store, root, record.id, "en", run);
 const extracted = store.settings();
 const english = extracted.profile.masters.en;
 assert.equal(english.firstName, "Alex");
@@ -41,7 +45,7 @@ store.set("settings", {
   ...extracted,
   profile: { ...extracted.profile, approved: { en: true } },
 });
-await translateResume(store);
+await translateResume(store, run);
 const { profile } = store.settings();
 assert.equal(profile.approved.de, false);
 assert.equal(profile.masters.de.firstName, english.firstName);

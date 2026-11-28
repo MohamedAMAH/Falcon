@@ -36,7 +36,10 @@ async function run() {
   const profile = sampleProfile();
   const settings = {
     ...store.settings(),
-    models: { codex: process.env.FALCON_LIVE_CODEX_MODEL || "", claude: "" },
+    tailoringModels: {
+      codex: process.env.FALCON_LIVE_CODEX_MODEL || "",
+      claude: "",
+    },
     profile,
   };
   const report = [];

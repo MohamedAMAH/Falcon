@@ -11,7 +11,6 @@ import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
    detect, so every state of the setup can be seen without wiring. */
 
 export const FIRST_PREVIEW_STEP = 4;
-export type Chat = "new" | "idle" | "thinking" | "limit";
 export type Gmail = "none" | "waiting" | "connected" | "failed";
 export interface Source {
   name: string;
@@ -22,7 +21,6 @@ export interface Source {
 }
 
 export interface PreviewState {
-  chat: Chat;
   occupations: string[];
   sources: Source[];
   apifyToken: boolean;
@@ -75,7 +73,6 @@ const SOURCES: Source[] = [
 ];
 
 export const initialState: PreviewState = {
-  chat: "idle",
   occupations: OCCUPATIONS,
   sources: SOURCES,
   apifyToken: false,
@@ -85,14 +82,7 @@ export const initialState: PreviewState = {
 };
 
 /* Preview steps in order, starting at FIRST_PREVIEW_STEP. */
-export const PREVIEW_STEPS = [
-  "Tailoring",
-  "Conversation",
-  "Answers",
-  "Search",
-  "Sources",
-  "Inbox",
-] as const;
+export const PREVIEW_STEPS = ["Answers", "Search", "Sources", "Inbox"] as const;
 
 type Store = {
   state: PreviewState;
@@ -216,20 +206,6 @@ export function StatesPanel({
                   </button>
                 ))}
               </div>
-            </section>
-            <section>
-              <h2>Conversation</h2>
-              <Choice
-                label="Falcon"
-                value={state.chat}
-                options={[
-                  ["new", "Just started"],
-                  ["idle", "Ready"],
-                  ["thinking", "Writing a reply"],
-                  ["limit", "Usage limit"],
-                ]}
-                onChange={(chat) => set({ chat })}
-              />
             </section>
             <section>
               <h2>Search and sources</h2>

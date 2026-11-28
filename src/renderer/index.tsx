@@ -259,7 +259,6 @@ function App() {
             main,
             error,
             run,
-            finishTailoring: (command) => run(command, "forward"),
             move: async (position, patch) => {
               if (patch?.preferences && !patch.preferences.occupations.length) {
                 setError("Add at least one occupation before continuing.");

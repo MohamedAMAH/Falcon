@@ -40,15 +40,15 @@ const responses = (data) => Response.json(data);
 const seed = (store, data = {}) => store.ingest(posting(data)).jobId;
 const noop = () => {};
 
-test("saved Falcon 1.0.0 workspaces keep their place when setup gains new steps", async () => {
+test("saved Falcon 1.0.0 workspaces keep their place across setup revisions", async () => {
   const root = await mkdtemp(join(tmpdir(), "falcon-setup-"));
   for (const [previous, current] of [
     [0, 0],
     [1, 1],
-    [2, 6],
-    [3, 7],
-    [4, 8],
-    [5, 9],
+    [2, 4],
+    [3, 5],
+    [4, 6],
+    [5, 7],
   ]) {
     const filename = join(root, `${previous}.sqlite`);
     const old = new Store(filename);
@@ -88,6 +88,78 @@ test("legacy single-model settings get an independent applying model", async () 
       step === 0 ? "gpt-6-luna" : "gpt-6.1-sol",
     );
     assert.equal(current.settings().applyingModels.codex, "gpt-6.2-sol");
+    assert.deepEqual(
+      current.settings().tailoringModels,
+      current.settings().models,
+    );
+    assert.deepEqual(current.settings().inboxModels, current.settings().models);
+    assert.equal("cvModels" in current.settings(), false);
+    current.db.close();
+  }
+});
+
+test("removing the CV review model choice preserves other saved choices", async () => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-cv-model-"));
+  const filename = join(root, "falcon.sqlite");
+  const old = new Store(filename);
+  const settings = old.settings();
+  old.set("settings", {
+    ...settings,
+    step: 3,
+    tailoringModels: { ...settings.tailoringModels, codex: "custom-tailoring" },
+    cvModels: { codex: "old-cv-model", claude: "haiku" },
+  });
+  old.db.exec("PRAGMA user_version=6");
+  old.db.close();
+
+  const current = new Store(filename);
+  assert.equal("cvModels" in current.settings(), false);
+  assert.equal(current.settings().step, 3);
+  assert.equal(current.settings().tailoringModels.codex, "custom-tailoring");
+  current.db.close();
+});
+
+test("workspaces resume at the correct step after tailoring setup and rules are removed", async () => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-shorter-setup-"));
+  for (const [previous, expected] of [
+    [3, 3],
+    [4, 3],
+    [5, 3],
+    [6, 4],
+    [7, 5],
+    [8, 6],
+    [9, 7],
+  ]) {
+    const filename = join(root, `${previous}.sqlite`);
+    const old = new Store(filename);
+    const settings = old.settings();
+    old.set("settings", {
+      ...settings,
+      step: previous,
+      profile: {
+        ...settings.profile,
+        preferredLanguage: "de",
+        rules: [],
+        chat: [],
+        tailoring: {},
+      },
+    });
+    old.set("setup-session:codex:rules:source", "old-rules-session");
+    old.set("setup-session:codex:documents:source", "cv-session");
+    old.db.exec("PRAGMA user_version=5");
+    old.db.close();
+
+    const current = new Store(filename);
+    const { step, profile } = current.settings();
+    assert.equal(step, expected);
+    assert.equal(profile.preferredLanguage, "de");
+    for (const key of ["rules", "chat", "tailoring"])
+      assert.equal(key in profile, false);
+    assert.equal(current.get("setup-session:codex:rules:source", null), null);
+    assert.equal(
+      current.get("setup-session:codex:documents:source", null),
+      "cv-session",
+    );
     current.db.close();
   }
 });
@@ -399,7 +471,7 @@ test("search holds one run and saves the exact criteria used for each", async ()
   const setTerm = (term) =>
     store.set("settings", {
       ...settings,
-      step: 9,
+      step: 7,
       sources: [settings.sources[0]],
       preferences: { ...settings.preferences, occupations: [term] },
     });
@@ -760,6 +832,11 @@ test("fixture inbox catches up independently, saves a delayed receipt, and clear
 
 test("ambiguous tracked mail uses the subscription and unrelated manual applications are ignored", async () => {
   const store = new Store(":memory:");
+  const settings = store.settings();
+  store.set("settings", {
+    ...settings,
+    inboxModels: { ...settings.inboxModels, codex: "inbox-fixture" },
+  });
   const one = seed(store);
   const two = seed(store, {
     title: "Platform Developer",
@@ -786,7 +863,8 @@ test("ambiguous tracked mail uses the subscription and unrelated manual applicat
     store,
     message,
     candidates,
-    async (_settings, prompt) => {
+    async ({ provider, models }, prompt) => {
+      assert.equal(models[provider], "inbox-fixture");
       assert.match(prompt, /Platform Developer/);
       return model({ kind: "interview", jobId: two });
     },

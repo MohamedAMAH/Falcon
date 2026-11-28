@@ -9,7 +9,6 @@ import {
   X,
 } from "lucide-react";
 import logo from "../../assets/falcon.svg";
-import { modelDefaults } from "../main/defaults";
 import type {
   AttachmentChanges,
   BrowserStatus,
@@ -18,6 +17,7 @@ import type {
   Snapshot,
 } from "../shared/types";
 import { Dropdown } from "./dropdown";
+import { modelChoices, selectedModels } from "./model-choices";
 import {
   emptyAttachmentRow,
   initialAttachmentRows,
@@ -34,15 +34,6 @@ const providers = {
     login: "claude auth login",
   },
 };
-
-const modelFields = [
-  {
-    key: "models",
-    label: "Sorting and tailoring",
-    hint: "Reads postings and tailors documents.",
-  },
-  { key: "applyingModels", label: "Applying", hint: "Matches form questions." },
-] as const;
 
 export function SetupWelcome({
   main,
@@ -271,19 +262,7 @@ export function ConnectionSetup({
   const detection = data.providers[provider];
   const auth = authState(detection);
   const ready = auth === "subscription";
-  const modelOptions = (detection?.models ?? []).map(({ id, label }) => ({
-    value: id,
-    label,
-  }));
-  const models = modelFields.map((field) => {
-    const preferred = modelDefaults[field.key][provider];
-    const saved = draft[field.key][provider];
-    const selected =
-      modelOptions.find((option) => option.value === saved) ??
-      modelOptions.find((option) => option.value === preferred.id) ??
-      modelOptions[0];
-    return { ...field, saved, selected, preferred };
-  });
+  const models = modelChoices(draft, detection);
   const busy = checking || saving || !!documentBusy;
   const cvIssue = documents ? cvSetupIssue(data.documents, profile) : "";
   const blocked = documents
@@ -318,14 +297,7 @@ export function ConnectionSetup({
       else
         await advance({
           provider,
-          models: {
-            ...draft.models,
-            [provider]: models[0].selected?.value ?? models[0].saved,
-          },
-          applyingModels: {
-            ...draft.applyingModels,
-            [provider]: models[1].selected?.value ?? models[1].saved,
-          },
+          ...selectedModels(draft, models),
         });
     } finally {
       setSaving(false);
@@ -571,23 +543,16 @@ export function ConnectionSetup({
                 </div>
                 <div className="sp-pair">
                   {models.map(
-                    ({ key, label, hint, saved, selected, preferred }) => (
+                    ({ key, label, hint, value, options, placeholder }) => (
                       <div className="sp-field" key={key}>
                         <span className="sp-field-label">{label}</span>
                         <Dropdown
                           appearance="setup"
                           label={`${label} model`}
                           descriptionId={`${hints}-${key}`}
-                          value={selected?.value ?? saved}
-                          options={ready && !checking ? modelOptions : []}
-                          placeholder={
-                            ready
-                              ? (selected?.label ??
-                                (saved === preferred.id
-                                  ? preferred.label
-                                  : saved))
-                              : "Choose a model"
-                          }
+                          value={value}
+                          options={ready && !checking ? options : []}
+                          placeholder={ready ? placeholder : "Choose a model"}
                           onChange={(value) =>
                             setDraft((current) => ({
                               ...current,
@@ -602,7 +567,7 @@ export function ConnectionSetup({
                     ),
                   )}
                 </div>
-                {ready && !checking && !modelOptions.length && (
+                {ready && !checking && !detection?.models?.length && (
                   <div className="sp-notice is-info" role="status">
                     <AlertTriangle size={17} aria-hidden="true" />
                     <span>

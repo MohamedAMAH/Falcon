@@ -752,22 +752,6 @@ td small {
   border: 1px solid var(--line);
   border-radius: 16px;
 }
-.chat {
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 10px;
-  max-height: 470px;
-  overflow: auto;
-}
-.chat li {
-  padding: 12px 14px;
-  border-radius: 13px;
-  background: var(--well);
-}
-.chat p {
-  white-space: pre-wrap;
-}
 .job-detail {
   margin: 0 0 9px;
   background: var(--well);

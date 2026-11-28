@@ -173,9 +173,6 @@ export function sortingPrompt(
       JSON.stringify({
         entries: profileEntries,
         corrections: profile.corrections,
-        rules: profile.rules
-          .filter((rule) => rule.approved)
-          .map((rule) => rule.text),
       }),
     "Posting metadata " +
       JSON.stringify({

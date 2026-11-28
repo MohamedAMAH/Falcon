@@ -109,7 +109,8 @@ app.whenReady().then(async () => {
           ...attachmentDrafts.snapshot(),
         };
       case "settings": {
-        const { provider, models, applyingModels } = command.patch;
+        const { provider } = command.patch;
+        const { modelKeys } = await import("../dist/desktop/shared/types.js");
         const current = store.settings();
         if (
           (provider !== "codex" && provider !== "claude") ||
@@ -117,10 +118,10 @@ app.whenReady().then(async () => {
         ) {
           throw new Error("Sign in with a subscription to continue.");
         }
-        for (const [model, previous] of [
-          [models?.[provider], current.models[provider]],
-          [applyingModels?.[provider], current.applyingModels[provider]],
-        ]) {
+        const next = { ...current, provider, setupStarted: true };
+        for (const key of modelKeys) {
+          const model = command.patch[key]?.[provider];
+          const previous = current[key][provider];
           if (
             typeof model !== "string" ||
             (model !== previous &&
@@ -128,17 +129,9 @@ app.whenReady().then(async () => {
           ) {
             throw new Error("Choose an available model.");
           }
+          next[key] = { ...current[key], [provider]: model };
         }
-        store.set("settings", {
-          ...current,
-          setupStarted: true,
-          provider,
-          models: { ...current.models, [provider]: models[provider] },
-          applyingModels: {
-            ...current.applyingModels,
-            [provider]: applyingModels[provider],
-          },
-        });
+        store.set("settings", next);
         return;
       }
       case "import": {

@@ -491,6 +491,10 @@ input::placeholder {
   font-size: 0.9rem;
   font-weight: 590;
 }
+.sp-row-picker {
+  width: clamp(128px, 38%, 210px);
+  flex: none;
+}
 .sp-row-sub {
   margin-top: -8px;
   background: transparent;
@@ -840,66 +844,6 @@ input::placeholder {
   font-size: 0.85rem;
   padding: 7px 0;
   border-top: 1px solid var(--line);
-}
-
-.sp-chat {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.sp-chat li {
-  max-width: 78%;
-  padding: 9px 13px;
-  border-radius: 14px;
-  font-size: 0.88rem;
-  line-height: 1.45;
-}
-.from-falcon {
-  justify-self: start;
-  background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--line);
-  border-bottom-left-radius: 5px;
-}
-.from-you {
-  justify-self: end;
-  background: var(--forest);
-  color: var(--card);
-  border-bottom-right-radius: 5px;
-}
-.sp-compose {
-  display: flex;
-  gap: 6px;
-  padding: 4px 4px 4px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--rule);
-  background: #fcfcf7;
-  transition:
-    border-color 160ms,
-    box-shadow 160ms;
-}
-.sp-compose:focus-within {
-  border-color: var(--moss);
-  box-shadow: 0 0 0 3px #d4e47f99;
-}
-.sp-compose input {
-  flex: 1;
-  border: 0;
-  outline: none;
-  background: transparent;
-  caret-color: var(--forest);
-}
-.sp-send:not(:disabled) {
-  background: var(--forest);
-  color: var(--lime);
-}
-.sp-send:not(:disabled):hover {
-  background: var(--forest-hi);
-  color: var(--lime);
-}
-.sp-send:disabled {
-  color: var(--rule);
 }
 
 .sp-signal {
@@ -1552,27 +1496,6 @@ code {
   animation: none;
   opacity: 0;
 }
-.sp-typing {
-  display: flex;
-  gap: 4px;
-  padding: 13px 14px !important;
-}
-.sp-typing i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--sage);
-  animation: sp-dot-rise 1100ms ease-in-out infinite;
-}
-.sp-typing i:nth-child(2) {
-  animation-delay: 150ms;
-}
-.sp-typing i:nth-child(3) {
-  animation-delay: 300ms;
-}
-.sp-compose input:disabled {
-  cursor: not-allowed;
-}
 .sp-token {
   gap: 10px;
   justify-content: flex-start;
@@ -1590,17 +1513,6 @@ code {
     background-position: -200% 0;
   }
 }
-@keyframes sp-dot-rise {
-  0%,
-  60%,
-  100% {
-    translate: 0 0;
-  }
-  30% {
-    translate: 0 -4px;
-  }
-}
-
 /* Preview states panel (preview only) */
 .ps-trigger {
   display: inline-flex;
@@ -1958,12 +1870,6 @@ code {
   background: none;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
-}
-.sp-suggestions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: -6px;
 }
 .sp-list li.sp-qa {
   display: grid;

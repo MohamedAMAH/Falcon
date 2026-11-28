@@ -123,14 +123,6 @@ export function sampleProfile() {
     preferredLanguage: "posting",
     corrections: [],
     examples: [],
-    chat: [],
-    rules: [
-      {
-        id: "truth",
-        text: "Use only skills and facts present in this sample profile.",
-        approved: true,
-      },
-    ],
     library: [
       {
         heading: "Projects",
