@@ -37,7 +37,7 @@ import { detectBrowser, openApplicationInNeo } from "./browser.js";
 import {
   extractResume,
   importDocuments,
-  prepareSetupConversation,
+  prepareSetupTailoring,
   profileChat,
   refreshCvFormat,
   saveMaster,
@@ -430,7 +430,7 @@ async function run(command: Command) {
         preferredLanguage,
         tailoring,
       };
-      await prepareSetupConversation(
+      await prepareSetupTailoring(
         store,
         root,
         { ...current, profile },

@@ -490,31 +490,53 @@ try {
   await expect(page.locator(".sidebar")).toHaveCount(0);
   await button(page, "Continue").click();
   await heading(page, "Talk to Falcon about your rules");
-  const conversationPreparations = () =>
-    page.evaluate(
-      async () =>
-        (await window.falcon.snapshot()).sessions.filter(
-          ({ task }) => task === "Prepare setup conversation",
-        ).length,
+  const setupSessions = () =>
+    page.evaluate(async () => (await window.falcon.snapshot()).sessions);
+  const tailoringPreparations = async () =>
+    (await setupSessions()).filter(
+      ({ task }) => task === "Prepare setup tailoring",
     );
-  assert.equal(await conversationPreparations(), 1);
+  assert.equal((await tailoringPreparations()).length, 1);
   await button(page, "Back").click();
   await heading(page, "How Falcon tailors");
   await button(page, "Continue").click();
   await heading(page, "Talk to Falcon about your rules");
-  assert.equal(await conversationPreparations(), 1);
+  assert.equal((await tailoringPreparations()).length, 1);
   await button(page, "Back").click();
   await heading(page, "How Falcon tailors");
   await button(page, "More pages").click();
   await button(page, "Continue").click();
   await heading(page, "Talk to Falcon about your rules");
-  assert.equal(await conversationPreparations(), 2);
+  assert.equal((await tailoringPreparations()).length, 2);
   await page
     .getByLabel("Message", { exact: true })
     .fill("Show B2 German when the posting asks for German.");
   await button(page, "Send").click();
   const rule = page.getByRole("textbox", { name: /^Rule: Show B2 German/ });
   await expect(rule).toBeVisible();
+  await page
+    .getByLabel("Message", { exact: true })
+    .fill("Can you check that wording?");
+  await button(page, "Send").click();
+  await expect(
+    page.getByText("I’ve suggested a rule for you to review.", { exact: true }),
+  ).toHaveCount(2);
+  const sessions = await setupSessions();
+  const documents = sessions.filter(
+    ({ task }) => task === "Extract CV" || task === "Translate CV details",
+  );
+  const tailoring = await tailoringPreparations();
+  const rules = sessions.filter(({ task }) => task === "Profile conversation");
+  for (const step of [documents, tailoring, rules]) {
+    assert.equal(step.length, 2);
+    assert.ok(step[0].sessionId);
+    assert.equal(step[0].sessionId, step[1].sessionId);
+  }
+  assert.equal(
+    new Set([documents[0].sessionId, tailoring[0].sessionId, rules[0].sessionId])
+      .size,
+    3,
+  );
   await rule.fill(
     "Show my confirmed B2 German when the posting asks for German.",
   );

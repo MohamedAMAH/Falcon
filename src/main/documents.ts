@@ -629,7 +629,9 @@ export async function extractResume(
       .join("\n\n"),
     extractSchema,
     validateResume,
-    setup ? setupSession(store, root, item.id, source.images, runner) : runner,
+    setup
+      ? setupSession(store, root, "documents", item.id, source.images, runner)
+      : runner,
   );
   const extracted = preservePdfFormatting(response, source.text, {
     checkName: true,
@@ -715,7 +717,7 @@ export async function translateResume(
     resumeSchema,
     validateResume,
     setupRoot && profile.source
-      ? setupSession(store, setupRoot, profile.source, [], runner)
+      ? setupSession(store, setupRoot, "documents", profile.source, [], runner)
       : runner,
   );
   if (
@@ -817,7 +819,7 @@ function setupContext(settings: Settings) {
   };
 }
 
-export async function prepareSetupConversation(
+export async function prepareSetupTailoring(
   store: Store,
   root: string,
   settings: Settings,
@@ -828,9 +830,9 @@ export async function prepareSetupConversation(
   await requestModel(
     store,
     setupModel(settings),
-    "Prepare setup conversation",
+    "Prepare setup tailoring",
     null,
-    "Use these user-approved CV versions, source layout, and tailoring choices as reference for rules the user asks to add. Preserve user edits in both languages. Reply with acknowledged true when ready.\n" +
+    "Acknowledge the approved CV versions, layout, and tailoring choices for this setup step. Treat the approved text and user choices as final inputs. Reply with acknowledged true.\n" +
       JSON.stringify(setupContext(settings)),
     record({ acknowledged: { type: "boolean" } }),
     (value) => {
@@ -838,7 +840,7 @@ export async function prepareSetupConversation(
         throw new Error("The setup session did not acknowledge the CV.");
       return true;
     },
-    setupSession(store, root, source, [], runner),
+    setupSession(store, root, "tailoring", source, [], runner),
   );
 }
 
@@ -926,7 +928,14 @@ export async function profileChat(
       return reply;
     },
     setupRoot && settings.profile.source
-      ? setupSession(store, setupRoot, settings.profile.source, [], runner)
+      ? setupSession(
+          store,
+          setupRoot,
+          "rules",
+          settings.profile.source,
+          [],
+          runner,
+        )
       : runner,
   );
   const current = store.settings();

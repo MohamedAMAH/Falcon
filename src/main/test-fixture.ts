@@ -43,21 +43,25 @@ export async function loadTestFixture(path: string) {
     schema,
     setup,
   ) => {
+    const documentsSession = "desktop-documents-fixture";
+    const tailoringSession = "desktop-tailoring-fixture";
+    const rulesSession = "desktop-rules-fixture";
     const matching = JSON.stringify(schema).includes('"matches"');
     const resume = JSON.stringify(schema).includes('"sections"');
     if (JSON.stringify(schema).includes('"acknowledged"')) {
       if (
-        !setup?.resume ||
+        !setup ||
+        (setup.resume !== undefined && setup.resume !== tailoringSession) ||
         models[provider] !== "gpt-6.2-sol" ||
         !prompt.includes('"headline":"Softwareentwicklung"') ||
         !prompt.includes('"tailoring"')
       )
         throw new Error(
-          "Expected the setup CV session and confirmed versions.",
+          "Expected the separate tailoring session and confirmed CV versions.",
         );
       return {
         output: '{"acknowledged":true}',
-        id: setup.resume,
+        id: tailoringSession,
         model: models[provider],
         usage: { input: 120, cached: null, output: 22 },
       };
@@ -66,7 +70,12 @@ export async function loadTestFixture(path: string) {
       JSON.stringify(schema).includes('"response"') &&
       JSON.stringify(schema).includes('"rules"')
     ) {
-      if (setup && (!setup.resume || !prompt.includes('"approvedSetup"')))
+      if (
+        setup &&
+        ((setup.resume !== undefined && setup.resume !== rulesSession) ||
+          !prompt.includes('"headline":"Softwareentwicklung"') ||
+          !prompt.includes('"approvedSetup"'))
+      )
         throw new Error(
           "Expected the current setup context in the rules session.",
         );
@@ -76,7 +85,7 @@ export async function loadTestFixture(path: string) {
           rules: ["Show B2 German when the posting asks for German."],
           ...(!setup && { corrections: [], examples: [] }),
         }),
-        id: setup?.resume ?? "desktop-fixture",
+        id: setup ? rulesSession : "desktop-fixture",
         model: models[provider],
         usage: { input: 120, cached: null, output: 22 },
       };
@@ -86,7 +95,9 @@ export async function loadTestFixture(path: string) {
       if (
         setup &&
         (models[provider] !== "gpt-6.2-sol" ||
-          (translation ? !setup.resume : !setup.images?.length))
+          (translation
+            ? setup.resume !== documentsSession
+            : !setup.images?.length))
       )
         throw new Error(
           "Expected a page image for CV extraction and the same session for translation.",
@@ -168,7 +179,7 @@ export async function loadTestFixture(path: string) {
             },
           ],
         }),
-        id: "desktop-fixture",
+        id: setup ? documentsSession : "desktop-fixture",
         model: models[provider],
         usage: { input: 120, cached: null, output: 22 },
       };
