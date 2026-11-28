@@ -14,13 +14,9 @@ import type { Command, Settings, Snapshot } from "../../shared/types";
 import { ConnectionSetup, SetupWelcome } from "../setup-connections";
 import { animateNavigation } from "../navigation-motion";
 import type { Run } from "../ui";
-import {
-  Connections,
-  PreferenceSettings,
-  ProfileSettings,
-  SourceSettings,
-} from "../settings";
+import { PreferenceSettings, SourceSettings, Connections } from "../settings";
 import { STEPS } from "./steps";
+import { LiveAnswers } from "./live-forms";
 import { Complete } from "./moments";
 import {
   LiveRulesChat,
@@ -489,11 +485,9 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                   ) : (
                     <div className="sp-connected-form">
                       {step === 6 && (
-                        <ProfileSettings
-                          data={connected.data}
-                          run={connected.run}
-                          section="answers"
-                          onContinue={saveSettings}
+                        <LiveAnswers
+                          settings={connected.data.settings}
+                          onSave={saveSettings}
                         />
                       )}
                       {step === 7 && (

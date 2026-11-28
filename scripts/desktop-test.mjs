@@ -545,8 +545,9 @@ try {
   await screenshot(page, "setup-rules-chat");
   await button(page, "Continue").click();
   await heading(page, "Save common answers");
+  await screenshot(page, "setup-answers");
   await page.getByLabel("Enrollment", { exact: true }).fill("Enrolled");
-  await page.getByLabel("Weekly hours", { exact: true }).fill("20");
+  await button(page, "Set weekly hours").click();
   await button(page, "Continue").click();
   await heading(page, "What are you looking for?");
   await page
