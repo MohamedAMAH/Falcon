@@ -387,6 +387,7 @@ export type Command =
       actualAnswers?: string;
     }
   | { type: "application-answers"; id: number; answers: Record<string, string> }
+  | { type: "resume-application"; id: number }
   | { type: "application-uncertain"; id: number }
   | { type: "application-receipt"; id: number }
   | { type: "open-posting"; id: number }

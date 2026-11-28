@@ -35,6 +35,7 @@ import { Store, folderName, now } from "./store.js";
 import { Engine } from "./engine.js";
 import { codexQuota, detectProvider } from "./subscription.js";
 import { detectBrowser, openApplicationInNeo } from "./browser.js";
+import { resumeApplication, runApplication } from "./portal.js";
 import {
   extractResume,
   importDocuments,
@@ -134,6 +135,26 @@ function decrypt(id: string) {
   }
 }
 
+function careerSiteLogin(url: URL) {
+  if (url.protocol !== "https:") return null;
+  const accounts = store.connections().filter((connection) => {
+    if (connection.kind !== "site" || !connection.identity) return false;
+    try {
+      const site = new URL(
+        connection.label.includes("://")
+          ? connection.label
+          : `https://${connection.label}`,
+      );
+      return site.origin === url.origin && !site.username && !site.password;
+    } catch {
+      return false;
+    }
+  });
+  if (accounts.length !== 1) return null;
+  const [{ id, identity }] = accounts;
+  const password = decrypt(id);
+  return identity && password ? { identity, password } : null;
+}
 function connect(
   kind: Connection["kind"],
   label: string,
@@ -409,11 +430,13 @@ async function run(command: Command) {
       return;
     }
     case "apply":
-      queueApplication(store, command.id, command.draftId);
+      queueApplication(store, command.id, command.draftId, !fixture);
       engine.tick();
       return;
     case "record-application": {
       const job = store.job(command.id);
+      if (store.active("applying", job.id))
+        throw new Error("Wait for Falcon to finish this application first.");
       const existing =
         store.application(job.id) ??
         newApplication(job.id, job.route ?? job.url, null);
@@ -489,14 +512,24 @@ async function run(command: Command) {
         ...item,
         preparedAnswers: answers,
         state: "entry-point",
-        details:
-          "Application answers saved. Open the employer’s form when ready.",
+        details: item.autoSubmit
+          ? "Application answers saved. Continuing in BrowserOS Neo."
+          : "Application answers saved. Open the employer’s form when ready.",
       });
+      if (item.autoSubmit) {
+        resumeApplication(store, command.id);
+        engine.tick();
+      }
+      return;
+    }
+    case "resume-application": {
+      resumeApplication(store, command.id);
+      engine.tick();
       return;
     }
     case "application-uncertain": {
       const item = store.application(command.id);
-      if (item?.state !== "entry-point")
+      if (item?.state !== "entry-point" || item.autoSubmit)
         throw new Error("The application entry point must be ready.");
       store.saveApplication({
         ...item,
@@ -536,7 +569,7 @@ async function run(command: Command) {
       return shell.openExternal(await publicAddress(store.job(command.id).url));
     case "open-entry": {
       const item = store.application(command.id);
-      if (item?.state !== "entry-point")
+      if (item?.state !== "entry-point" || item.autoSubmit)
         throw new Error("Prepare the application first.");
       const url = await publicAddress(item.route);
       if (command.browser === "neo") return openApplicationInNeo(url);
@@ -611,9 +644,18 @@ async function run(command: Command) {
         .queues()
         .find((item) => item.id === command.id && item.state === "failed");
       if (!task) throw new Error("Only failed tasks can be retried.");
-      if (task.lane === "applying")
-        queueApplication(store, task.jobId, task.payload.draftId);
-      else store.enqueue(task.lane, task.jobId, task.payload);
+      if (task.lane === "applying") {
+        const item = store.application(task.jobId);
+        if (item?.autoSubmit && item.draftId)
+          resumeApplication(store, task.jobId);
+        else
+          queueApplication(
+            store,
+            task.jobId,
+            task.payload.draftId,
+            item?.autoSubmit,
+          );
+      } else store.enqueue(task.lane, task.jobId, task.payload);
       engine.tick();
       return;
     }
@@ -635,14 +677,18 @@ async function initialize() {
     {
       tailoring: (task) => tailor(store, root, task, store.settings(), fixture),
       applying: (task) =>
-        prepareApplication(
-          store,
-          root,
-          task,
-          store.settings(),
-          fixture?.transport,
-          fixture?.runner,
-        ),
+        fixture
+          ? prepareApplication(
+              store,
+              root,
+              task,
+              store.settings(),
+              fixture.transport,
+              fixture.runner,
+            )
+          : runApplication(store, root, task, store.settings(), {
+              login: careerSiteLogin,
+            }),
     },
     { credential: () => decrypt("apify"), paid: !testRoot, ...fixture },
   );

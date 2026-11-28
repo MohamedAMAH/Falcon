@@ -624,8 +624,8 @@ try {
     );
     await button(page, "Close preview").click();
     await expect(button(page, "Preview CV")).toBeFocused();
-    await button(page, "Apply").click();
-    await expect(page.getByText(/Entry point ready/).first()).toBeVisible({
+    await button(page, "Apply and submit").click();
+    await expect(page.getByText(/Application ready/).first()).toBeVisible({
       timeout: 20_000,
     });
     await button(page, "Open application folder").click();

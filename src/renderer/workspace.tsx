@@ -34,7 +34,7 @@ const laneLabels: Record<Lane, string> = {
 const states: Record<Application["state"], string> = {
   queued: "Queued",
   "needs-input": "Needs input",
-  "entry-point": "Entry point ready",
+  "entry-point": "Application ready",
   uncertain: "Needs reconciliation",
   submitted: "Submitted",
   rejected: "Rejected",
@@ -731,15 +731,22 @@ function JobDetails({ job, data, run }: ScreenProps & { job: Job }) {
           <button
             disabled={
               !!application &&
-              ["submitted", "rejected", "interview", "uncertain"].includes(
-                application.state,
-              )
+              ([
+                "queued",
+                "submitted",
+                "rejected",
+                "interview",
+                "uncertain",
+              ].includes(application.state) ||
+                (!!application.autoSubmit &&
+                  !!application.draftId &&
+                  ["entry-point", "needs-input"].includes(application.state)))
             }
             onClick={() =>
               void run({ type: "apply", id: job.id, draftId: current?.id })
             }
           >
-            Apply
+            Apply and submit
           </button>
         </div>
         {application && (
@@ -931,6 +938,18 @@ function ApplicationDetails({
   const mayRecord = ["entry-point", "uncertain", "needs-input"].includes(
     item.state,
   );
+  const running = data.queues.some(
+    ({ jobId, lane, state }) =>
+      jobId === job.id &&
+      lane === "applying" &&
+      ["queued", "running", "waiting"].includes(state),
+  );
+  const mayResume =
+    item.autoSubmit &&
+    item.draftId &&
+    !running &&
+    (item.state === "entry-point" ||
+      (item.state === "needs-input" && !item.questions?.length));
   return (
     <div className="job-detail">
       <p>{item.details || "The applying queue is preparing this job."}</p>
@@ -941,7 +960,15 @@ function ApplicationDetails({
         </p>
       )}
       <div className="actions">
-        {item.state === "entry-point" && (
+        {mayResume && (
+          <button
+            className="primary"
+            onClick={() => void run({ type: "resume-application", id: job.id })}
+          >
+            Resume application
+          </button>
+        )}
+        {item.state === "entry-point" && !item.autoSubmit && (
           <button
             className="primary"
             onClick={() =>
@@ -958,7 +985,7 @@ function ApplicationDetails({
         <button onClick={() => void run({ type: "folder", id: job.id })}>
           <FolderOpen size={15} /> Open application folder
         </button>
-        {item.state === "entry-point" && (
+        {item.state === "entry-point" && !item.autoSubmit && (
           <button
             onClick={() =>
               void run({ type: "application-uncertain", id: job.id })
@@ -978,7 +1005,7 @@ function ApplicationDetails({
             Save receipt
           </button>
         )}
-        {mayRecord && (
+        {mayRecord && !running && (
           <button aria-expanded={record} onClick={() => setRecord(!record)}>
             Record a submission
           </button>
