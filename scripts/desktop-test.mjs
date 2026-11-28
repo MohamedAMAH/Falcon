@@ -563,6 +563,7 @@ try {
     .click();
   await button(page, "Continue").click();
   await heading(page, "Follow the replies");
+  await screenshot(page, "setup-inbox");
   await button(page, "Finish setup").click();
   await heading(page, "Setup complete");
   assert.equal(

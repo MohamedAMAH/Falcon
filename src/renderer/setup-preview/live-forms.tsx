@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { Check, KeyRound, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import {
+  Check,
+  KeyRound,
+  Mail,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { opportunities, places as knownPlaces } from "../../main/defaults";
 import type {
   Answers,
@@ -23,6 +31,9 @@ import {
   Switch,
   Toggle,
 } from "./steps";
+
+/* Setup steps 6 to 9 in the setup style, wired to the real settings. Each
+   form keeps the id the footer submits, so Continue saves and moves on. */
 
 export const setupFormId = "setup-form";
 type Save = (patch: Partial<Settings>) => Promise<void> | void;
@@ -748,5 +759,130 @@ export function LiveSources({
         )}
       </Section>
     </form>
+  );
+}
+
+/* 9 · Inbox */
+export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
+  const [clientId, setClientId] = useState("");
+  const [secret, setSecret] = useState("");
+  const [waiting, setWaiting] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const inboxes = data.connections.filter(({ kind }) => kind === "gmail");
+  const connected = inboxes.length > 0;
+  const view = waiting
+    ? [
+        "is-checking",
+        "Waiting for Google",
+        "Finish the sign in in your browser.",
+      ]
+    : connected
+      ? [
+          "is-ready",
+          "Gmail is connected",
+          "Read only. Falcon checks for replies every hour.",
+        ]
+      : failed
+        ? [
+            "is-missing",
+            "Google did not connect the inbox",
+            "Check the client ID and secret, then try again.",
+          ]
+        : [
+            "is-idle",
+            "Let Falcon read replies",
+            "Falcon matches receipts, rejections and interview invitations to your applications. It never sends mail.",
+          ];
+
+  async function connect() {
+    setWaiting(true);
+    setFailed(false);
+    const ok = await run({
+      type: "gmail-connect",
+      clientId: clientId.trim(),
+      clientSecret: secret.trim(),
+    });
+    setWaiting(false);
+    setFailed(!ok);
+    if (ok) {
+      setClientId("");
+      setSecret("");
+    }
+  }
+
+  return (
+    <div className="sp-stack">
+      <div className="sp-stack sp-center">
+        <div className={cx("sp-signal", view[0])}>
+          <span className="sp-signal-orb">
+            {waiting ? (
+              <RefreshCw size={20} className="sp-spin" />
+            ) : connected ? (
+              <Check size={22} strokeWidth={2.6} />
+            ) : failed ? (
+              <X size={20} />
+            ) : (
+              <Mail size={21} />
+            )}
+          </span>
+          <strong>{view[1]}</strong>
+          <small>{view[2]}</small>
+        </div>
+      </div>
+      {connected ? (
+        <ul className="sp-list">
+          {inboxes.map((inbox) => (
+            <li key={inbox.id}>
+              <span>
+                <strong>{inbox.label}</strong>
+                <small>Read only Gmail</small>
+              </span>
+              <button
+                type="button"
+                className="sp-ghost sp-compact-action"
+                onClick={() => void run({ type: "disconnect", id: inbox.id })}
+              >
+                Disconnect
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Section
+          title="Google sign in"
+          note="Falcon uses your own Google desktop app for read only access."
+        >
+          <div className="sp-pair" data-own-enter>
+            <Field label="Client ID">
+              <input
+                className="sp-input"
+                value={clientId}
+                onChange={(event) => setClientId(event.target.value)}
+                placeholder="…apps.googleusercontent.com"
+              />
+            </Field>
+            <Field label="Client secret">
+              <input
+                className="sp-input"
+                type="password"
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="sp-actions sp-actions-start">
+            <button
+              type="button"
+              className="sp-primary sp-small"
+              disabled={!clientId.trim() || !secret.trim() || waiting}
+              onClick={() => void connect()}
+            >
+              <Mail size={15} />
+              {failed ? "Try again" : "Connect Gmail"}
+            </button>
+          </div>
+        </Section>
+      )}
+    </div>
   );
 }

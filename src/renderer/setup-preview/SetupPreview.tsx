@@ -14,9 +14,8 @@ import type { Command, Settings, Snapshot } from "../../shared/types";
 import { ConnectionSetup, SetupWelcome } from "../setup-connections";
 import { animateNavigation } from "../navigation-motion";
 import type { Run } from "../ui";
-import { Connections } from "../settings";
 import { STEPS } from "./steps";
-import { LiveAnswers, LiveSearch, LiveSources } from "./live-forms";
+import { LiveAnswers, LiveInbox, LiveSearch, LiveSources } from "./live-forms";
 import { Complete } from "./moments";
 import {
   LiveRulesChat,
@@ -483,7 +482,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                       onBusy={setChatting}
                     />
                   ) : (
-                    <div className="sp-connected-form">
+                    <>
                       {step === 6 && (
                         <LiveAnswers
                           settings={connected.data.settings}
@@ -504,13 +503,9 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                         />
                       )}
                       {step === 9 && (
-                        <Connections
-                          data={connected.data}
-                          run={connected.run}
-                          inboxOnly
-                        />
+                        <LiveInbox data={connected.data} run={connected.run} />
                       )}
-                    </div>
+                    </>
                   )
                 ) : (
                   <current.Body />
