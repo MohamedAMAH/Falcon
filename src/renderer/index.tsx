@@ -80,11 +80,10 @@ function App() {
   const movingStep = useRef(false);
   const connectionSetup = data !== null && data.settings.step < 3;
   const onboarding = data !== null && data.settings.step < ONBOARDING_COMPLETE;
-  const useSettingsForms = data !== null && data.settings.step >= 5;
   useLayoutEffect(() => {
-    workspaceStyles.media = onboarding && !useSettingsForms ? "not all" : "all";
+    workspaceStyles.media = onboarding ? "not all" : "all";
     setupStyles.media = onboarding ? "all" : "not all";
-  }, [onboarding, useSettingsForms]);
+  }, [onboarding]);
   const refresh = useCallback(async () => {
     setData(await window.falcon.snapshot());
   }, []);
