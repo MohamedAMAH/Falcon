@@ -81,7 +81,17 @@ type NeoReply = {
   content?: { type: string; text?: string }[];
 };
 
-export async function connectNeo(configured?: URL | null, timeout = 30_000) {
+export type NeoSession = {
+  transport?: string;
+  protocol?: string;
+  task?: string;
+};
+
+export async function connectNeo(
+  configured?: URL | null,
+  timeout = 30_000,
+  resume?: NeoSession,
+) {
   const endpoint =
     (configured === undefined ? await neoEndpoint() : configured) ??
     new URL("http://127.0.0.1:9011/mcp");
@@ -89,8 +99,10 @@ export async function connectNeo(configured?: URL | null, timeout = 30_000) {
     Accept: "application/json, text/event-stream",
     "Content-Type": "application/json",
   };
+  if (resume?.transport) headers["Mcp-Session-Id"] = resume.transport;
+  if (resume?.protocol) headers["MCP-Protocol-Version"] = resume.protocol;
   let requestId = 0;
-  let taskHandle: unknown;
+  let taskHandle: unknown = resume?.task;
   async function rpc(
     method: string,
     params: Record<string, unknown> = {},
@@ -125,20 +137,22 @@ export async function connectNeo(configured?: URL | null, timeout = 30_000) {
       throw new Error("BrowserOS Neo could not process this request.");
     return result.result;
   }
-  const info = await rpc("initialize", {
-    protocolVersion: "2025-03-26",
-    clientInfo: { name: appInfo.name, version: appInfo.version },
-    capabilities: {},
-  });
-  if (
-    (info?.serverInfo as { name?: string } | undefined)?.name !==
-    "browseros-neo"
-  )
-    throw new Error("The local endpoint is not BrowserOS Neo.");
-  if (typeof info?.protocolVersion === "string")
-    headers["MCP-Protocol-Version"] = info.protocolVersion;
-  await rpc("notifications/initialized", {}, true);
-  return async (
+  if (!resume?.transport) {
+    const info = await rpc("initialize", {
+      protocolVersion: "2025-03-26",
+      clientInfo: { name: appInfo.name, version: appInfo.version },
+      capabilities: {},
+    });
+    if (
+      (info?.serverInfo as { name?: string } | undefined)?.name !==
+      "browseros-neo"
+    )
+      throw new Error("The local endpoint is not BrowserOS Neo.");
+    if (typeof info?.protocolVersion === "string")
+      headers["MCP-Protocol-Version"] = info.protocolVersion;
+    await rpc("notifications/initialized", {}, true);
+  }
+  const call = async (
     name: string,
     args: Record<string, unknown>,
   ): Promise<unknown> => {
@@ -152,6 +166,7 @@ export async function connectNeo(configured?: URL | null, timeout = 30_000) {
       taskHandle;
     if (result?.isError)
       throw new Error("BrowserOS Neo could not complete the selected action.");
+    if (result?.structuredContent) return result.structuredContent;
     const part = result?.content?.find((item) => item.type === "text")?.text;
     if (part) {
       try {
@@ -160,8 +175,15 @@ export async function connectNeo(configured?: URL | null, timeout = 30_000) {
         /* Plain tab and snapshot results. */
       }
     }
-    return result?.structuredContent ?? part;
+    return part;
   };
+  return Object.assign(call, {
+    session: (): NeoSession => ({
+      transport: headers["Mcp-Session-Id"],
+      protocol: headers["MCP-Protocol-Version"],
+      task: typeof taskHandle === "string" ? taskHandle : undefined,
+    }),
+  });
 }
 
 export async function openApplicationInNeo(url: string) {
