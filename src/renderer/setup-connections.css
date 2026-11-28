@@ -317,6 +317,10 @@ html[data-setup-motion]::view-transition-new(work-area) {
 .sp-rules-grid .sp-suggestions {
   align-items: start;
 }
+.sp-rules-grid .sp-chat li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .sp-rules-grid .sp-suggestions button {
   padding-block: 6px;
   text-align: left;

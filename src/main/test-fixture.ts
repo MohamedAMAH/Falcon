@@ -62,7 +62,10 @@ export async function loadTestFixture(path: string) {
         usage: { input: 120, cached: null, output: 22 },
       };
     }
-    if (JSON.stringify(schema).includes('"corrections"')) {
+    if (
+      JSON.stringify(schema).includes('"response"') &&
+      JSON.stringify(schema).includes('"rules"')
+    ) {
       if (setup && (!setup.resume || !prompt.includes('"approvedSetup"')))
         throw new Error(
           "Expected the current setup context in the rules session.",
@@ -71,8 +74,7 @@ export async function loadTestFixture(path: string) {
         output: JSON.stringify({
           response: "I’ve suggested a rule for you to review.",
           rules: ["Show B2 German when the posting asks for German."],
-          corrections: [],
-          examples: [],
+          ...(!setup && { corrections: [], examples: [] }),
         }),
         id: setup?.resume ?? "desktop-fixture",
         model: models[provider],
