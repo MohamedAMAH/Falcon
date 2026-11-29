@@ -4,6 +4,7 @@ import type { DesktopApi } from "../shared/types.js";
 const bridge: DesktopApi = {
   snapshot: () => ipcRenderer.invoke("falcon:snapshot"),
   run: (command) => ipcRenderer.invoke("falcon:run", command),
+  setupSecret: (kind) => ipcRenderer.invoke("falcon:setup-secret", kind),
   onCvSelected: (listener) => {
     const selected = () => listener();
     ipcRenderer.on("falcon:cv-selected", selected);

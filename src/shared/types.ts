@@ -155,6 +155,26 @@ export interface Settings {
   holidayRegion: string;
 }
 
+export interface SetupDrafts {
+  provider?: Pick<Settings, "provider" | (typeof modelKeys)[number]>;
+  cv?: {
+    selectedId?: string | null;
+    review?: "original" | "translation";
+    edits?: Omit<Resume, "layout">;
+  };
+  answers?: {
+    values: Answers;
+    cvLanguage: Profile["preferredLanguage"];
+    extras: { question: string; answer: string }[];
+  };
+  search?: { preferences: Preferences; pendingPlace?: string };
+  sources?: SourceConfig[];
+  gmailClientId?: string;
+  ready?: boolean;
+}
+
+export type SetupSecretKind = "apify" | "gmail";
+
 export interface Posting {
   source: string;
   externalId: string;
@@ -335,6 +355,7 @@ export interface Connection {
 
 export interface Snapshot {
   settings: Settings;
+  setupDrafts?: SetupDrafts;
   jobs: Job[];
   drafts: Draft[];
   applications: Application[];
@@ -356,6 +377,8 @@ export interface Snapshot {
 
 export type Command =
   | { type: "settings"; patch: Partial<Settings> }
+  | { type: "setup-draft"; patch: Partial<SetupDrafts> }
+  | { type: "setup-secret"; kind: SetupSecretKind; value: string }
   | { type: "detect" }
   | { type: "provider-install"; provider: Provider }
   | { type: "detect-browser" }
@@ -410,6 +433,7 @@ export type Command =
 export interface DesktopApi {
   snapshot(): Promise<Snapshot>;
   run(command: Command): Promise<void | boolean>;
+  setupSecret(kind: SetupSecretKind): Promise<string>;
   onCvSelected(listener: () => void): () => void;
   dropCv(file: File): Promise<void>;
   preview(id: number, file: string): Promise<Uint8Array>;
