@@ -6,8 +6,17 @@ import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
-import { collectSource, inspectHtml } from "../dist/desktop/main/sources.js";
-import { deterministic, sortJob } from "../dist/desktop/main/decisions.js";
+import {
+  collectSource,
+  inspectHtml,
+  parseApify,
+} from "../dist/desktop/main/sources.js";
+import { sortJob, sortingPrompt } from "../dist/desktop/main/decisions.js";
+import { jevClient } from "../dist/desktop/main/jev.js";
+import {
+  applicantAnswer,
+  applicantFacts,
+} from "../dist/desktop/main/application-facts.js";
 import {
   condense,
   importDocuments,
@@ -24,17 +33,397 @@ import {
   queueApplication,
 } from "../dist/desktop/main/applications.js";
 import {
+  authorizeGmail,
   detectMail,
+  GmailReconnectError,
+  gmailMailbox,
   matchMail,
   syncMailbox,
 } from "../dist/desktop/main/mail.js";
 import { posting, sampleProfile, sortingCases } from "./samples.mjs";
+import {
+  areaCityNames,
+  coveringPreference,
+  nationwidePlace,
+  placeGroups,
+  placeKey,
+  placeOption,
+  searchPlaces,
+} from "../dist/desktop/shared/places.js";
 
 const model = (output, id = "session") => ({
   id,
   model: "fixture",
   output: JSON.stringify(output),
   usage: { input: 102, cached: null, output: 23 },
+});
+
+test("place search ranks name fragments and distinguishes German cities by state", () => {
+  const search = (value) => searchPlaces(placeGroups, nationwidePlace, value);
+  assert.deepEqual(
+    search("Ruhr").slice(0, 2).map(({ name }) => name),
+    ["Ruhrgebiet", "Rhein-Ruhr"],
+  );
+  assert.equal(search("gebiet")[0].name, "Ruhrgebiet");
+  assert.equal(search("ruhr gebiet")[0].name, "Ruhrgebiet");
+  assert.equal(search("ruhr rhein")[0].name, "Rhein-Ruhr");
+  assert.equal(search("Nord")[0].name, "Nordrhein-Westfalen");
+  assert.equal(search("Cologne")[0].name, "Köln");
+  assert.equal(search("Lichtenau Westfalen")[0].state, "Nordrhein-Westfalen");
+  assert.equal(search("Berlin")[0].kind, "municipality");
+  assert.ok(search("Berlin").some(({ label }) => label === "Berlin (state)"));
+  const dortmund = placeOption(
+    placeKey({ name: "Dortmund", kind: "municipality" }),
+  );
+  assert.match(dortmund.hint, /^Nordrhein-Westfalen · /);
+  assert.equal(search("Bremen")[0].hint, "Bremen (state)");
+  const ruhr = areaCityNames({ name: "Ruhrgebiet", kind: "region" });
+  assert.equal(ruhr.length, 53);
+  assert.ok(ruhr.includes("Xanten"));
+  assert.ok(ruhr.includes("Bönen"));
+  assert.ok(!ruhr.includes("Düsseldorf"));
+  const rheinRuhr = areaCityNames({ name: "Rhein-Ruhr", kind: "region" });
+  assert.ok(rheinRuhr.includes("Düsseldorf"));
+  assert.ok(ruhr.every((city) => rheinRuhr.includes(city)));
+  assert.ok(search("Oer-Erkenschwick").some(({ name }) => name === "Ruhrgebiet"));
+  assert.ok(
+    placeGroups
+      .find(({ label }) => label === "Areas")
+      .options.every((area) => areaCityNames(area).length > 30),
+  );
+});
+
+test("place coverage respects rank, geographic boundaries, and work modes", () => {
+  const region = (name, modes = ["on-site", "hybrid", "remote"]) => ({
+    name,
+    kind: "region",
+    modes,
+  });
+  const nrw = region("Nordrhein-Westfalen");
+  const rheinRuhr = region("Rhein-Ruhr");
+  const ruhr = region("Ruhrgebiet");
+  const dortmund = {
+    name: "Dortmund",
+    kind: "municipality",
+    modes: ["hybrid"],
+  };
+
+  assert.equal(
+    coveringPreference(nrw, [region("Deutschland")])?.name,
+    "Deutschland",
+  );
+  assert.equal(coveringPreference(ruhr, [rheinRuhr]), rheinRuhr);
+  assert.equal(coveringPreference(rheinRuhr, [nrw]), nrw);
+  assert.equal(coveringPreference(nrw, [ruhr, rheinRuhr]), undefined);
+  assert.equal(coveringPreference(dortmund, [ruhr]), ruhr);
+  assert.equal(
+    coveringPreference(dortmund, [region("Ruhrgebiet", ["remote"])]),
+    undefined,
+  );
+  assert.equal(
+    coveringPreference(region("Brandenburg"), [region("Berlin-Brandenburg")])
+      ?.name,
+    "Berlin-Brandenburg",
+  );
+  assert.equal(
+    coveringPreference(region("Metropolregion Hamburg"), [region("Schleswig-Holstein")]),
+    undefined,
+  );
+  const lichtenau = {
+    name: "Lichtenau",
+    kind: "municipality",
+    modes: ["on-site"],
+  };
+  assert.equal(
+    coveringPreference({ ...lichtenau, state: "Nordrhein-Westfalen" }, [nrw]),
+    nrw,
+  );
+  assert.equal(
+    coveringPreference({ ...lichtenau, state: "Baden-Württemberg" }, [nrw]),
+    undefined,
+  );
+  assert.equal(coveringPreference(lichtenau, [nrw]), undefined);
+});
+
+test("optional Jev sorting filters confident skips and rechecks passes or failures", async () => {
+  const store = new Store(":memory:");
+  try {
+    const settings = store.settings();
+    const id = seed(store, { description: "Build Python services." });
+    const reply = {
+      verdict: "Strong match",
+      reason: "The work matches.",
+      evidence: ["Build Python services."],
+    };
+    let modelCalls = 0;
+    const fallback = async () => {
+      modelCalls++;
+      return model(reply);
+    };
+    const scores = (field) => ({
+      eligibility: { noul: 0.1 },
+      language: { noul: 0.1 },
+      qualifications: { noul: 0.1 },
+      field: { noul: field },
+    });
+    await sortJob(store, id, settings, settings.preferences, fallback, () =>
+      assert.fail("Jev is off by default"),
+    );
+    const enabled = { ...settings, jev: { sorting: true, inbox: false } };
+    const transport = async (url, init) => {
+      assert.equal(url, "https://api.typesafe.ai/v1/systemone");
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers.Authorization, "Bearer fixture");
+      const request = JSON.parse(init.body);
+      assert.equal(request.model, "jev-latest");
+      assert.equal(request.questions.field.type, "noul");
+      assert.equal(request.state.posting.description, "Build Python services.");
+      return Response.json({ answers: scores(0.7) });
+    };
+    await sortJob(
+      store,
+      id,
+      enabled,
+      enabled.preferences,
+      fallback,
+      jevClient("fixture", transport),
+    );
+    assert.equal(store.job(id).decision.method, "jev");
+    assert.equal(store.job(id).decision.verdict, "Filtered out");
+    assert.equal(modelCalls, 1);
+    await sortJob(store, id, enabled, enabled.preferences, fallback, async () =>
+      scores(0.69),
+    );
+    assert.equal(store.job(id).decision.method, "subscription");
+    await sortJob(
+      store,
+      id,
+      enabled,
+      enabled.preferences,
+      fallback,
+      async () => ({ field: { noul: 0.99 } }),
+    );
+    assert.equal(store.job(id).decision.method, "subscription");
+    assert.equal(modelCalls, 3);
+  } finally {
+    store.db.close();
+  }
+});
+
+test("employment type preferences keep otherwise strong postings as possible matches", async () => {
+  const store = new Store(":memory:");
+  const settings = store.settings();
+  const prefs = { ...settings.preferences, opportunities: ["Teilzeit"] };
+  const job = posting({
+    opportunity: "Vollzeit",
+    description: "Build Python services.",
+  });
+  const { jobId } = store.ingest(job);
+  const runner = () =>
+    model({
+      verdict: "Strong match",
+      reason: "The work matches.",
+      evidence: ["Python"],
+    });
+  await sortJob(store, jobId, settings, prefs, runner);
+  assert.equal(store.job(jobId).decision.verdict, "Possible match");
+  const second = store.ingest(
+    posting({
+      externalId: "part-time",
+      url: "https://jobs.example.com/part-time",
+      title: "Part-time Software Engineer",
+      description: job.description,
+      opportunity: "Befristet",
+      opportunityTypes: ["Teilzeit", "Befristet"],
+    }),
+  ).jobId;
+  await sortJob(store, second, settings, prefs, runner);
+  assert.equal(store.job(second).decision.verdict, "Strong match");
+  store.db.close();
+});
+
+test("job source queries add English and German type terms and retain the broad search", async () => {
+  const store = new Store(":memory:");
+  const { preferences, sources } = store.settings();
+  const criteria = {
+    ...preferences,
+    occupations: ["Python"],
+    opportunities: ["Werkstudent", "Befristet"],
+  };
+  const terms = [];
+  await collectSource(sources[1], criteria, noop, noop, {
+    fetch: async (href) => {
+      terms.push(new URL(href).searchParams.get("was"));
+      return responses({ maxErgebnisse: 0, ergebnisliste: [] });
+    },
+  });
+  assert.deepEqual(terms, [
+    "Python",
+    "Python Working student",
+    "Python Werkstudent",
+  ]);
+  const limits = [];
+  await collectSource(
+    { ...sources.find(({ id }) => id === "indeed"), budget: 7 },
+    criteria,
+    noop,
+    noop,
+    {
+      allowPaid: true,
+      apify: "fixture",
+      fetch: async (href, init) => {
+        const body = JSON.parse(init.body);
+        assert.equal(
+          new URL(href).searchParams.get("maxItems"),
+          String(body.maxItemsPerSearch),
+        );
+        limits.push([body.position, body.maxItemsPerSearch]);
+        return responses([]);
+      },
+    },
+  );
+  assert.deepEqual(
+    limits,
+    terms.map((term, index) => [term, index === 0 ? 3 : 2]),
+  );
+  const result = parseApify("indeed", {
+    id: "data-1",
+    url: "https://jobs.example.com/data-1",
+    title: "Werkstudent Data Engineering",
+    contractType: "Fixed-term",
+    employmentType: ["PART_TIME"],
+  });
+  assert.equal(result.opportunity, "Werkstudent");
+  assert.deepEqual(result.opportunityTypes, [
+    "Teilzeit",
+    "Befristet",
+    "Werkstudent",
+  ]);
+  store.db.close();
+});
+
+test("fields expand to related roles in both languages and share the first queries", async () => {
+  const store = new Store(":memory:");
+  const { sources, preferences } = store.settings();
+  const occupations = [
+    "software-engineering",
+    "data-and-analytics",
+    "Custom title",
+  ];
+  const terms = [];
+  await collectSource(sources[1], { ...preferences, occupations }, noop, noop, {
+    fetch: async (href) => {
+      terms.push(new URL(href).searchParams.get("was"));
+      return responses({ maxErgebnisse: 0, ergebnisliste: [] });
+    },
+  });
+  assert.deepEqual(terms.slice(0, 3), [
+    "Software engineering",
+    "Data engineering",
+    "Custom title",
+  ]);
+  for (const term of [
+    "Webentwicklung",
+    "Backend Developer",
+    "Frontend-Entwickler",
+    "Dateningenieur",
+    "Data Platform Engineer",
+  ])
+    assert.ok(terms.includes(term), `Missing ${term}`);
+  assert.equal(new Set(terms).size, terms.length);
+  const paid = [];
+  const source = sources.find(({ id }) => id === "indeed");
+  await collectSource(
+    { ...source, budget: 3 },
+    { ...preferences, occupations },
+    noop,
+    noop,
+    {
+      fetch: async (_href, init) => {
+        paid.push(JSON.parse(init.body).position);
+        return responses([]);
+      },
+      allowPaid: true,
+      apify: "fixture",
+    },
+  );
+  assert.deepEqual(paid, terms.slice(0, 3));
+  store.db.close();
+});
+
+test("application facts use approved current education and basic German authorization", () => {
+  const date = "2026-11-28";
+  const profile = sampleProfile();
+  const job = posting();
+  const facts = applicantFacts(profile, job, date);
+  assert.equal(
+    applicantAnswer("Are you currently enrolled at a university?", facts),
+    "Yes",
+  );
+  assert.equal(
+    applicantAnswer("Are you authorized to work in Germany?", facts),
+    "Yes",
+  );
+  assert.equal(
+    applicantAnswer("Do you have the right to work here?", facts),
+    "Yes",
+  );
+  for (const question of [
+    "Will you need visa sponsorship?",
+    "Can you work in Germany without restrictions?",
+    "Are you authorized to work in Austria?",
+    "Which semester are you currently enrolled in?",
+    "Will you be enrolled during the entire internship?",
+  ])
+    assert.equal(applicantAnswer(question, facts), "", question);
+  assert.equal(
+    applicantAnswer(
+      "Are you authorized to work here?",
+      applicantFacts(profile, posting({ places: ["Vienna"] }), date),
+    ),
+    "",
+  );
+  assert.equal(
+    applicantFacts({ ...profile, approved: {} }, job, date).enrolled,
+    false,
+  );
+  const degree = profile.masters.en.sections.at(-1).entries[0];
+  degree.subtitle = "Example University";
+  degree.rightSubtitle = "09/2024 – 09/2027";
+  assert.equal(applicantFacts(profile, job, date).enrolled, true);
+  degree.rightSubtitle = "09/2022 – 09/2024";
+  assert.equal(applicantFacts(profile, job, date).enrolled, false);
+});
+
+test("weekly-hours answers use one exact schedule offered by the employer", () => {
+  const profile = sampleProfile();
+  const question = "How many hours per week can you work?";
+  const date = "2026-11-28";
+  const facts = (description) =>
+    applicantFacts(profile, posting({ description, hours: null }), date);
+  assert.equal(
+    applicantAnswer(question, facts("The role is 20 hours per week.")),
+    "20",
+  );
+  assert.equal(
+    applicantAnswer(question, facts("Die Stelle umfasst 18 Wochenstunden.")),
+    "18",
+  );
+  assert.equal(
+    applicantAnswer(question, facts("The role is 15–20 hours per week.")),
+    "",
+  );
+  assert.equal(
+    applicantAnswer(question, facts("Work up to 20 hours per week.")),
+    "",
+  );
+  assert.equal(
+    applicantAnswer(
+      "What is the maximum number of hours you can work per week?",
+      facts("The role is 20 hours per week."),
+    ),
+    "",
+  );
 });
 const responses = (data) => Response.json(data);
 const seed = (store, data = {}) => store.ingest(posting(data)).jobId;
@@ -244,56 +633,186 @@ test("Arbeitnow follows all next links without age filtering and reports repeate
   );
 });
 
-test("the agency deduplicates overlapping terms and fetches the whole detail", async () => {
+test("the agency searches preferred locations and nationwide, deduplicating results", async () => {
   const store = new Store(":memory:");
   const full = "Earlier content. ".repeat(400) + "Approbation is mandatory.";
+  const locations = [];
   const result = await collectSource(
     store.settings().sources[1],
-    { ...store.settings().preferences, occupations: ["Python", "SQL"] },
+    {
+      ...store.settings().preferences,
+      occupations: ["Python", "SQL"],
+      places: [{ name: "Dortmund", kind: "municipality", modes: ["hybrid"] }],
+    },
     (job) => store.ingest(job),
     noop,
     {
-      fetch: async (href) =>
-        href.includes("/jobdetails/")
-          ? responses({
-              stellenangebotsBeschreibung: full,
-              externeURL: "https://employer.example.com/job/example",
-            })
-          : responses({
-              maxErgebnisse: 1,
-              ergebnisliste: [
-                {
-                  referenznummer: "same",
-                  stellenangebotsTitel: "Softwareentwickler",
-                  firma: "Example",
-                  stellenlokationen: [
-                    { adresse: { ort: "Dortmund", land: "DEUTSCHLAND" } },
-                  ],
-                },
+      fetch: async (href) => {
+        if (href.includes("/jobdetails/"))
+          return responses({
+            stellenangebotsBeschreibung: full,
+            externeURL: "https://employer.example.com/job/example",
+          });
+        locations.push(new URL(href).searchParams.get("wo"));
+        return responses({
+          maxErgebnisse: 1,
+          ergebnisliste: [
+            {
+              referenznummer: "same",
+              stellenangebotsTitel: "Softwareentwickler",
+              firma: "Example",
+              stellenlokationen: [
+                { adresse: { ort: "Dortmund", land: "DEUTSCHLAND" } },
               ],
-            }),
+            },
+          ],
+        });
+      },
     },
   );
-  assert.deepEqual([result.count, result.pages], [1, 2]);
+  assert.deepEqual([result.count, result.pages], [1, 4]);
+  assert.deepEqual(locations, [null, "Dortmund", null, "Dortmund"]);
   assert.equal(store.jobs()[0].description, full);
+});
+
+test("XING searches nationwide, cities, areas and states and hydrates unique jobs", async () => {
+  const store = new Store(":memory:");
+  const settings = store.settings();
+  const source = settings.sources.find(({ id }) => id === "xing");
+  const route = "https://employer.example.com/apply";
+  const xingHtml = (state) =>
+    `<script>window.crate=${JSON.stringify({ serverData: { APOLLO_STATE: state } })}</script>`;
+  const searches = [];
+  const details = [];
+  const jobs = [];
+  const result = await collectSource(
+    source,
+    {
+      ...settings.preferences,
+      occupations: ["Rust"],
+      places: [
+        {
+          name: "Lichtenau",
+          state: "Nordrhein-Westfalen",
+          kind: "municipality",
+          modes: ["hybrid"],
+        },
+        { name: "Ruhrgebiet", kind: "region", modes: ["on-site"] },
+        { name: "Bremen", kind: "region", modes: ["remote"] },
+      ],
+    },
+    (job) => jobs.push(job),
+    noop,
+    {
+      fetch: async (href) => {
+        const request = new URL(href);
+        if (request.pathname === "/jobs/search/ki") {
+          searches.push(request.searchParams);
+          const page = request.searchParams.get("page");
+          const nationwide =
+            request.searchParams.get("location") === "Deutschland";
+          const id = page === "2" ? "102" : "101";
+          const ref = `VisibleJob:${id}.a1b2`;
+          const count = nationwide && page === "1" ? 20 : 1;
+          return new Response(
+            xingHtml({
+              ROOT_QUERY: {
+                "jobSearchByQuery({})": {
+                  total: nationwide ? 21 : 1,
+                  collection: Array.from({ length: count }, () => ({
+                    jobDetail: { __ref: ref },
+                  })),
+                },
+              },
+              [ref]: {
+                id: `${id}.a1b2`,
+                url: `https://www.xing.com/jobs/dortmund-rust-engineer-${id}`,
+                title: "Rust Engineer",
+                locations: [{ city: "Dortmund" }, { city: "Essen" }],
+                employmentType: { localizationValue: "Full-time" },
+                application: { applyUrl: route },
+              },
+            }),
+          );
+        }
+        const id = request.pathname.split("-").at(-1);
+        details.push(id);
+        return new Response(
+          xingHtml({
+            [`VisibleJob:${id}.a1b2`]: {
+              description: {
+                tasksTitle: "Responsibilities",
+                tasksContent: "<p>Build Rust tooling.</p>",
+              },
+            },
+          }),
+        );
+      },
+    },
+  );
+  assert.equal(result.state, "complete");
+  assert.equal(result.count, 2);
+  assert.deepEqual(details, ["101", "102"]);
+  assert.equal(searches[0].get("location"), "Deutschland");
+  assert.ok(
+    searches.some(
+      (p) => p.get("location") === "Deutschland" && p.get("page") === "2",
+    ),
+  );
+  assert.ok(
+    searches.some(
+      (p) =>
+        p.get("location") === "Lichtenau, Nordrhein-Westfalen" &&
+        p.get("radius") === "1",
+    ),
+  );
+  assert.ok(
+    searches.some(
+      (p) => p.get("location") === "Dortmund" && p.get("radius") === "50",
+    ),
+  );
+  assert.ok(
+    searches.some(
+      (p) =>
+        p.get("location") === "Bremerhaven" &&
+        p.get("remoteOption") === "FULL_REMOTE.050e26",
+    ),
+  );
+  assert.ok(
+    jobs.every(
+      (job) =>
+        job.complete &&
+        job.route === route &&
+        job.description === "Responsibilities\nBuild Rust tooling.",
+    ),
+  );
+  assert.deepEqual(jobs[0].places, ["Dortmund", "Essen"]);
+  store.db.close();
 });
 
 test("Apify adapters consume recorded response shapes and release mode makes zero paid calls", async () => {
   const store = new Store(":memory:");
   const fixtures = {
     linkedin: {
-      id: "11",
-      jobUrl: "https://jobs.example.com/linkedin",
+      id: 11,
+      link: "https://www.linkedin.com/jobs/view/11/",
       title: "Engineer",
       companyName: "Recorded LinkedIn",
+      location: "Dortmund, Germany",
       descriptionText: "Build software",
+      workplaceTypes: ["Hybrid"],
+      postedAtTimestamp: Date.UTC(2026, 10, 29, 12),
+      employmentType: "Full-time",
     },
     indeed: {
       id: "22",
-      link: "https://jobs.example.com/indeed",
+      url: "https://de.indeed.com/viewjob?jk=22",
       positionName: "Engineer",
       company: "Recorded Indeed",
       description: "Build software",
+      externalApplyLink: "https://jobs.example.com/indeed?utm_source=indeed&id=22",
+      postedAt: null,
+      postingDateParsed: "2026-11-26T20:16:57.244Z",
     },
     stepstone: {
       jobId: "33",
@@ -327,6 +846,24 @@ test("Apify adapters consume recorded response shapes and release mode makes zer
         fetch: async (url, init) => {
           assert.match(url, /^https:\/\/api\.apify\.com\//);
           assert.equal(init.headers.Authorization, "Bearer synthetic");
+          if (source.id === "linkedin") {
+            const request = new URL(url);
+            assert.equal(
+              request.pathname,
+              "/v2/acts/curious_coder~linkedin-jobs-scraper/run-sync-get-dataset-items",
+            );
+            assert.equal(request.searchParams.get("maxItems"), "1");
+            assert.equal(
+              request.searchParams.get("permissionLevel"),
+              "LIMITED_PERMISSIONS",
+            );
+            assert.deepEqual(JSON.parse(init.body), {
+              keywords: "Softwareentwickler",
+              location: "Germany",
+              limitPerSource: 1,
+              scrapeCompany: false,
+            });
+          }
           return responses([fixtures[source.id]]);
         },
       },
@@ -334,12 +871,26 @@ test("Apify adapters consume recorded response shapes and release mode makes zer
     assert.deepEqual([result.count, result.state], [1, "budget"]);
   }
   assert.equal(store.jobs().length, 3);
+  const linkedin = parseApify("linkedin", fixtures.linkedin);
+  assert.equal(linkedin.externalId, "11");
+  assert.equal(linkedin.description, "Build software");
+  assert.equal(linkedin.mode, "hybrid");
+  assert.equal(linkedin.postedAt, "2026-11-29T12:00:00.000Z");
+  assert.equal(linkedin.opportunity, "Vollzeit");
+  const indeed = store.jobs().find((job) => job.source === "indeed");
+  assert.equal(indeed.url, "https://de.indeed.com/viewjob?jk=22");
+  assert.equal(indeed.route, "https://jobs.example.com/indeed?id=22");
+  assert.equal(indeed.postedAt, "2026-11-26T20:16:57.244Z");
 });
 
-test("deterministic filters use individual place modes and remain reversible", async () => {
+test("postings outside geographic preferences stay eligible and manual decisions persist", async () => {
   const store = new Store(":memory:");
   const settings = store.settings();
-  const id = seed(store, { mode: "remote" });
+  const id = seed(store, {
+    description: "Build Python services.",
+    mode: "remote",
+    places: ["Hamburg"],
+  });
   const prefs = {
     ...settings.preferences,
     places: [
@@ -347,23 +898,32 @@ test("deterministic filters use individual place modes and remain reversible", a
         name: "Dortmund",
         kind: "municipality",
         modes: ["hybrid"],
-        required: true,
       },
     ],
   };
-  await sortJob(store, id, settings, prefs, () =>
-    assert.fail("An excluded job must not launch a model"),
+  assert.match(
+    sortingPrompt(store.job(id), settings, prefs),
+    /Other locations and work modes stay eligible/,
   );
-  assert.equal(store.job(id).decision.method, "rules");
+  await sortJob(store, id, settings, prefs, () =>
+    model({
+      verdict: "Strong match",
+      reason: "The work matches.",
+      evidence: ["Python"],
+    }),
+  );
+  assert.equal(store.job(id).decision.verdict, "Strong match");
   store.decide(id, {
     verdict: "Possible match",
     reason: "Manual reversal",
     evidence: [],
     method: "user",
   });
-  await sortJob(store, id, settings, prefs);
+  await sortJob(store, id, settings, prefs, () =>
+    assert.fail("Sorting must keep a manual decision."),
+  );
   assert.equal(store.job(id).decision.verdict, "Possible match");
-  assert.equal(deterministic(posting({ mode: null }), prefs), null);
+  store.db.close();
 });
 
 test("long postings are intact, malformed evidence is retried and unknown usage stays unknown", async () => {
@@ -592,7 +1152,7 @@ test("CV fitting condenses projects first and leaves locked and mandatory entrie
   );
 });
 
-test("application answers, attachment selection and reminders follow dates and regional holidays", () => {
+test("application answers, attachment selection and weekday reminders", () => {
   const store = new Store(":memory:");
   const answers = {
     ...store.settings().answers,
@@ -607,9 +1167,11 @@ test("application answers, attachment selection and reminders follow dates and r
     ["2027-01-05", "", "20"],
   );
   assert.equal(formAnswers(answers, "Vollzeit").annualSalary, "65000");
-  assert.equal(addBusinessDays("2026-12-22", 5, "NW"), "2026-12-30");
-  assert.equal(addBusinessDays("2026-06-03", 1, "NW"), "2026-06-05");
-  assert.equal(addBusinessDays("2026-06-03", 1, "BE"), "2026-06-04");
+  assert.equal(formAnswers(answers, "Teilzeit").hourlySalary, "20");
+  assert.equal(formAnswers(answers, "Teilzeit").annualSalary, "");
+  assert.equal(addBusinessDays("2026-12-22", 5), "2026-12-29");
+  assert.equal(addBusinessDays("2026-06-03", 1), "2026-06-04");
+  assert.equal(addBusinessDays("2026-06-05", 1), "2026-06-08");
   const docs = chooseAttachments(
     [
       { name: "Transcript", required: true, kind: "other" },
@@ -626,15 +1188,15 @@ test("application answers, attachment selection and reminders follow dates and r
     state: "submitted",
     submittedAt: "2026-12-22T18:00:00Z",
   };
-  assert.equal(dueReminders([app], "NW", "2026-12-29").length, 0);
-  assert.equal(dueReminders([app], "NW", "2026-12-30").length, 1);
+  assert.equal(dueReminders([app], "2026-12-28").length, 0);
+  assert.equal(dueReminders([app], "2026-12-29").length, 1);
+  assert.equal(dueReminders([app], "2027-01-02").length, 0);
   assert.equal(
-    dueReminders([{ ...app, snoozedUntil: "2026-12-31" }], "NW", "2026-12-30")
-      .length,
+    dueReminders([{ ...app, snoozedUntil: "2026-12-31" }], "2026-12-30").length,
     0,
   );
   assert.equal(
-    dueReminders([{ ...app, state: "rejected" }], "NW", "2026-12-30").length,
+    dueReminders([{ ...app, state: "rejected" }], "2026-12-30").length,
     0,
   );
 });
@@ -739,6 +1301,104 @@ test("applying pins the visible draft, waits for revisions and rejects uncertain
     () => queueApplication(store, id, draft.id),
     /Review the existing/,
   );
+});
+
+test("Gmail sign-in explains test-user restrictions, disabled API, and timeouts", async (t) => {
+  const callback = (result) => async (url) => {
+    const flow = new URL(url).searchParams;
+    const redirect = new URL(flow.get("redirect_uri"));
+    redirect.search = new URLSearchParams({
+      state: flow.get("state"),
+      ...result,
+    });
+    assert.equal(flow.get("code_challenge_method"), "S256");
+    await (await fetch(redirect)).text();
+  };
+  await assert.rejects(
+    authorizeGmail(
+      "id",
+      "secret",
+      callback({
+        error: "access_denied",
+        error_description: "Access is restricted to test users.",
+      }),
+      () => assert.fail("Denied sign-in should not exchange a token"),
+    ),
+    /Add this Gmail account.*Test users/,
+  );
+  await assert.rejects(
+    authorizeGmail(
+      "id",
+      "secret",
+      callback({ code: "fixture" }),
+      async (url) =>
+        url.endsWith("/token")
+          ? Response.json({ access_token: "fixture", refresh_token: "fixture" })
+          : Response.json(
+              { error: { details: [{ reason: "SERVICE_DISABLED" }] } },
+              { status: 403 },
+            ),
+    ),
+    /Enable the Gmail API/,
+  );
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await assert.rejects(
+    authorizeGmail("id", "secret", async () => t.mock.timers.tick(180_000)),
+    /did not finish within three minutes/,
+  );
+});
+
+test("Gmail saves reconnect status for a rejected refresh without overwriting newer credentials", async () => {
+  const secret = JSON.stringify({
+    clientId: "id",
+    clientSecret: "secret",
+    refreshToken: "expired",
+  });
+  const store = new Store(":memory:");
+  try {
+    const connection = {
+      id: "gmail-fixture",
+      kind: "gmail",
+      label: "fixture@example.test",
+    };
+    const original = Buffer.from("original cipher");
+    const replacement = Buffer.from("replacement cipher");
+    store.saveConnection(connection, original);
+    await assert.rejects(
+      gmailMailbox(secret, async () =>
+        Response.json({ error: "invalid_grant" }, { status: 400 }),
+      ),
+      (error) => {
+        assert.ok(error instanceof GmailReconnectError);
+        assert.equal(
+          store.markGmailReconnectNeeded(connection, original, error.message),
+          true,
+        );
+        assert.equal(
+          store.connections()[0].gmailReconnectReason,
+          error.message,
+        );
+        return true;
+      },
+    );
+    assert.deepEqual(store.secret(connection.id), original);
+    store.saveConnection(connection, replacement);
+    assert.equal(
+      store.markGmailReconnectNeeded(connection, original, "Stale result"),
+      false,
+    );
+    assert.equal(store.connections()[0].gmailReconnectReason, undefined);
+    await assert.rejects(
+      gmailMailbox(secret, async () =>
+        Response.json({ error: "temporarily_unavailable" }, { status: 503 }),
+      ),
+      (error) =>
+        !(error instanceof GmailReconnectError) &&
+        /could not finish/.test(error.message),
+    );
+  } finally {
+    store.db.close();
+  }
 });
 
 test("fixture inbox catches up independently, saves a delayed receipt, and clears follow-up after rejection", async () => {
@@ -881,4 +1541,52 @@ test("ambiguous tracked mail uses the subscription and unrelated manual applicat
     ).jobId,
     null,
   );
+  store.set("settings", {
+    ...store.settings(),
+    jev: { sorting: false, inbox: true },
+  });
+  const jev = async (state, questions) => {
+    assert.equal(state.subject, message.subject);
+    assert.equal(questions.application.type, "choice");
+    assert.match(questions.application.criteria[two], /Platform Developer/);
+    return {
+      kind: { choice: "interview", probabilities: { interview: 0.9 } },
+      application: { choice: String(two), probabilities: { [two]: 0.9 } },
+    };
+  };
+  assert.deepEqual(
+    await matchMail(
+      store,
+      message,
+      candidates,
+      () => assert.fail("A confident match should stand"),
+      jev,
+    ),
+    { kind: "interview", jobId: two },
+  );
+  const fallback = async () => model({ kind: "interview", jobId: one });
+  const failedJev = async () => {
+    throw new Error("Unavailable");
+  };
+  assert.equal(
+    (await matchMail(store, message, candidates, fallback, failedJev)).jobId,
+    one,
+  );
+  assert.equal(
+    (
+      await matchMail(store, message, candidates, fallback, async () => ({
+        kind: { choice: "interview", probabilities: { interview: 0.9 } },
+        application: { choice: String(two), probabilities: { [two]: 0.5 } },
+      }))
+    ).jobId,
+    one,
+  );
+  const verification = await matchMail(
+    store,
+    { ...message, subject: "Verification code" },
+    candidates,
+    () => assert.fail(),
+    () => assert.fail("Verification messages stay out of Jev"),
+  );
+  assert.equal(verification.kind, "verification");
 });

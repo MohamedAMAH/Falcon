@@ -313,14 +313,7 @@ try {
         contextChars,
       ];
     }),
-    [
-      "other-model",
-      "extra-1",
-      "gpt-6.2-sol",
-      "gpt-6-luna",
-      3,
-      170000,
-    ],
+    ["other-model", "extra-1", "gpt-6.2-sol", "gpt-6-luna", 3, 170000],
   );
   await desktop.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({
@@ -340,7 +333,7 @@ try {
   await page.getByRole("button", { name: /Upload your CV/ }).click();
   await expect(page.getByText("image-only.pdf", { exact: true })).toBeVisible();
   await expect(cvStatus).toHaveText(
-    "Wait until Falcon finishes analyzing your CV.",
+    "Analyze the selected CV before continuing.",
   );
   await expect(page.getByRole("alert")).toContainText("Upload a readable CV.");
   await expect(button(page, "Continue")).toBeDisabled();
@@ -367,7 +360,7 @@ try {
     input.remove();
   });
   await expect(page.locator(".sp-cv-file")).toContainText("sample-cv.pdf");
-  const review = page.locator(".sp-document-editor");
+  let review = page.locator(".sp-document-editor");
   await expect(
     review.getByRole("heading", { name: "Review your CV" }),
   ).toBeVisible();
@@ -427,6 +420,19 @@ try {
   await experience.getByLabel("Lock wording").check();
   await expect(cvStatus).toHaveText(
     "Review and save your CV details to continue.",
+  );
+  await desktop.close();
+  desktop = await launch();
+  page = await start();
+  review = page.locator(".sp-document-editor");
+  await expect(
+    review.getByRole("heading", { name: "Review your CV" }),
+  ).toBeVisible();
+  await expect(review.getByLabel("Title", { exact: true }).first()).toHaveValue(
+    "Data Engineer",
+  );
+  await expect(review.getByLabel("Paragraph 3")).toHaveValue(
+    "Graduated with honors.",
   );
   await button(page, "Save").click();
   await expect(
@@ -531,15 +537,35 @@ try {
   await screenshot(page, "setup-answers");
   await cvLanguage.click();
   await page.getByRole("option", { name: "English", exact: true }).click();
-  await page.getByLabel("Enrollment", { exact: true }).fill("Enrolled");
-  await button(page, "Set weekly hours").click();
+  await expect(page.getByLabel("Enrollment", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByLabel("Work authorization", { exact: true }),
+  ).toHaveCount(0);
+  await page.getByRole("radio", { name: "Start later" }).click();
+  for (let week = 4; week > 1; week--) await button(page, "Less weeks").click();
+  await expect(
+    page.getByRole("group", { name: "Weeks", exact: true }).locator("output"),
+  ).toHaveText("1 week");
+  await expect(
+    page.getByText("Available in 1 week", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Weekly hours", { exact: true })).toHaveCount(0);
+  const hourly = page.getByRole("region", {
+    name: "Working student / part-time roles",
+  });
+  const yearly = page.getByRole("region", { name: "Full-time roles" });
+  await button(hourly, "Set hourly rate").click();
+  await button(yearly, "Set yearly salary").click();
   await button(page, "Continue").click();
   await heading(page, "What are you looking for?");
   await screenshot(page, "setup-search");
-  await page
-    .getByLabel("Add an occupation", { exact: true })
-    .fill("Softwareentwickler");
-  await page.getByLabel("Add an occupation", { exact: true }).press("Enter");
+  await button(page, "Choose fields").click();
+  const fields = page.getByRole("combobox", {
+    name: "Search fields",
+  });
+  await fields.fill("Softwareentwickler");
+  await fields.press("Enter");
+  await fields.press("Escape");
   await button(page, "Continue").click();
   await heading(page, "Where should Falcon look?");
   await screenshot(page, "setup-sources");
@@ -559,8 +585,12 @@ try {
   await heading(page, "Overview");
   const configured = (await page.evaluate(() => window.falcon.snapshot()))
     .settings;
-  assert.equal(configured.answers.weeklyHours, 20);
-  assert.deepEqual(configured.preferences.occupations, ["Softwareentwickler"]);
+  assert.equal(configured.answers.hourlySalary, 16);
+  assert.equal(configured.answers.annualSalary, 55000);
+  assert.equal(configured.answers.relativeWeeks, 1);
+  assert.deepEqual(configured.preferences.occupations, [
+    "software-engineering",
+  ]);
   assert.equal(configured.profile.preferredLanguage, "en");
   if (setupOnly) {
     await desktop.close();
@@ -665,7 +695,7 @@ try {
     const state = await page.evaluate(() => window.falcon.snapshot());
     assert.equal(state.documents.length, 3);
     assert.equal(state.applications[0].state, "entry-point");
-    assert.equal(state.applications[0].preparedAnswers.schedule, "20");
+    assert.equal(state.applications[0].preparedAnswers.pay, "55000");
     assert.equal(state.drafts.length, 1);
     assert.ok(state.sessions.some((session) => session.usage.input === 120));
     assert.ok(

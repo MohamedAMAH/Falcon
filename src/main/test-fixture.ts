@@ -5,6 +5,11 @@ import type { Transport } from "./sources.js";
 
 export async function loadTestFixture(path: string) {
   const jobs = JSON.parse(await readFile(path, "utf8")) as Posting[];
+  const xing = jobs.filter((job) => job.source === "xing");
+  const xingPage = (state: Record<string, unknown>) =>
+    new Response(
+      `<script>window.crate=${JSON.stringify({ serverData: { APOLLO_STATE: state } }).replaceAll("<", "\\u003c")}</script>`,
+    );
   const transport: Transport = async (url) => {
     const href = new URL(
       typeof url === "string" ? url : url instanceof URL ? url.href : url.url,
@@ -15,21 +20,65 @@ export async function loadTestFixture(path: string) {
     ) {
       return Response.json({
         links: {},
-        data: jobs.map((job) => ({
-          slug: job.externalId,
-          title: job.title,
-          company_name: job.company,
-          url: job.url,
-          description: job.description,
-          location: job.places.join(", "),
-          created_at: job.postedAt ? Date.parse(job.postedAt) / 1000 : null,
-          job_types: [job.opportunity],
-        })),
+        data: jobs
+          .filter((job) => job.source !== "xing")
+          .map((job) => ({
+            slug: job.externalId,
+            title: job.title,
+            company_name: job.company,
+            url: job.url,
+            description: job.description,
+            location: job.places.join(", "),
+            created_at: job.postedAt ? Date.parse(job.postedAt) / 1000 : null,
+            job_types: [job.opportunity],
+          })),
       });
+    }
+    if (href.hostname === "www.xing.com") {
+      if (href.pathname === "/jobs/search/ki") {
+        const records = xing.map(
+          (job) => [`VisibleJob:${job.externalId}.fixture`, job] as const,
+        );
+        return xingPage({
+          ROOT_QUERY: {
+            "jobSearchByQuery({})": {
+              total: records.length,
+              collection: records.map(([ref]) => ({
+                jobDetail: { __ref: ref },
+              })),
+            },
+          },
+          ...Object.fromEntries(
+            records.map(([ref, job]) => [
+              ref,
+              {
+                id: `${job.externalId}.fixture`,
+                url: job.url,
+                title: job.title,
+                companyInfo: { companyNameOverride: job.company },
+                locations: job.places.map((city) => ({ city })),
+                employmentType: { localizationValue: job.opportunity },
+                application: { applyUrl: job.route },
+                refreshedAt: job.postedAt,
+              },
+            ]),
+          ),
+        });
+      }
+      const job = xing.find(
+        ({ url }) => new URL(url).pathname === href.pathname,
+      );
+      if (job)
+        return xingPage({
+          [`VisibleJob:${job.externalId}.fixture`]: {
+            description: { content: job.description },
+          },
+        });
+      return new Response("", { status: 404 });
     }
     if (href.hostname === "jobs.example.com" && href.pathname === "/apply")
       return new Response(
-        '<form action="/apply"><label for="schedule">Hours you can commit per week</label><input id="schedule" required></form>',
+        '<form action="/apply"><label for="pay">Expected gross earnings per year</label><input id="pay" required></form>',
       );
     if (href.hostname === "jobs.example.com")
       return new Response(
@@ -141,7 +190,7 @@ export async function loadTestFixture(path: string) {
       };
     }
     const value = matching
-      ? { matches: ["weeklyHours"] }
+      ? { matches: ["annualSalary"] }
       : JSON.stringify(schema).includes("coverLetter")
         ? {
             profile: "Python and PostgreSQL data engineering experience.",
@@ -161,7 +210,7 @@ export async function loadTestFixture(path: string) {
           };
     if (
       matching
-        ? !prompt.includes("Hours you can commit per week")
+        ? !prompt.includes("Expected gross earnings per year")
         : !prompt.includes("Python")
     )
       throw new Error("Unexpected fixture prompt.");
