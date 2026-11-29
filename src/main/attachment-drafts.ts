@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rmdir, unlink, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { shell, type BrowserWindow } from "electron";
 import { currentDocuments, isDocumentKind } from "../shared/documents.js";
 import type {
@@ -31,10 +31,22 @@ async function removeOriginal(root: string, document: DocumentRecord) {
 
 export class AttachmentDrafts {
   private saving = false;
+  private stagingRoot: string;
 
-  constructor(private store: Store) {
+  constructor(
+    private store: Store,
+    root: string,
+  ) {
+    this.stagingRoot = join(root, "setup-attachments");
     if (!store.get("settings", null))
       store.run("DELETE FROM kv WHERE key=?", DRAFT_KEY);
+  }
+
+  private async removeStaged(source: string) {
+    const folder = dirname(source);
+    if (dirname(folder) !== this.stagingRoot) return;
+    await Promise.allSettled([unlink(source)]);
+    await rmdir(folder);
   }
 
   private get state() {
@@ -58,11 +70,25 @@ export class AttachmentDrafts {
       filePaths: [source],
     } = await pickPdfs(window, "Choose an additional document");
     if (canceled || !source) return false;
-    await readDocumentPdf(source);
+    const bytes = await readDocumentPdf(source);
+    const folder = join(this.stagingRoot, randomUUID());
+    const copy = join(folder, basename(source));
+    await mkdir(folder, { recursive: true });
     const state = this.state;
     const files = new Map(state.files);
-    files.set(id, source);
-    this.store.set(DRAFT_KEY, { ...state, files: [...files] });
+    const previous = files.get(id);
+    try {
+      await writeFile(copy, bytes);
+      const latest = this.state;
+      this.store.set(DRAFT_KEY, {
+        ...latest,
+        files: [...new Map(latest.files).set(id, copy)],
+      });
+    } catch (error) {
+      await Promise.allSettled([this.removeStaged(copy)]);
+      throw error;
+    }
+    if (previous) await Promise.allSettled([this.removeStaged(previous)]);
     return true;
   }
 
@@ -72,11 +98,16 @@ export class AttachmentDrafts {
       throw new Error("The selected PDF could not be opened.");
   }
 
-  edit(changes: AttachmentChanges) {
-    const files = this.state.files.filter(
-      ([id]) => !changes.removed.includes(id),
-    );
+  async edit(changes: AttachmentChanges) {
+    const removed = new Set(changes.removed);
+    const { files: current } = this.state;
+    const files = current.filter(([id]) => !removed.has(id));
     this.store.set(DRAFT_KEY, { files, changes });
+    await Promise.allSettled(
+      current
+        .filter(([id]) => removed.has(id))
+        .map(([, source]) => this.removeStaged(source)),
+    );
   }
 
   async save(
@@ -142,7 +173,7 @@ export class AttachmentDrafts {
         for (const document of updated) store.updateDocument(document);
         for (const document of toRemove) store.removeDocument(document.id);
         advance();
-        store.run("DELETE FROM kv WHERE key=?", DRAFT_KEY);
+        store.set(DRAFT_KEY, { files: [], changes: { rows, removed: [] } });
       });
     } catch (error) {
       await Promise.allSettled(
@@ -152,8 +183,9 @@ export class AttachmentDrafts {
     } finally {
       this.saving = false;
     }
-    await Promise.allSettled(
-      toRemove.map((document) => removeOriginal(root, document)),
-    );
+    await Promise.allSettled([
+      ...toRemove.map((document) => removeOriginal(root, document)),
+      ...[...files.values()].map((source) => this.removeStaged(source)),
+    ]);
   }
 }

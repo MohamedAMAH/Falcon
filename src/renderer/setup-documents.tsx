@@ -12,6 +12,7 @@ import type {
   AttachmentChoice,
   Language,
   Resume,
+  SetupDrafts,
   Snapshot,
 } from "../shared/types";
 import { ATTACHMENT_KINDS, currentDocuments } from "../shared/documents";
@@ -24,6 +25,8 @@ const IMPORTING_CV = "Uploading your CV";
 const CHECKING_FORMAT = "Preparing CV review";
 const UPLOADING_ATTACHMENT = "Uploading document";
 const SAVING_CV = "Saving your CV";
+
+type CvDraft = NonNullable<SetupDrafts["cv"]>;
 
 export const emptyAttachmentRow = (): AttachmentChoice => ({
   id: crypto.randomUUID(),
@@ -102,6 +105,8 @@ export function SetupDocuments({
   onCvSelected,
   busy,
   setBusy,
+  cvDraft,
+  setCvDraft,
   attachmentRows,
   setAttachmentRows,
   removeAttachments,
@@ -112,6 +117,8 @@ export function SetupDocuments({
   onCvSelected?: (listener: () => void) => () => void;
   busy: string;
   setBusy: (value: string) => void;
+  cvDraft: CvDraft;
+  setCvDraft: (change: (current: CvDraft) => CvDraft) => void;
   attachmentRows: AttachmentChoice[];
   setAttachmentRows: (
     update: (rows: AttachmentChoice[]) => AttachmentChoice[],
@@ -119,10 +126,9 @@ export function SetupDocuments({
   removeAttachments: (ids: string[]) => void;
 }) {
   const { profile } = data.settings;
-  const [cvId, selectCv] = useState<string>();
   const [readFailed, setReadFailed] = useState(false);
   const [translateFailed, setTranslateFailed] = useState(false);
-  const [review, setReview] = useState<"original" | "translation">();
+  const { review } = cvDraft;
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState("");
   const choosingCv = useRef(false);
@@ -133,11 +139,18 @@ export function SetupDocuments({
   );
   const [uploadingRow, setUploadingRow] = useState<string>();
   const cvs = data.documents.filter((item) => item.kind === "cv");
+  const cvId =
+    cvDraft.selectedId === null
+      ? cvs[0]?.id
+      : (cvDraft.selectedId ?? profile.source);
   const cv = cvs.find((item) => item.id === cvId) ?? cvs[0];
   const loadingCv = busy === IMPORTING_CV || busy === ANALYZING;
   const original = profile.originalLanguage;
   const second: Language = original === "en" ? "de" : "en";
-  const details = cv ? profile.masters[original] : undefined;
+  const details =
+    cv && (!profile.source || cv.id === profile.source)
+      ? profile.masters[original]
+      : undefined;
   const approved = Boolean(profile.approved[original]);
   const canTranslate = approved && Boolean(details);
   const translation = profile.masters[second];
@@ -146,6 +159,14 @@ export function SetupDocuments({
   const cvProgress = busy === SAVING_CV || busy === translating ? busy : "";
   const bothSaved =
     approved && Boolean(translation && profile.approved[second]);
+
+  function selectCv(id: string | null) {
+    setCvDraft(() => ({ selectedId: id }));
+  }
+
+  function setReview(review: CvDraft["review"]) {
+    setCvDraft(({ selectedId }) => ({ selectedId, review }));
+  }
 
   useEffect(() => {
     if (busy || !refocusReview.current) return;
@@ -184,7 +205,7 @@ export function SetupDocuments({
     const unsubscribe = onCvSelected?.(() => setBusy(IMPORTING_CV));
     try {
       if (await run({ type: "import", kind: "cv" })) {
-        selectCv(undefined);
+        selectCv(null);
         await analyze();
       }
     } finally {
@@ -207,7 +228,7 @@ export function SetupDocuments({
       dropCv(event.dataTransfer.files[0]),
     );
     if (!added) return;
-    selectCv(undefined);
+    selectCv(null);
     await analyze();
   }
 
@@ -240,6 +261,7 @@ export function SetupDocuments({
         collapsing,
       ]);
       if (!saved) return false;
+      setCvDraft(({ selectedId, review }) => ({ selectedId, review }));
 
       if (review === "original") {
         const changed = JSON.stringify(resume) !== JSON.stringify(details);
@@ -378,12 +400,18 @@ export function SetupDocuments({
             {dropError}
           </p>
         )}
-        {cv && readFailed && !busy && (
+        {cv && !details && !busy && (
           <div className="sp-notice is-error">
             <span>
-              <strong>Falcon couldn’t analyze this CV</strong>
+              <strong>
+                {readFailed
+                  ? "Falcon couldn’t analyze this CV"
+                  : "This CV is ready to analyze"}
+              </strong>
               <small>
-                Check the message above, then try again or choose another PDF.
+                {readFailed
+                  ? "Check the message above, then try again or choose another PDF."
+                  : "Analyze it to pick up where you left off."}
               </small>
             </span>
             <button
@@ -391,7 +419,8 @@ export function SetupDocuments({
               className="sp-quiet"
               onClick={() => void analyze(cv.id)}
             >
-              <RefreshCw size={14} aria-hidden="true" /> Try again
+              <RefreshCw size={14} aria-hidden="true" />{" "}
+              {readFailed ? "Try again" : "Analyze CV"}
             </button>
           </div>
         )}
@@ -422,6 +451,17 @@ export function SetupDocuments({
                   <MasterEditor
                     key={reviewed.language + JSON.stringify(reviewed)}
                     value={reviewed}
+                    draft={
+                      cvDraft.edits?.language === reviewed.language
+                        ? { ...cvDraft.edits, layout: reviewed.layout }
+                        : undefined
+                    }
+                    onDraft={(edits) =>
+                      setCvDraft((current) => ({
+                        ...current,
+                        edits: { ...edits, layout: undefined },
+                      }))
+                    }
                     approved={!!profile.approved[reviewed.language]}
                     reviewTitle={
                       review === "original"
