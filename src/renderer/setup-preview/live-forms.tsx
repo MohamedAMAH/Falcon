@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Check,
+  ExternalLink,
   KeyRound,
   Mail,
   Plus,
@@ -8,29 +9,35 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { opportunities, places as knownPlaces } from "../../main/defaults";
 import type {
   Answers,
-  Place,
   Preferences,
   Settings,
   Snapshot,
-  WorkMode,
 } from "../../shared/types";
 import { Dropdown } from "../dropdown";
+import { normalizeFields } from "../../shared/occupations";
+import { recommendedSourceBudgets } from "../../shared/source-budgets";
+import { FieldPicker } from "../occupation-picker";
+import { useSetupDraft, useSetupSecret } from "../setup-draft";
 import type { Run } from "../ui";
 import {
-  Chips,
+  CredentialInput,
   CvLanguage,
-  Empty,
+  fullTimePayTitle,
   Field,
   Group,
   Notice,
+  OpportunityChoices,
+  PlaceRanking,
   Section,
   Segments,
+  SourceBudget,
   Stepper,
+  startDateOptions,
   Switch,
-  Toggle,
+  weekUnit,
+  workingStudentPayTitle,
 } from "./steps";
 
 /* Setup steps 4 to 7 in the setup style, wired to the real settings. Each
@@ -41,31 +48,6 @@ type Save = (patch: Partial<Settings>) => Promise<void> | void;
 
 const cx = (...parts: (string | false | null | undefined)[]) =>
   parts.filter(Boolean).join(" ");
-
-const modes: [WorkMode, string][] = [
-  ["on-site", "On site"],
-  ["hybrid", "Hybrid"],
-  ["remote", "Remote"],
-];
-const regions = ["Ruhrgebiet", "Nordrhein-Westfalen", "Deutschland"];
-const holidays: [string, string][] = [
-  ["BW", "Baden-Württemberg"],
-  ["BY", "Bayern"],
-  ["BE", "Berlin"],
-  ["BB", "Brandenburg"],
-  ["HB", "Bremen"],
-  ["HH", "Hamburg"],
-  ["HE", "Hessen"],
-  ["MV", "Mecklenburg-Vorpommern"],
-  ["NI", "Niedersachsen"],
-  ["NW", "Nordrhein-Westfalen"],
-  ["RP", "Rheinland-Pfalz"],
-  ["SL", "Saarland"],
-  ["SN", "Sachsen"],
-  ["ST", "Sachsen-Anhalt"],
-  ["SH", "Schleswig-Holstein"],
-  ["TH", "Thüringen"],
-];
 
 /* A number answer that can stay empty: forms then ask you instead. */
 function NumberAnswer({
@@ -137,25 +119,36 @@ function NumberAnswer({
 
 /* 4 · Application answers */
 export function LiveAnswers({
-  settings,
+  data,
+  run,
   onSave,
 }: {
-  settings: Settings;
+  data: Snapshot;
+  run: Run;
   onSave: Save;
 }) {
-  const [answers, setAnswers] = useState<Answers>(settings.answers);
-  const [cvLanguage, setCvLanguage] = useState(
-    settings.profile.preferredLanguage,
-  );
-  const [extra, setExtra] = useState(() =>
-    Object.entries(settings.answers.extra).map(([question, answer]) => ({
-      question,
-      answer,
-    })),
-  );
+  const { settings, setupDrafts } = data;
+  const [{ values: answers, cvLanguage, extras: extra }, update] =
+    useSetupDraft(
+      "answers",
+      setupDrafts?.answers ?? {
+        values: settings.answers,
+        cvLanguage: settings.profile.preferredLanguage,
+        extras: Object.entries(settings.answers.extra).map(
+          ([question, answer]) => ({ question, answer }),
+        ),
+      },
+      run,
+    );
   const patch = (change: Partial<Answers>) =>
-    setAnswers((current) => ({ ...current, ...change }));
+    update((current) => ({
+      ...current,
+      values: { ...current.values, ...change },
+    }));
+  const setExtra = (extras: typeof extra) =>
+    update((current) => ({ ...current, extras }));
   const later = answers.availability === "relative";
+  const weeks = answers.relativeWeeks ?? 4;
 
   return (
     <form
@@ -183,20 +176,25 @@ export function LiveAnswers({
         });
       }}
     >
-      <CvLanguage value={cvLanguage} onChange={setCvLanguage} />
+      <CvLanguage
+        value={cvLanguage}
+        onChange={(cvLanguage) =>
+          update((current) => ({ ...current, cvLanguage }))
+        }
+      />
       <div className="sp-row">
         <span>
           <strong>Start date</strong>
           <small>
             {later
-              ? `${answers.relativeWeeks ?? 4} weeks after an offer`
+              ? `Available in ${weeks} ${weekUnit(weeks)}`
               : "Available right away"}
           </small>
         </span>
         <Segments
           label="Start date"
-          value={later ? "Weeks after an offer" : "Immediately"}
-          options={["Immediately", "Weeks after an offer"] as const}
+          value={later ? "Start later" : "Immediately"}
+          options={startDateOptions}
           onChange={(value) =>
             patch({
               availability: value === "Immediately" ? "immediate" : "relative",
@@ -209,75 +207,46 @@ export function LiveAnswers({
       {later && (
         <div className="sp-row sp-row-sub">
           <span>
-            <strong>Weeks until you can start</strong>
+            <strong>Time until you can start</strong>
           </span>
           <Stepper
-            value={answers.relativeWeeks ?? 4}
+            value={weeks}
             onChange={(relativeWeeks) => patch({ relativeWeeks })}
             min={1}
             max={26}
-            unit="weeks"
+            unit={weekUnit(weeks)}
             label="Weeks"
           />
         </div>
       )}
-      <NumberAnswer
-        title="Weekly hours"
-        note="For student and part time roles"
-        value={answers.weeklyHours}
-        fallback={20}
-        min={5}
-        max={40}
-        step={1}
-        unit="hours"
-        label="weekly hours"
-        onChange={(weeklyHours) => patch({ weeklyHours })}
-      />
-      <NumberAnswer
-        title="Yearly salary"
-        note="Used for full time roles"
-        value={answers.annualSalary}
-        fallback={55000}
-        min={20000}
-        max={150000}
-        step={1000}
-        unit="€"
-        label="yearly salary"
-        onChange={(annualSalary) => patch({ annualSalary })}
-      />
-      <NumberAnswer
-        title="Hourly rate"
-        note="Used for Werkstudent roles"
-        value={answers.hourlySalary}
-        fallback={16}
-        min={12}
-        max={60}
-        step={1}
-        unit="€ per hour"
-        label="hourly rate"
-        onChange={(hourlySalary) => patch({ hourlySalary })}
-      />
-      <div className="sp-pair">
-        <Field label="Enrollment" hint="For student roles that ask.">
-          <input
-            className="sp-input"
-            value={answers.enrollment}
-            placeholder="Enrolled, M.Sc. Data Science, TU Dortmund"
-            onChange={(event) => patch({ enrollment: event.target.value })}
-          />
-        </Field>
-        <Field
-          label="Work authorization"
-          hint="For forms that ask about your permit."
-        >
-          <input
-            className="sp-input"
-            value={answers.authorization}
-            placeholder="Residence permit, work allowed in Germany"
-            onChange={(event) => patch({ authorization: event.target.value })}
-          />
-        </Field>
-      </div>
+      <Section title={workingStudentPayTitle}>
+        <NumberAnswer
+          title="Hourly rate"
+          note="Gross hourly pay in euros."
+          value={answers.hourlySalary}
+          fallback={16}
+          min={12}
+          max={60}
+          step={1}
+          unit="€ per hour"
+          label="hourly rate"
+          onChange={(hourlySalary) => patch({ hourlySalary })}
+        />
+      </Section>
+      <Section title={fullTimePayTitle}>
+        <NumberAnswer
+          title="Yearly salary"
+          note="Gross annual pay in euros."
+          value={answers.annualSalary}
+          fallback={55000}
+          min={20000}
+          max={150000}
+          step={1000}
+          unit="€"
+          label="yearly salary"
+          onChange={(annualSalary) => patch({ annualSalary })}
+        />
+      </Section>
       {settings.profile.examples.length === 1 && (
         <div className="sp-row">
           <span>
@@ -368,30 +337,26 @@ export function LiveAnswers({
 
 /* 7 · Search */
 export function LiveSearch({
-  settings,
+  data,
+  run,
   onSave,
 }: {
-  settings: Settings;
+  data: Snapshot;
+  run: Run;
   onSave: Save;
 }) {
-  const [prefs, setPrefs] = useState<Preferences>(settings.preferences);
-  const [holidayRegion, setHolidayRegion] = useState(settings.holidayRegion);
-  const [newPlace, setNewPlace] = useState("");
-  const [tried, setTried] = useState(false);
-  const patch = (change: Partial<Preferences>) =>
-    setPrefs((current) => ({ ...current, ...change }));
-  const available = knownPlaces.filter(
-    (name) => !prefs.places.some((place) => place.name === name),
+  const [{ preferences: prefs, pendingPlace }, update] = useSetupDraft(
+    "search",
+    data.setupDrafts?.search ?? { preferences: data.settings.preferences },
+    run,
   );
-  const chosen = available.includes(newPlace) ? newPlace : available[0];
-  const updatePlace = (index: number, change: Partial<Place>) =>
-    patch({
-      places: prefs.places.map((place, i) =>
-        i === index ? { ...place, ...change } : place,
-      ),
-    });
-  const minHours = prefs.hoursMin ?? 5;
-  const maxHours = prefs.hoursMax ?? 40;
+  const [tried, setTried] = useState(false);
+  const fields = normalizeFields(prefs.occupations);
+  const patch = (change: Partial<Preferences>) =>
+    update((current) => ({
+      ...current,
+      preferences: { ...current.preferences, ...change },
+    }));
 
   return (
     <form
@@ -400,200 +365,37 @@ export function LiveSearch({
       onSubmit={(event) => {
         event.preventDefault();
         setTried(true);
-        if (!prefs.occupations.length) return;
-        void onSave({ preferences: prefs, holidayRegion });
+        if (!fields.length) return;
+        void onSave({ preferences: { ...prefs, occupations: fields } });
       }}
     >
-      {tried && !prefs.occupations.length && (
-        <Notice tone="error" title="Add at least one occupation to continue" />
+      {tried && !fields.length && (
+        <Notice tone="error" title="Choose at least one field to continue" />
       )}
-      <Group label="Occupations" hint="Falcon searches for each one.">
-        <Chips
-          label="Add an occupation"
-          values={prefs.occupations}
-          onChange={(occupations) => patch({ occupations })}
-          placeholder="Add another"
-          emptyPlaceholder="Type an occupation and press Enter"
-        />
-      </Group>
-
-      <Group label="Opportunity types">
-        <div className="sp-toggles">
-          {opportunities.map((kind) => (
-            <button
-              type="button"
-              key={kind}
-              aria-pressed={prefs.opportunities.includes(kind)}
-              onClick={() =>
-                patch({
-                  opportunities: prefs.opportunities.includes(kind)
-                    ? prefs.opportunities.filter((item) => item !== kind)
-                    : [...prefs.opportunities, kind],
-                })
-              }
-            >
-              {kind}
-            </button>
-          ))}
-        </div>
-      </Group>
-      <ul className="sp-list sp-toggles-list">
-        <Toggle
-          title="Only these types"
-          note="Off keeps other types as possible matches."
-          on={prefs.opportunityRequired}
-          onChange={(opportunityRequired) => patch({ opportunityRequired })}
-        />
-      </ul>
-
-      <Section title="Places" note="Pick how you can work in each place.">
-        {prefs.places.length ? (
-          <ul className="sp-list">
-            {prefs.places.map((place, index) => (
-              <li key={place.name} className="sp-place">
-                <span>
-                  <strong>{place.name}</strong>
-                  <small>{place.required ? "Required" : "Preferred"}</small>
-                </span>
-                <span className="sp-place-actions">
-                  <span className="sp-toggles sp-toggles-small">
-                    {modes.map(([mode, label]) => (
-                      <button
-                        type="button"
-                        key={mode}
-                        aria-pressed={place.modes.includes(mode)}
-                        onClick={() =>
-                          updatePlace(index, {
-                            modes: place.modes.includes(mode)
-                              ? place.modes.filter((item) => item !== mode)
-                              : [...place.modes, mode],
-                          })
-                        }
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </span>
-                  <span className="sp-switch-label">Required</span>
-                  <Switch
-                    on={place.required}
-                    label={`Require ${place.name}`}
-                    onChange={(required) => updatePlace(index, { required })}
-                  />
-                  <button
-                    type="button"
-                    className="sp-icon"
-                    aria-label={`Remove ${place.name}`}
-                    onClick={() =>
-                      patch({
-                        places: prefs.places.filter((_, i) => i !== index),
-                      })
-                    }
-                  >
-                    <X size={15} />
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <Empty title="No places yet">Falcon searches all of Germany.</Empty>
-        )}
-        {chosen && (
-          <div className="sp-add-row">
-            <Dropdown
-              appearance="setup"
-              label="Place"
-              value={chosen}
-              options={available}
-              onChange={setNewPlace}
-            />
-            <button
-              type="button"
-              className="sp-ghost sp-compact-action"
-              onClick={() =>
-                patch({
-                  places: [
-                    ...prefs.places,
-                    {
-                      name: chosen,
-                      kind: regions.includes(chosen)
-                        ? "region"
-                        : "municipality",
-                      modes: ["on-site", "hybrid", "remote"],
-                      required: false,
-                    },
-                  ],
-                })
-              }
-            >
-              <Plus size={14} /> Add place
-            </button>
-          </div>
-        )}
-        <p className="sp-legend">
-          Required places filter out postings elsewhere. Preferred places only
-          rank higher.
-        </p>
-      </Section>
-
-      <Section title="Weekly hours">
-        <div className="sp-row">
-          <span>
-            <strong>Between</strong>
-          </span>
-          <span className="sp-range">
-            <Stepper
-              value={minHours}
-              onChange={(value) =>
-                patch({ hoursMin: Math.min(value, maxHours) })
-              }
-              min={1}
-              max={40}
-              unit="hours"
-              label="Minimum hours"
-            />
-            <span>and</span>
-            <Stepper
-              value={maxHours}
-              onChange={(value) =>
-                patch({ hoursMax: Math.max(value, minHours) })
-              }
-              min={1}
-              max={40}
-              unit="hours"
-              label="Maximum hours"
-            />
-          </span>
-        </div>
-        <ul className="sp-list sp-toggles-list">
-          <Toggle
-            title="Only within this range"
-            note="Off keeps postings outside the range as possible matches."
-            on={prefs.hoursRequired}
-            onChange={(hoursRequired) =>
-              patch({
-                hoursRequired,
-                hoursMin: prefs.hoursMin ?? minHours,
-                hoursMax: prefs.hoursMax ?? maxHours,
-              })
-            }
-          />
-        </ul>
-      </Section>
-
       <Group
-        label="Dealbreakers"
-        hint="Falcon filters out postings that ask for any of these."
+        label="Fields of work"
+        hint="Falcon searches for related roles in each field."
       >
-        <Chips
-          label="Add a dealbreaker"
-          values={prefs.dealbreakers}
-          onChange={(dealbreakers) => patch({ dealbreakers })}
-          placeholder="Add another"
-          emptyPlaceholder="Such as shift work"
+        <FieldPicker
+          appearance="setup"
+          values={fields}
+          onChange={(occupations) => patch({ occupations })}
         />
       </Group>
+
+      <OpportunityChoices
+        selected={prefs.opportunities}
+        onChange={(opportunities) => patch({ opportunities })}
+      />
+
+      <PlaceRanking
+        places={prefs.places}
+        onChange={(places) => patch({ places })}
+        pendingPlace={pendingPlace}
+        onChoose={(pendingPlace) =>
+          update((current) => ({ ...current, pendingPlace }))
+        }
+      />
 
       <div className="sp-row">
         <span>
@@ -625,21 +427,6 @@ export function LiveSearch({
           />
         </span>
       </div>
-      <div className="sp-row">
-        <span>
-          <strong>Public holidays</strong>
-          <small>Follow up reminders skip these days.</small>
-        </span>
-        <span className="sp-level sp-level-wide">
-          <Dropdown
-            appearance="setup"
-            label="Holiday region"
-            value={holidayRegion}
-            options={holidays.map(([value, label]) => ({ value, label }))}
-            onChange={setHolidayRegion}
-          />
-        </span>
-      </div>
     </form>
   );
 }
@@ -654,16 +441,20 @@ export function LiveSources({
   run: Run;
   onSave: Save;
 }) {
-  const [sources, setSources] = useState(data.settings.sources);
-  const [token, setToken] = useState("");
+  const [sources, setSources] = useSetupDraft(
+    "sources",
+    data.setupDrafts?.sources ?? data.settings.sources,
+    run,
+  );
+  const [token, setToken] = useSetupSecret("apify", run);
   const [savingToken, setSavingToken] = useState(false);
   const [tried, setTried] = useState(false);
   const hasToken = data.connections.some(({ kind }) => kind === "apify");
   const paidOn = sources.some((source) => source.paid && source.enabled);
   const latest = data.searches[0];
   const update = (id: string, change: Partial<(typeof sources)[number]>) =>
-    setSources(
-      sources.map((source) =>
+    setSources((current) =>
+      current.map((source) =>
         source.id === id ? { ...source, ...change } : source,
       ),
     );
@@ -680,22 +471,23 @@ export function LiveSources({
         </span>
         <Switch
           on={source.enabled}
-          onChange={(enabled) => update(source.id, { enabled })}
+          onChange={(enabled) =>
+            update(source.id, {
+              enabled,
+              budget:
+                enabled && source.paid && source.budget === 0
+                  ? (recommendedSourceBudgets[source.id] ?? 0)
+                  : source.budget,
+            })
+          }
           label={source.label}
         />
         {source.enabled && source.paid && (
-          <div className="sp-budget">
-            <small>Results per run</small>
-            <Stepper
-              value={source.budget}
-              onChange={(budget) => update(source.id, { budget })}
-              min={0}
-              max={500}
-              step={10}
-              unit="results"
-              label="Results"
-            />
-          </div>
+          <SourceBudget
+            id={source.id}
+            value={source.budget}
+            onChange={(budget) => update(source.id, { budget })}
+          />
         )}
       </li>
     );
@@ -730,16 +522,12 @@ export function LiveSources({
         {paidOn && !hasToken && (
           <div className="sp-token-row" data-own-enter>
             <KeyRound size={16} aria-hidden="true" />
-            <input
-              className="sp-input"
-              type="password"
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
+            <CredentialInput
+              label="Apify token"
               placeholder="Apify token"
-              aria-label="Apify token"
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.preventDefault();
-              }}
+              value={token}
+              onChange={setToken}
+              preventEnter
             />
             <button
               type="button"
@@ -774,48 +562,59 @@ export function LiveSources({
 
 /* 9 · Inbox */
 export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
-  const [clientId, setClientId] = useState("");
-  const [secret, setSecret] = useState("");
+  const [clientId, setClientId] = useSetupDraft(
+    "gmailClientId",
+    data.setupDrafts?.gmailClientId ?? "",
+    run,
+  );
+  const [secret, setSecret] = useSetupSecret("gmail", run);
   const [waiting, setWaiting] = useState(false);
   const [failed, setFailed] = useState(false);
   const inboxes = data.connections.filter(({ kind }) => kind === "gmail");
-  const connected = inboxes.length > 0;
+  const connected = inboxes.some((inbox) => !inbox.gmailReconnectReason);
+  const needsReconnect = inboxes.some((inbox) => inbox.gmailReconnectReason);
   const view = waiting
     ? [
         "is-checking",
         "Waiting for Google",
         "Finish the sign in in your browser.",
       ]
-    : connected
-      ? [
-          "is-ready",
-          "Gmail is connected",
-          "Read only. Falcon checks for replies every hour.",
-        ]
-      : failed
+    : failed
+      ? ["is-missing", "Google did not connect the inbox", ""]
+      : connected
         ? [
-            "is-missing",
-            "Google did not connect the inbox",
-            "Check the client ID and secret, then try again.",
+            "is-ready",
+            "Gmail is connected",
+            "Read only. Falcon checks for replies every hour.",
           ]
-        : [
-            "is-idle",
-            "Let Falcon read replies",
-            "Falcon matches receipts, rejections and interview invitations to your applications. It never sends mail.",
-          ];
+        : needsReconnect
+          ? [
+              "is-missing",
+              "Reconnect needed",
+              "Reconnect Gmail to resume checking for replies.",
+            ]
+          : [
+              "is-idle",
+              "Let Falcon read replies",
+              "Falcon matches receipts, rejections and interview invitations to your applications. It never sends mail.",
+            ];
 
-  async function connect() {
+  async function connect(id?: string) {
     setWaiting(true);
     setFailed(false);
-    const ok = await run({
-      type: "gmail-connect",
-      clientId: clientId.trim(),
-      clientSecret: secret.trim(),
-    });
+    const ok = await run(
+      id
+        ? { type: "gmail-reconnect", id }
+        : {
+            type: "gmail-connect",
+            clientId: clientId.trim(),
+            clientSecret: secret.trim(),
+          },
+    );
     setWaiting(false);
     setFailed(!ok);
-    if (ok) {
-      setClientId("");
+    if (ok && !id) {
+      setClientId(() => "");
       setSecret("");
     }
   }
@@ -827,58 +626,111 @@ export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
           <span className="sp-signal-orb">
             {waiting ? (
               <RefreshCw size={20} className="sp-spin" />
+            ) : failed || (!connected && needsReconnect) ? (
+              <X size={20} />
             ) : connected ? (
               <Check size={22} strokeWidth={2.6} />
-            ) : failed ? (
-              <X size={20} />
             ) : (
               <Mail size={21} />
             )}
           </span>
           <strong>{view[1]}</strong>
-          <small>{view[2]}</small>
+          {view[2] && <small>{view[2]}</small>}
         </div>
       </div>
-      {connected ? (
+      {inboxes.length > 0 && (
         <ul className="sp-list">
           {inboxes.map((inbox) => (
             <li key={inbox.id}>
               <span>
                 <strong>{inbox.label}</strong>
-                <small>Read only Gmail</small>
+                <small>
+                  {inbox.gmailReconnectReason
+                    ? "Reconnect needed"
+                    : "Read-only Gmail"}
+                </small>
+                {inbox.gmailReconnectReason && (
+                  <small>{inbox.gmailReconnectReason}</small>
+                )}
               </span>
-              <button
-                type="button"
-                className="sp-ghost sp-compact-action"
-                onClick={() => void run({ type: "disconnect", id: inbox.id })}
-              >
-                Disconnect
-              </button>
+              <div className="sp-language-actions">
+                {inbox.gmailReconnectReason && (
+                  <button
+                    type="button"
+                    className="sp-ghost sp-compact-action"
+                    disabled={waiting}
+                    onClick={() => void connect(inbox.id)}
+                  >
+                    Reconnect
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="sp-ghost sp-compact-action"
+                  disabled={waiting}
+                  onClick={() => void run({ type: "disconnect", id: inbox.id })}
+                >
+                  Disconnect
+                </button>
+              </div>
             </li>
           ))}
         </ul>
-      ) : (
+      )}
+      {!connected && (
         <Section
           title="Google sign in"
-          note="Falcon uses your own Google desktop app for read only access."
+          note="Use a Google Cloud Desktop app to give Falcon read-only access."
         >
+          <div className="sp-gmail-guide">
+            <button
+              type="button"
+              className="sp-ghost sp-compact-action"
+              onClick={() => void run({ type: "open-gmail-personal-setup" })}
+            >
+              Open Personal mode setup{" "}
+              <ExternalLink size={14} aria-hidden="true" />
+            </button>
+            <ol>
+              <li>
+                In <strong>Select Project</strong>, choose your Personal
+                project or <strong>Create a new project</strong>. Confirm{" "}
+                <strong>Desktop app</strong> and enter{" "}
+                <strong>falcon-personal</strong> in <strong>Name</strong>.
+                Review Google’s policy, check the agreement if you accept it,
+                and click <strong>Continue</strong>.
+              </li>
+              <li>
+                Copy the <strong>Client ID</strong> and{" "}
+                <strong>Client secret</strong> before closing the creation
+                dialog. Google shows the full secret there once.
+              </li>
+              <li>
+                Select your new project at the top of Google Cloud. Open{" "}
+                <strong>APIs &amp; Services → Library</strong>, search for{" "}
+                <strong>Gmail API</strong>, and click <strong>Enable</strong>.
+              </li>
+              <li>
+                Paste the two values into the fields below and click{" "}
+                <strong>Connect Gmail</strong>. Sign in with the same Google
+                account you used to create the project.
+              </li>
+            </ol>
+          </div>
           <div className="sp-pair" data-own-enter>
-            <Field label="Client ID">
-              <input
-                className="sp-input"
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                placeholder="…apps.googleusercontent.com"
-              />
-            </Field>
-            <Field label="Client secret">
-              <input
-                className="sp-input"
-                type="password"
-                value={secret}
-                onChange={(event) => setSecret(event.target.value)}
-              />
-            </Field>
+            <CredentialInput
+              label="Client ID"
+              showLabel
+              value={clientId}
+              onChange={(value) => setClientId(() => value)}
+              placeholder="…apps.googleusercontent.com"
+            />
+            <CredentialInput
+              label="Client secret"
+              showLabel
+              value={secret}
+              onChange={setSecret}
+            />
           </div>
           <div className="sp-actions sp-actions-start">
             <button

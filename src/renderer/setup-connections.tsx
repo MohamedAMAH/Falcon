@@ -25,6 +25,7 @@ import {
 } from "./setup-documents";
 import { cvSetupIssue } from "../shared/setup-cv";
 import type { Run } from "./ui";
+import { useSetupDraft } from "./setup-draft";
 
 const providers = {
   codex: { name: "Codex", account: "ChatGPT", login: "codex login" },
@@ -215,6 +216,7 @@ export function ConnectionSetup({
   data: Pick<
     Snapshot,
     | "settings"
+    | "setupDrafts"
     | "providers"
     | "browser"
     | "documents"
@@ -233,7 +235,30 @@ export function ConnectionSetup({
   finishDocuments: (changes: AttachmentChanges) => Promise<void>;
   back: (target?: number) => void;
 }) {
-  const [draft, setDraft] = useState(data.settings);
+  const {
+    provider: savedProvider,
+    models: sortingModels,
+    tailoringModels,
+    applyingModels,
+    inboxModels,
+  } = data.settings;
+  const [providerDraft, setDraft] = useSetupDraft(
+    "provider",
+    data.setupDrafts?.provider ?? {
+      provider: savedProvider,
+      models: sortingModels,
+      tailoringModels,
+      applyingModels,
+      inboxModels,
+    },
+    run,
+  );
+  const [cvDraft, setCvDraft] = useSetupDraft(
+    "cv",
+    data.setupDrafts?.cv ?? {},
+    run,
+  );
+  const draft = { ...data.settings, ...providerDraft };
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [documentBusy, setDocumentBusy] = useState("");
@@ -264,7 +289,9 @@ export function ConnectionSetup({
   const ready = auth === "subscription";
   const models = modelChoices(draft, detection);
   const busy = checking || saving || !!documentBusy;
-  const cvIssue = documents ? cvSetupIssue(data.documents, profile) : "";
+  const cvIssue = documents
+    ? cvSetupIssue(data.documents, profile, cvDraft)
+    : "";
   const blocked = documents
     ? Boolean(cvIssue || documentBusy)
     : !browser && (checking || !ready);
@@ -410,6 +437,8 @@ export function ConnectionSetup({
                 onCvSelected={onCvSelected}
                 busy={saving ? "Saving documents" : documentBusy}
                 setBusy={setDocumentBusy}
+                cvDraft={cvDraft}
+                setCvDraft={setCvDraft}
                 attachmentRows={attachmentChanges.rows}
                 setAttachmentRows={(update) =>
                   editAttachments({

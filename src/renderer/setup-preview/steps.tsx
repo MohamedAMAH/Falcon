@@ -1,18 +1,49 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
   ExternalLink,
   Info,
   KeyRound,
   Mail,
+  MapPin,
   Minus,
   Plus,
   RefreshCw,
   Trash2,
   X,
 } from "lucide-react";
+import {
+  opportunityGroups,
+  opportunityLabel,
+  type Opportunity,
+} from "../../shared/opportunities";
+import {
+  areaCityNames,
+  coveringPreference,
+  nationwidePlace,
+  placeGroups,
+  placeKey,
+  placeLabel,
+  placeOption,
+  stateCityNames,
+} from "../../shared/places";
+import type { Place, WorkMode } from "../../shared/types";
+import { recommendedSourceBudgets } from "../../shared/source-budgets";
 import { Dropdown } from "../dropdown";
+import { FieldPicker } from "../occupation-picker";
+import { PlacePicker } from "./place-picker";
 import { usePreview } from "./PreviewStates";
 
 /* Design preview of setup steps 4 to 10. Values are illustrative and stay in
@@ -112,7 +143,11 @@ export function Notice({
   const Icon = tone === "info" ? Info : AlertTriangle;
   return (
     <div
-      className={`sp-notice is-${tone}`}
+      className={cx(
+        "sp-notice",
+        `is-${tone}`,
+        tone === "error" && !children && !action && "is-compact",
+      )}
       role={tone === "error" ? "alert" : "status"}
     >
       <Icon size={17} aria-hidden="true" />
@@ -221,81 +256,89 @@ export function Stepper({
   );
 }
 
-/* A setting that is on or off, with its explanation beside the switch. */
-export function Toggle({
-  title,
-  note,
-  on,
+export function CredentialInput({
+  label,
+  placeholder,
+  showLabel = false,
+  value,
   onChange,
-  fixed,
+  preventEnter = false,
 }: {
-  title: string;
-  note?: ReactNode;
-  on: boolean;
-  onChange?: (on: boolean) => void;
-  fixed?: boolean;
+  label: string;
+  placeholder?: string;
+  showLabel?: boolean;
+  value: string;
+  onChange: (value: string) => void;
+  preventEnter?: boolean;
 }) {
-  return (
-    <li className={cx("sp-toggle-row", on && "is-on")}>
-      <span>
-        <strong>{title}</strong>
-        {note && <small>{note}</small>}
-      </span>
-      {fixed ? (
-        <span className="sp-fixed">Always on</span>
-      ) : (
-        <Switch on={on} onChange={(next) => onChange?.(next)} label={title} />
-      )}
-    </li>
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+  const action = `${visible ? "Hide" : "Show"} ${label}`;
+  const field = (
+    <div className="sp-credential-input">
+      <input
+        id={id}
+        className="sp-input"
+        type={visible ? "text" : "password"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        aria-label={showLabel ? undefined : label}
+        autoComplete="off"
+        spellCheck={false}
+        onKeyDown={(event) => {
+          if (preventEnter && event.key === "Enter") event.preventDefault();
+        }}
+      />
+      <button
+        type="button"
+        className="sp-icon sp-credential-visibility"
+        aria-label={action}
+        title={action}
+        onClick={() => setVisible((current) => !current)}
+      >
+        {visible ? (
+          <EyeOff size={17} aria-hidden="true" />
+        ) : (
+          <Eye size={17} aria-hidden="true" />
+        )}
+      </button>
+    </div>
   );
+  return showLabel ? (
+    <div className="sp-field">
+      <label className="sp-field-label" htmlFor={id}>
+        {label}
+      </label>
+      {field}
+    </div>
+  ) : field;
 }
 
-export function Chips({
-  values,
+export function SourceBudget({
+  id,
+  value,
   onChange,
-  placeholder,
-  emptyPlaceholder,
-  label,
 }: {
-  values: string[];
-  onChange: (values: string[]) => void;
-  placeholder: string;
-  emptyPlaceholder?: string;
-  label: string;
+  id: string;
+  value: number;
+  onChange: (value: number) => void;
 }) {
-  const [draft, setDraft] = useState("");
+  const recommended = recommendedSourceBudgets[id];
   return (
-    <div
-      className={cx("sp-chips", !values.length && "is-empty")}
-      data-own-enter
-    >
-      {values.map((value) => (
-        <span key={value} className="sp-chip">
-          {value}
-          <button
-            type="button"
-            aria-label={`Remove ${value}`}
-            onClick={() => onChange(values.filter((item) => item !== value))}
-          >
-            <X size={13} />
-          </button>
-        </span>
-      ))}
-      <input
-        value={draft}
-        placeholder={
-          values.length ? placeholder : (emptyPlaceholder ?? placeholder)
-        }
-        aria-label={label}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && draft.trim()) {
-            event.preventDefault();
-            if (!values.includes(draft.trim()))
-              onChange([...values, draft.trim()]);
-            setDraft("");
-          }
-        }}
+    <div className="sp-budget">
+      <div className="sp-budget-copy">
+        <small>Results per run</small>
+        {recommended && <small>{recommended} recommended to start</small>}
+      </div>
+      <Stepper
+        value={value}
+        onChange={onChange}
+        min={0}
+        max={500}
+        step={10}
+        unit="results"
+        label="Results"
       />
     </div>
   );
@@ -348,14 +391,17 @@ export function CvLanguage({
   );
 }
 
+export const workingStudentPayTitle = "Working student / part-time roles";
+export const fullTimePayTitle = "Full-time roles";
+export const startDateOptions = ["Immediately", "Start later"] as const;
+export const weekUnit = (weeks: number) => (weeks === 1 ? "week" : "weeks");
+
 function Answers() {
   const [cvLanguage, setCvLanguage] =
     useState<(typeof cvLanguages)[number]["value"]>("posting");
-  const [start, setStart] = useState<"Immediately" | "Weeks after an offer">(
-    "Immediately",
-  );
+  const [start, setStart] =
+    useState<(typeof startDateOptions)[number]>("Immediately");
   const [weeks, setWeeks] = useState(4);
-  const [hours, setHours] = useState(20);
   const [salary, setSalary] = useState(55000);
   const [hourly, setHourly] = useState(16);
   const [extra, setExtra] = useState([
@@ -371,91 +417,65 @@ function Answers() {
           <small>
             {start === "Immediately"
               ? "Available right away"
-              : `${weeks} weeks after an offer`}
+              : `Available in ${weeks} ${weekUnit(weeks)}`}
           </small>
         </span>
         <Segments
           label="Start date"
           value={start}
-          options={["Immediately", "Weeks after an offer"] as const}
+          options={startDateOptions}
           onChange={setStart}
         />
       </div>
       {start !== "Immediately" && (
         <div className="sp-row sp-row-sub">
           <span>
-            <strong>Weeks until you can start</strong>
+            <strong>Time until you can start</strong>
           </span>
           <Stepper
             value={weeks}
             onChange={setWeeks}
             min={1}
             max={26}
-            unit="weeks"
+            unit={weekUnit(weeks)}
             label="Weeks"
           />
         </div>
       )}
-      <div className="sp-row">
-        <span>
-          <strong>Weekly hours</strong>
-          <small>For student and part time roles</small>
-        </span>
-        <Stepper
-          value={hours}
-          onChange={setHours}
-          min={5}
-          max={40}
-          unit="hours"
-          label="Hours"
-        />
-      </div>
-      <div className="sp-row">
-        <span>
-          <strong>Yearly salary</strong>
-          <small>Used for full time roles</small>
-        </span>
-        <Stepper
-          value={salary}
-          onChange={setSalary}
-          min={30000}
-          max={120000}
-          step={1000}
-          unit="€"
-          label="Salary"
-        />
-      </div>
-      <div className="sp-row">
-        <span>
-          <strong>Hourly rate</strong>
-          <small>Used for Werkstudent roles</small>
-        </span>
-        <Stepper
-          value={hourly}
-          onChange={setHourly}
-          min={12}
-          max={40}
-          unit="€ per hour"
-          label="Rate"
-        />
-      </div>
-      <div className="sp-pair">
-        <Field label="Enrollment" hint="For student roles that ask.">
-          <input
-            className="sp-input"
-            defaultValue="Enrolled, M.Sc. Data Science, TU Dortmund"
+      <Section title={workingStudentPayTitle}>
+        <div className="sp-row">
+          <span>
+            <strong>Hourly rate</strong>
+            <small>Gross hourly pay in euros.</small>
+          </span>
+          <Stepper
+            value={hourly}
+            onChange={setHourly}
+            min={12}
+            max={40}
+            step={1}
+            unit="€ per hour"
+            label="Hourly rate"
           />
-        </Field>
-        <Field
-          label="Work authorization"
-          hint="For forms that ask about your permit."
-        >
-          <input
-            className="sp-input"
-            defaultValue="Residence permit, work allowed in Germany"
+        </div>
+      </Section>
+      <Section title={fullTimePayTitle}>
+        <div className="sp-row">
+          <span>
+            <strong>Yearly salary</strong>
+            <small>Gross annual pay in euros.</small>
+          </span>
+          <Stepper
+            value={salary}
+            onChange={setSalary}
+            min={30000}
+            max={120000}
+            step={1000}
+            unit="€"
+            label="Yearly salary"
           />
-        </Field>
-      </div>
+        </div>
+      </Section>
       <Section
         title="More answers"
         note="Anything else forms often ask. Falcon matches them by meaning."
@@ -517,254 +537,379 @@ function Answers() {
 }
 
 /* 8 · Search */
-const KINDS = [
-  "Vollzeit",
-  "Werkstudent",
-  "Praktikum",
-  "Abschlussarbeit",
-  "Teilzeit",
-] as const;
-const MODES = ["On site", "Hybrid", "Remote"] as const;
-const PLACES = [
-  "Dortmund",
-  "Bochum",
-  "Essen",
-  "Düsseldorf",
-  "Köln",
-  "Münster",
-  "Ruhrgebiet",
-  "Nordrhein-Westfalen",
-  "Deutschland",
+const workModes: [WorkMode, string][] = [
+  ["on-site", "On site"],
+  ["hybrid", "Hybrid"],
+  ["remote", "Remote"],
 ];
-const EXCLUDED = [
-  "Project or product management",
-  "Consulting",
-  "SAP functional roles",
-  "PLC programming",
-  "Chip design and verification",
-  "PhD positions",
-  "Research jobs outside TU Dortmund",
-  "Apprenticeships and dual studies",
-  "Work rights outside the EU",
-];
+const ordinal = (n: number) =>
+  n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`;
+const nationwideKey = placeKey(nationwidePlace);
+const placeSwapAnimation = "place-rank-swap";
 
-function Search() {
-  const { state, set } = usePreview();
-  const [kinds, setKinds] = useState<string[]>(["Vollzeit", "Werkstudent"]);
-  const [onlyKinds, setOnlyKinds] = useState(true);
-  const [places, setPlaces] = useState([
-    {
-      name: "Dortmund",
-      modes: ["On site", "Hybrid", "Remote"],
-      required: false,
-    },
-    { name: "Deutschland", modes: ["Remote"], required: false },
-  ]);
-  const [newPlace, setNewPlace] = useState("Essen");
-  const [minHours, setMinHours] = useState(15);
-  const [maxHours, setMaxHours] = useState(40);
-  const [onlyHours, setOnlyHours] = useState(false);
-  const [dealbreakers, setDealbreakers] = useState([
-    "Shift work",
-    "Driving licence required",
-  ]);
-  const [german, setGerman] = useState("c1");
-  const [senior, setSenior] = useState(true);
-  const [years, setYears] = useState(2);
-  const [excluded, setExcluded] = useState(EXCLUDED);
-  const [searchEvery, setSearchEvery] = useState("60");
-  const available = PLACES.filter(
-    (place) => !places.some((item) => item.name === place),
-  );
+function coverageHint(place: Place, higherChoices: readonly Place[]) {
+  const coveredBy = coveringPreference(place, higherChoices);
+  if (coveredBy) return `Already covered by ${placeLabel(coveredBy)} above.`;
+  if (
+    placeKey(place) !== nationwideKey &&
+    higherChoices.some((choice) => placeKey(choice) === nationwideKey)
+  ) {
+    return "Inside Deutschland above. Work modes differ.";
+  }
+}
+
+/* Places in order of preference: the list order is the ranking. */
+export function PlaceRanking({
+  places,
+  onChange,
+  pendingPlace,
+  onChoose,
+}: {
+  places: Place[];
+  onChange: (places: Place[]) => void;
+  pendingPlace?: string;
+  onChoose?: (key: string | undefined) => void;
+}) {
+  const [localDraft, setDraft] = useState<string>();
+  const [expandedPlace, setExpandedPlace] = useState<string>();
+  const listId = useId();
+  const ranking = useRef<HTMLOListElement>(null);
+  const swapPositions = useRef<{ row: HTMLElement; top: number }[]>([]);
+  const added = new Set(places.map(placeKey));
+  const hasRankedArea = places.some((place) => areaCityNames(place).length > 0);
+  const draft = onChoose ? pendingPlace : localDraft;
+  const chosen = draft && !added.has(draft) ? placeOption(draft) : undefined;
+  const proposedPlace: Place | undefined = chosen && {
+    name: chosen.name,
+    kind: chosen.kind,
+    state: chosen.state,
+    modes: workModes.map(([mode]) => mode),
+  };
+  const proposedCoverage = proposedPlace && coverageHint(proposedPlace, places);
+  const choose = onChoose ?? setDraft;
+  const hasAvailablePlaces =
+    !added.has(nationwideKey) ||
+    placeGroups.some(({ options }) =>
+      options.some((option) => !added.has(placeKey(option))),
+    );
+  const update = (index: number, change: Partial<Place>) =>
+    onChange(
+      places.map((place, i) => (i === index ? { ...place, ...change } : place)),
+    );
+  const move = (index: number, by: -1 | 1) => {
+    const target = index + by;
+    if (!places[target]) return;
+    const rows = ranking.current?.children;
+    if (rows && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      swapPositions.current = [rows[index], rows[target]]
+        .filter((row): row is HTMLElement => row instanceof HTMLElement)
+        .map((row) => ({ row, top: row.getBoundingClientRect().top }));
+    }
+    const next = [...places];
+    [next[index], next[target]] = [next[target], next[index]];
+    onChange(next);
+  };
+
+  useLayoutEffect(() => {
+    const positions = swapPositions.current;
+    swapPositions.current = [];
+    for (const { row, top } of positions) {
+      for (const animation of row.getAnimations()) {
+        if (animation.id === placeSwapAnimation) animation.cancel();
+      }
+      const distance = top - row.getBoundingClientRect().top;
+      if (Math.abs(distance) < 0.5) continue;
+      row.animate(
+        [{ transform: `translateY(${distance}px)` }, { transform: "none" }],
+        {
+          id: placeSwapAnimation,
+          duration: 270,
+          easing: "cubic-bezier(.2,.75,.25,1)",
+        },
+      );
+    }
+  }, [places]);
 
   return (
-    <div className="sp-stack">
-      <Group label="Occupations" hint="Falcon searches for each one.">
-        <Chips
-          label="Add an occupation"
-          values={state.occupations}
-          onChange={(occupations) => set({ occupations })}
-          placeholder="Add another"
-          emptyPlaceholder="Type an occupation and press Enter"
-        />
-      </Group>
-
-      <Group label="Opportunity types">
-        <div className="sp-toggles">
-          {KINDS.map((kind) => (
-            <button
-              type="button"
-              key={kind}
-              aria-pressed={kinds.includes(kind)}
-              onClick={() =>
-                setKinds(
-                  kinds.includes(kind)
-                    ? kinds.filter((item) => item !== kind)
-                    : [...kinds, kind],
-                )
-              }
+    <Section
+      title="Where you want to work"
+      note="Put smaller places above any area that covers them."
+    >
+      <ol ref={ranking} className="sp-list sp-ranking">
+        {places.map((place, index) => {
+          const key = placeKey(place);
+          const hint =
+            key === nationwideKey && index > 0
+              ? "Nationwide fallback"
+              : placeOption(key)?.hint;
+          const coverage = coverageHint(place, places.slice(0, index));
+          const areaCities = areaCityNames(place);
+          const cities = areaCities.length ? areaCities : stateCityNames(place);
+          const count = areaCities.length
+            ? `${cities.length} cities and towns`
+            : `${cities.length} cities`;
+          const expanded = expandedPlace === key;
+          const cityListId = `${listId}-${index}`;
+          return (
+            <li
+              key={key}
+              className={cx(
+                "sp-place sp-ranked",
+                index === 0 && "is-first",
+                expanded && "has-open-cities",
+              )}
             >
-              {kind}
-            </button>
-          ))}
-        </div>
-      </Group>
-      <ul className="sp-list sp-toggles-list">
-        <Toggle
-          title="Only these types"
-          note="Off keeps other types as possible matches."
-          on={onlyKinds}
-          onChange={setOnlyKinds}
-        />
-      </ul>
-
-      <Section title="Places" note="Pick how you can work in each place.">
-        {places.length ? (
-          <ul className="sp-list">
-            {places.map((place, index) => (
-              <li key={place.name} className="sp-place">
-                <span>
-                  <strong>{place.name}</strong>
-                  <small>{place.required ? "Required" : "Preferred"}</small>
-                </span>
-                <span className="sp-place-actions">
-                  <span className="sp-toggles sp-toggles-small">
-                    {MODES.map((mode) => (
+              <span className="sp-rank" aria-hidden>
+                {index + 1}
+              </span>
+              <span className="sp-place-name">
+                <strong>
+                  {hint && place.kind === "municipality"
+                    ? place.name
+                    : placeLabel(place)}
+                </strong>
+                <small className="sp-ranked-detail">
+                  {ordinal(index + 1)} choice
+                  {cities.length > 1 ? (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        className="sp-ranked-city-toggle"
+                        aria-label={`${count} in ${placeLabel(place)}`}
+                        aria-expanded={expanded}
+                        aria-controls={expanded ? cityListId : undefined}
+                        onClick={() =>
+                          setExpandedPlace(expanded ? undefined : key)
+                        }
+                      >
+                        {count}
+                        <ChevronDown size={13} aria-hidden="true" />
+                      </button>
+                    </>
+                  ) : !cities.length && hint && ` · ${hint}`}
+                </small>
+                {coverage && (
+                  <span className="sp-place-coverage">
+                    <Info size={13} aria-hidden="true" />
+                    {coverage}
+                  </span>
+                )}
+              </span>
+              <span className="sp-place-actions">
+                <span
+                  className="sp-toggles sp-toggles-small"
+                  role="group"
+                  aria-label={`How you can work in ${placeLabel(place)}`}
+                >
+                  {workModes.map(([mode, label]) => {
+                    const on = place.modes.includes(mode);
+                    return (
                       <button
                         type="button"
                         key={mode}
-                        aria-pressed={place.modes.includes(mode)}
+                        aria-pressed={on}
+                        disabled={on && place.modes.length === 1}
                         onClick={() =>
-                          setPlaces(
-                            places.map((item, i) =>
-                              i === index
-                                ? {
-                                    ...item,
-                                    modes: item.modes.includes(mode)
-                                      ? item.modes.filter((m) => m !== mode)
-                                      : [...item.modes, mode],
-                                  }
-                                : item,
-                            ),
-                          )
+                          update(index, {
+                            modes: on
+                              ? place.modes.filter((item) => item !== mode)
+                              : [...place.modes, mode],
+                          })
                         }
                       >
-                        {mode}
+                        {label}
                       </button>
-                    ))}
-                  </span>
-                  <span className="sp-switch-label">Required</span>
-                  <Switch
-                    on={place.required}
-                    label={`Require ${place.name}`}
-                    onChange={(required) =>
-                      setPlaces(
-                        places.map((item, i) =>
-                          i === index ? { ...item, required } : item,
-                        ),
-                      )
-                    }
-                  />
+                    );
+                  })}
+                </span>
+                <span className="sp-icon-toggles">
                   <button
                     type="button"
                     className="sp-icon"
-                    aria-label={`Remove ${place.name}`}
-                    onClick={() =>
-                      setPlaces(places.filter((_, i) => i !== index))
-                    }
+                    aria-label={`Move ${placeLabel(place)} up`}
+                    disabled={index === 0}
+                    onClick={() => move(index, -1)}
+                  >
+                    <ChevronUp size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="sp-icon"
+                    aria-label={`Move ${placeLabel(place)} down`}
+                    disabled={index === places.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    <ChevronDown size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className="sp-icon"
+                    aria-label={`Remove ${placeLabel(place)}`}
+                    onClick={() => {
+                      if (expanded) setExpandedPlace(undefined);
+                      onChange(places.filter((_, i) => i !== index));
+                    }}
                   >
                     <X size={15} />
                   </button>
                 </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <Empty title="No places yet">Falcon searches all of Germany.</Empty>
-        )}
-        {available.length > 0 && (
-          <div className="sp-add-row">
-            <Dropdown
-              appearance="setup"
-              label="Place"
-              value={available.includes(newPlace) ? newPlace : available[0]}
-              options={available}
-              onChange={setNewPlace}
-            />
-            <button
-              type="button"
-              className="sp-ghost sp-compact-action"
-              onClick={() => {
-                const name = available.includes(newPlace)
-                  ? newPlace
-                  : available[0];
-                setPlaces([
-                  ...places,
-                  {
-                    name,
-                    modes: ["On site", "Hybrid", "Remote"],
-                    required: false,
-                  },
-                ]);
-              }}
-            >
-              <Plus size={14} /> Add place
-            </button>
-          </div>
-        )}
-        <p className="sp-legend">
-          Required places filter out postings elsewhere. Preferred places only
-          rank higher.
+              </span>
+              {expanded && (
+                <p id={cityListId} className="sp-ranked-cities">
+                  {cities.join(", ")}
+                </p>
+              )}
+            </li>
+          );
+        })}
+        <li className="sp-place sp-ranked">
+          <span className="sp-rank" aria-hidden>
+            <MapPin size={14} />
+          </span>
+          <span className="sp-place-name">
+            <strong>Other</strong>
+            <small>
+              {places.length ? "Everywhere else in Germany" : "All of Germany"}
+            </small>
+          </span>
+        </li>
+      </ol>
+      {hasRankedArea && (
+        <p className="sp-area-credit">
+          Area boundaries © BKG (2026), dl-de/by-2-0 (data adapted). Cities from Destatis.
         </p>
-      </Section>
-
-      <Section title="Weekly hours">
-        <div className="sp-row">
-          <span>
-            <strong>Between</strong>
-          </span>
-          <span className="sp-range">
-            <Stepper
-              value={minHours}
-              onChange={(value) => setMinHours(Math.min(value, maxHours))}
-              min={5}
-              max={40}
-              unit="hours"
-              label="Minimum hours"
-            />
-            <span>and</span>
-            <Stepper
-              value={maxHours}
-              onChange={(value) => setMaxHours(Math.max(value, minHours))}
-              min={5}
-              max={40}
-              unit="hours"
-              label="Maximum hours"
-            />
-          </span>
-        </div>
-        <ul className="sp-list sp-toggles-list">
-          <Toggle
-            title="Only within this range"
-            note="Off keeps postings outside the range as possible matches."
-            on={onlyHours}
-            onChange={setOnlyHours}
+      )}
+      {hasAvailablePlaces && (
+        <div className="sp-add-row">
+          <PlacePicker
+            nationwide={nationwidePlace}
+            groups={placeGroups}
+            added={added}
+            selected={chosen}
+            onChange={(option) => choose(placeKey(option))}
           />
-        </ul>
-      </Section>
+          <button
+            type="button"
+            className="sp-ghost sp-compact-action"
+            disabled={!proposedPlace}
+            onClick={() => {
+              if (!proposedPlace) return;
+              onChange([...places, proposedPlace]);
+              choose(undefined);
+            }}
+          >
+            <Plus size={14} /> Add as {ordinal(places.length + 1)} choice
+          </button>
+        </div>
+      )}
+      {proposedCoverage && (
+        <p className="sp-place-coverage" role="status">
+          <Info size={13} aria-hidden="true" />
+          {proposedCoverage}
+        </p>
+      )}
+    </Section>
+  );
+}
 
+export function OpportunityChoices({
+  selected,
+  onChange,
+}: {
+  selected: Opportunity[];
+  onChange: (selected: Opportunity[]) => void;
+}) {
+  return (
+    <Group label="Preferred opportunity types">
+      <div className="sp-type-groups">
+        {opportunityGroups.map((group) => (
+          <div
+            key={group.label}
+            role="group"
+            aria-label={group.label}
+            className="sp-field"
+          >
+            <small>{group.label}</small>
+            <div className="sp-toggles">
+              {group.types.map((type) => (
+                <button
+                  key={type}
+                  type="button"
+                  aria-pressed={selected.includes(type)}
+                  onClick={() =>
+                    onChange(
+                      selected.includes(type)
+                        ? selected.filter((item) => item !== type)
+                        : [...selected, type],
+                    )
+                  }
+                >
+                  {opportunityLabel(type)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Group>
+  );
+}
+
+function Search() {
+  const { state, set } = usePreview();
+  const [kinds, setKinds] = useState<Opportunity[]>([
+    "Vollzeit",
+    "Werkstudent",
+  ]);
+  const [places, setPlaces] = useState<Place[]>([
+    {
+      name: "Dortmund",
+      kind: "municipality",
+      modes: ["on-site", "hybrid", "remote"],
+    },
+    {
+      name: "Ruhrgebiet",
+      kind: "region",
+      modes: ["on-site", "hybrid", "remote"],
+    },
+    {
+      name: "Düsseldorf",
+      kind: "municipality",
+      modes: ["hybrid", "remote"],
+    },
+    {
+      name: "Köln",
+      kind: "municipality",
+      modes: ["hybrid", "remote"],
+    },
+    {
+      name: "Deutschland",
+      kind: "region",
+      modes: ["remote"],
+    },
+  ]);
+  const [german, setGerman] = useState("c1");
+  const [senior, setSenior] = useState(true);
+  const [years, setYears] = useState(2);
+  const [searchEvery, setSearchEvery] = useState("60");
+
+  return (
+    <div className="sp-stack">
       <Group
-        label="Dealbreakers"
-        hint="Falcon filters out postings that ask for any of these."
+        label="Fields of work"
+        hint="Falcon searches for related roles in each field."
       >
-        <Chips
-          label="Add a dealbreaker"
-          values={dealbreakers}
-          onChange={setDealbreakers}
-          placeholder="Add another"
-          emptyPlaceholder="Such as shift work"
+        <FieldPicker
+          appearance="setup"
+          values={state.occupations}
+          onChange={(occupations) => set({ occupations })}
         />
       </Group>
+
+      <OpportunityChoices selected={kinds} onChange={setKinds} />
+
+      <PlaceRanking places={places} onChange={setPlaces} />
 
       <Section
         title="How Falcon sorts"
@@ -813,14 +958,6 @@ function Search() {
             />
           </span>
         </div>
-        <Group label="Never show">
-          <Chips
-            label="Add an exclusion"
-            values={excluded}
-            onChange={setExcluded}
-            placeholder="Add another"
-          />
-        </Group>
       </Section>
 
       <div className="sp-row">
@@ -874,19 +1011,12 @@ function Sources() {
           onChange={(on) => update(index, { on })}
           label={source.name}
         />
-        {source.on && source.paid && state.apifyToken && (
-          <div className="sp-budget">
-            <small>Results per run</small>
-            <Stepper
-              value={source.budget}
-              onChange={(budget) => update(index, { budget })}
-              min={10}
-              max={500}
-              step={10}
-              unit="results"
-              label="Results"
-            />
-          </div>
+        {source.on && source.paid && (
+          <SourceBudget
+            id={source.id}
+            value={source.budget}
+            onChange={(budget) => update(index, { budget })}
+          />
         )}
       </li>
     );
@@ -917,13 +1047,11 @@ function Sources() {
             }}
           >
             <KeyRound size={16} aria-hidden="true" />
-            <input
-              className="sp-input"
-              type="password"
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
+            <CredentialInput
+              label="Apify token"
               placeholder="Apify token"
-              aria-label="Apify token"
+              value={token}
+              onChange={setToken}
             />
             <button className="sp-primary sp-small" disabled={!token.trim()}>
               Save token
@@ -941,17 +1069,6 @@ function Sources() {
 }
 
 /* 10 · Inbox */
-const REGIONS = [
-  ["NW", "Nordrhein-Westfalen"],
-  ["BY", "Bayern"],
-  ["BW", "Baden-Württemberg"],
-  ["BE", "Berlin"],
-  ["HH", "Hamburg"],
-  ["HE", "Hessen"],
-  ["NI", "Niedersachsen"],
-  ["SN", "Sachsen"],
-] as const;
-
 function Inbox() {
   const { state, set } = usePreview();
   const later = useLater();
@@ -959,7 +1076,6 @@ function Inbox() {
   const [secret, setSecret] = useState("");
   const [remind, setRemind] = useState(true);
   const [days, setDays] = useState(5);
-  const [region, setRegion] = useState("NW");
   const ready = state.googleClient || (clientId.trim() && secret.trim());
   function connect() {
     set({ gmail: "waiting" });
@@ -1026,22 +1142,19 @@ function Inbox() {
             </p>
           ) : (
             <div className="sp-pair">
-              <Field label="Client ID">
-                <input
-                  className="sp-input"
-                  value={clientId}
-                  onChange={(event) => setClientId(event.target.value)}
-                  placeholder="…apps.googleusercontent.com"
-                />
-              </Field>
-              <Field label="Client secret">
-                <input
-                  className="sp-input"
-                  type="password"
-                  value={secret}
-                  onChange={(event) => setSecret(event.target.value)}
-                />
-              </Field>
+              <CredentialInput
+                label="Client ID"
+                showLabel
+                value={clientId}
+                onChange={setClientId}
+                placeholder="…apps.googleusercontent.com"
+              />
+              <CredentialInput
+                label="Client secret"
+                showLabel
+                value={secret}
+                onChange={setSecret}
+              />
             </div>
           )}
           <div className="sp-actions sp-actions-start">
@@ -1092,21 +1205,6 @@ function Inbox() {
               on={remind}
               onChange={setRemind}
               label="Follow up reminders"
-            />
-          </span>
-        </div>
-        <div className="sp-row">
-          <span>
-            <strong>Public holidays</strong>
-            <small>Skipped when counting working days.</small>
-          </span>
-          <span className="sp-level sp-level-wide">
-            <Dropdown
-              appearance="setup"
-              label="Holiday region"
-              value={region}
-              options={REGIONS.map(([value, label]) => ({ value, label }))}
-              onChange={setRegion}
             />
           </span>
         </div>

@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { recommendedSourceBudgets } from "../../shared/source-budgets";
 
 /* Preview only. Switches that stand in for what the desktop process would
    detect, so every state of the setup can be seen without wiring. */
@@ -13,6 +14,7 @@ import { RotateCcw, SlidersHorizontal, X } from "lucide-react";
 export const FIRST_PREVIEW_STEP = 4;
 export type Gmail = "none" | "waiting" | "connected" | "failed";
 export interface Source {
+  id: string;
   name: string;
   note: string;
   on: boolean;
@@ -29,13 +31,14 @@ export interface PreviewState {
   gmail: Gmail;
 }
 
-export const OCCUPATIONS = [
-  "Softwareentwickler",
-  "Data Engineer",
-  "Machine Learning Engineer",
+const FIELDS = [
+  "software-engineering",
+  "data-and-analytics",
+  "ai-and-perception",
 ];
 const SOURCES: Source[] = [
   {
+    id: "arbeitnow",
     name: "Arbeitnow",
     note: "Free · public job board",
     on: true,
@@ -43,6 +46,7 @@ const SOURCES: Source[] = [
     budget: 0,
   },
   {
+    id: "ba",
     name: "Bundesagentur für Arbeit",
     note: "Free · federal job search",
     on: true,
@@ -50,30 +54,41 @@ const SOURCES: Source[] = [
     budget: 0,
   },
   {
+    id: "xing",
+    name: "XING",
+    note: "Free · public job board",
+    on: true,
+    paid: false,
+    budget: 0,
+  },
+  {
+    id: "linkedin",
     name: "LinkedIn",
     note: "Through Apify · paid per result",
     on: false,
     paid: true,
-    budget: 50,
+    budget: recommendedSourceBudgets.linkedin ?? 0,
   },
   {
+    id: "indeed",
     name: "Indeed",
     note: "Through Apify · paid per result",
     on: false,
     paid: true,
-    budget: 50,
+    budget: recommendedSourceBudgets.indeed ?? 0,
   },
   {
+    id: "stepstone",
     name: "StepStone",
     note: "Through Apify · paid per result",
     on: false,
     paid: true,
-    budget: 50,
+    budget: recommendedSourceBudgets.stepstone ?? 0,
   },
 ];
 
 export const initialState: PreviewState = {
-  occupations: OCCUPATIONS,
+  occupations: FIELDS,
   sources: SOURCES,
   apifyToken: false,
   secretStore: true,
@@ -102,7 +117,7 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
 export function blocked(step: number, state: PreviewState): string | null {
   const name = PREVIEW_STEPS[step - FIRST_PREVIEW_STEP];
   if (name === "Search" && !state.occupations.length)
-    return "Add at least one occupation before continuing.";
+    return "Choose at least one field before continuing.";
   if (name === "Sources" && !state.sources.some((source) => source.on))
     return "Turn on at least one source before continuing.";
   return null;
@@ -210,14 +225,14 @@ export function StatesPanel({
             <section>
               <h2>Search and sources</h2>
               <Choice
-                label="Occupations"
+                label="Fields of work"
                 value={state.occupations.length > 0}
                 options={[
                   [true, "Filled"],
                   [false, "Empty"],
                 ]}
                 onChange={(filled) =>
-                  set({ occupations: filled ? OCCUPATIONS : [] })
+                  set({ occupations: filled ? FIELDS : [] })
                 }
               />
               <Choice

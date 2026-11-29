@@ -45,7 +45,11 @@ declare global {
       }): Promise<
         Pick<
           Snapshot,
-          "settings" | "documents" | "stagedAttachments" | "attachmentChanges"
+          | "settings"
+          | "setupDrafts"
+          | "documents"
+          | "stagedAttachments"
+          | "attachmentChanges"
         >
       >;
       run(
@@ -56,6 +60,7 @@ declare global {
               | "provider-install"
               | "browser-download"
               | "settings"
+              | "setup-draft"
               | "import"
               | "stage-attachment"
               | "open-staged-attachment"
@@ -95,10 +100,11 @@ interface ConnectedSetup {
 export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
   const { state } = usePreview();
   const [previewStep, setStep] = useState(0);
-  const step =
-    connected && previewStep !== DONE
-      ? connected.data.settings.step + 1
-      : previewStep;
+  const step = connected
+    ? connected.data.setupDrafts?.ready
+      ? DONE
+      : connected.data.settings.step + 1
+    : previewStep;
   const [leaving, setLeaving] = useState(false);
   const [saving, setSaving] = useState(false);
   const content = useRef<HTMLDivElement>(null);
@@ -106,6 +112,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
   const moving = useRef(false);
   const mounted = useRef(false);
   const [settings, setSettings] = useState(defaultSettings);
+  const [setupDrafts, setSetupDrafts] = useState<Snapshot["setupDrafts"]>();
   const [providers, setProviders] = useState<Snapshot["providers"]>({});
   const [browser, setBrowser] = useState<Snapshot["browser"]>(null);
   const [documents, setDocuments] = useState<Snapshot["documents"]>([]);
@@ -126,6 +133,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
     });
     if (snapshot) {
       setSettings(snapshot.settings);
+      setSetupDrafts(snapshot.setupDrafts);
       setDocuments(snapshot.documents);
       setStagedAttachments(snapshot.stagedAttachments);
       setAttachmentChanges(snapshot.attachmentChanges);
@@ -164,6 +172,8 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
           case "open-staged-attachment":
             await device.run(command);
             return true;
+          case "setup-draft":
+            return (await device.run(command)) !== false;
           case "settings":
           case "import":
           case "stage-attachment":
@@ -214,17 +224,12 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
       }
       moving.current = true;
       try {
-        if (
-          !moveInSetup ||
-          next === DONE ||
-          (step === DONE && next === COUNT)
-        ) {
-          const position = moveInSetup && next === COUNT ? 0 : next;
+        if (!moveInSetup) {
           await animateNavigation(
-            () => setStep(position),
+            () => setStep(next),
             next > step ? "forward" : "back",
           );
-        } else if (await moveInSetup(next)) setStep(0);
+        } else await moveInSetup(next);
       } finally {
         moving.current = false;
       }
@@ -305,6 +310,7 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
         headerAction={statesPanel}
         data={{
           settings: { ...settings, step: step - 1 },
+          setupDrafts,
           providers,
           browser,
           documents,
@@ -419,7 +425,8 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
               browser={connected ? connected.data.browser : browser}
               settings={connected?.data.settings}
               gmailConnected={connected?.data.connections.some(
-                ({ kind }) => kind === "gmail",
+                ({ kind, gmailReconnectReason }) =>
+                  kind === "gmail" && !gmailReconnectReason,
               )}
               onReview={() => void go(COUNT)}
               onFinish={() =>
@@ -451,13 +458,15 @@ export function SetupPreview({ connected }: { connected?: ConnectedSetup }) {
                   <>
                     {step === 4 && (
                       <LiveAnswers
-                        settings={connected.data.settings}
+                        data={connected.data}
+                        run={connected.run}
                         onSave={saveSettings}
                       />
                     )}
                     {step === 5 && (
                       <LiveSearch
-                        settings={connected.data.settings}
+                        data={connected.data}
+                        run={connected.run}
                         onSave={saveSettings}
                       />
                     )}

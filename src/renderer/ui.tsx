@@ -30,11 +30,6 @@ export const stamp = (value: string) =>
     dateStyle: "long",
     timeStyle: "short",
   }).format(new Date(value));
-export const lines = (value: string) =>
-  value
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
 export const numeric = (value: string) => (value === "" ? null : Number(value));
 export const languageName = { en: "English", de: "German" };
 export const FieldContext = createContext<{

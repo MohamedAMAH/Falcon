@@ -22,14 +22,16 @@ import type {
   Settings,
   WorkMode,
 } from "../shared/types";
-import { occupations, opportunities, places } from "../main/defaults";
+import { places } from "../main/defaults";
+import { placeKey, placeLabel } from "../shared/places";
+import { opportunityGroups, opportunityLabel } from "../shared/opportunities";
 import { Dropdown } from "./dropdown";
+import { FieldPicker } from "./occupation-picker";
 import { modelChoices, selectedModels } from "./model-choices";
 import {
   date,
   Field,
   languageName,
-  lines,
   numeric,
   Panel,
   type ScreenProps,
@@ -172,6 +174,94 @@ export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
   );
 }
 
+export function JevSettings({ data, run }: ScreenProps) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const connected = data.connections.some(({ kind }) => kind === "typesafe");
+  const enabled = data.settings.jev ?? { sorting: false, inbox: false };
+  return (
+    <Panel title="Jev by TypeSafe">
+      <div className="stack">
+        <p className="muted">
+          Sorting sends posting and CV details to TypeSafe. Inbox matching sends
+          likely application emails.
+        </p>
+        <form
+          className="stack"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const secret = key.trim();
+            if (!secret || busy) return;
+            setBusy(true);
+            if (
+              await run({
+                type: "connection",
+                kind: "typesafe",
+                label: "TypeSafe",
+                secret,
+              })
+            )
+              setKey("");
+            setBusy(false);
+          }}
+        >
+          <Field label="TypeSafe API key">
+            <input
+              type="password"
+              autoComplete="off"
+              value={key}
+              placeholder={connected ? "API key saved" : undefined}
+              onChange={(event) => setKey(event.target.value)}
+            />
+          </Field>
+          <div className="actions">
+            <button type="submit" disabled={busy || !key.trim()}>
+              Save API key
+            </button>
+            {connected && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  await run({ type: "disconnect", id: "typesafe" });
+                  setBusy(false);
+                }}
+              >
+                Remove API key
+              </button>
+            )}
+          </div>
+        </form>
+        {(
+          [
+            ["sorting", "Use Jev for job sorting"],
+            ["inbox", "Use Jev for inbox matching"],
+          ] as const
+        ).map(([task, label]) => (
+          <label className="check" key={task}>
+            <input
+              type="checkbox"
+              checked={connected && enabled[task]}
+              disabled={!connected || busy}
+              onChange={async (event) => {
+                const checked = event.target.checked;
+                setBusy(true);
+                await run({
+                  type: "settings",
+                  patch: { jev: { ...enabled, [task]: checked } },
+                });
+                setBusy(false);
+              }}
+            />
+            {label}
+          </label>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
 export function BrowserSetup({ data, run }: ScreenProps) {
   const [checking, setChecking] = useState(false);
   const status = data.browser;
@@ -246,30 +336,9 @@ const modeLabels: Record<WorkMode, string> = {
   hybrid: "Hybrid",
   remote: "Remote",
 };
-const holidays = [
-  ["NW", "North Rhine-Westphalia"],
-  ["BW", "Baden-Württemberg"],
-  ["BY", "Bavaria"],
-  ["BE", "Berlin"],
-  ["BB", "Brandenburg"],
-  ["HB", "Bremen"],
-  ["HH", "Hamburg"],
-  ["HE", "Hesse"],
-  ["MV", "Mecklenburg-Western Pomerania"],
-  ["NI", "Lower Saxony"],
-  ["RP", "Rhineland-Palatinate"],
-  ["SL", "Saarland"],
-  ["SN", "Saxony"],
-  ["ST", "Saxony-Anhalt"],
-  ["SH", "Schleswig-Holstein"],
-  ["TH", "Thuringia"],
-];
-
 export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
   const [prefs, set] = useState(data.settings.preferences);
-  const [holidayRegion, setHoliday] = useState(data.settings.holidayRegion);
   const [place, setPlace] = useState("");
-  const [occupation, setOccupation] = useState("");
   const [saved, setSaved] = useState(false);
   const patch = (change: Partial<typeof prefs>) => {
     setSaved(false);
@@ -289,7 +358,6 @@ export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
               ? "region"
               : "municipality",
             modes: ["on-site", "hybrid", "remote"],
-            required: false,
           },
         ],
       });
@@ -303,89 +371,42 @@ export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
         className="stack"
         onSubmit={async (event) => {
           event.preventDefault();
-          const patch = { preferences: prefs, holidayRegion };
+          const patch = { preferences: prefs };
           if (onContinue) await onContinue(patch);
           else setSaved(await run({ type: "settings", patch }));
         }}
       >
-        <div className="inline-entry">
-          <Field
-            label="Occupations"
-            note="Add the German job titles you want Falcon to search for."
-          >
-            <input
-              list="occupations"
-              value={occupation}
-              onChange={(event) => setOccupation(event.target.value)}
-            />
-          </Field>
-          <button
-            type="button"
-            onClick={() => {
-              const name = occupation.trim();
-              if (name && !prefs.occupations.includes(name))
-                patch({ occupations: [...prefs.occupations, name] });
-              setOccupation("");
-            }}
-          >
-            <Plus size={15} /> Add occupation
-          </button>
-        </div>
-        <datalist id="occupations">
-          {occupations.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
-        {!!prefs.occupations.length && (
-          <div className="actions">
-            {prefs.occupations.map((name) => (
-              <button
-                key={name}
-                type="button"
-                aria-label={`Remove ${name}`}
-                onClick={() =>
-                  patch({
-                    occupations: prefs.occupations.filter(
-                      (item) => item !== name,
-                    ),
-                  })
-                }
-              >
-                {name} <span aria-hidden="true">×</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <Field
+          label="Fields of work"
+          note="Falcon searches for related roles in each field."
+        >
+          <FieldPicker
+            values={prefs.occupations}
+            onChange={(occupations) => patch({ occupations })}
+          />
+        </Field>
         <fieldset>
-          <legend>Opportunity types</legend>
+          <legend>Preferred opportunity types</legend>
           <div className="actions">
-            {opportunities.map((kind) => (
-              <label key={kind} className="check">
-                <input
-                  type="checkbox"
-                  checked={prefs.opportunities.includes(kind)}
-                  onChange={(event) =>
-                    patch({
-                      opportunities: event.target.checked
-                        ? [...prefs.opportunities, kind]
-                        : prefs.opportunities.filter((item) => item !== kind),
-                    })
-                  }
-                />
-                {kind}
-              </label>
-            ))}
+            {opportunityGroups
+              .flatMap((group) => group.types)
+              .map((kind) => (
+                <label key={kind} className="check">
+                  <input
+                    type="checkbox"
+                    checked={prefs.opportunities.includes(kind)}
+                    onChange={(event) =>
+                      patch({
+                        opportunities: event.target.checked
+                          ? [...prefs.opportunities, kind]
+                          : prefs.opportunities.filter((item) => item !== kind),
+                      })
+                    }
+                  />
+                  {opportunityLabel(kind)}
+                </label>
+              ))}
           </div>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={prefs.opportunityRequired}
-              onChange={(event) =>
-                patch({ opportunityRequired: event.target.checked })
-              }
-            />
-            Require one of these types
-          </label>
         </fieldset>
         <div className="inline-entry">
           <Field
@@ -415,11 +436,11 @@ export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
               ),
             });
           return (
-            <fieldset key={item.name}>
-              <legend>{item.name}</legend>
+            <fieldset key={placeKey(item)}>
+              <legend>{placeLabel(item)}</legend>
               <div className="actions">
                 <Field
-                  label={`Place type for ${item.name}`}
+                  label={`Place type for ${placeLabel(item)}`}
                   note="Choose Region for an area that covers more than one town or city."
                 >
                   <Dropdown
@@ -428,7 +449,7 @@ export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
                       { value: "municipality", label: "Municipality" },
                       { value: "region", label: "Region" },
                     ]}
-                    onChange={(kind) => updatePlace({ kind })}
+                    onChange={(kind) => updatePlace({ kind, state: undefined })}
                   />
                 </Field>
                 {(Object.keys(modeLabels) as WorkMode[]).map((mode) => (
@@ -447,24 +468,12 @@ export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
                     {modeLabels[mode]}
                   </label>
                 ))}
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    checked={item.required}
-                    onChange={(event) =>
-                      updatePlace({ required: event.target.checked })
-                    }
-                  />
-                  Required
-                </label>
                 <button
                   type="button"
-                  aria-label={`Remove ${item.name}`}
+                  aria-label={`Remove ${placeLabel(item)}`}
                   onClick={() =>
                     patch({
-                      places: prefs.places.filter(
-                        (value) => value.name !== item.name,
-                      ),
+                      places: prefs.places.filter((_, i) => i !== index),
                     })
                   }
                 >
@@ -474,61 +483,6 @@ export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
             </fieldset>
           );
         })}
-        <fieldset>
-          <legend>Weekly hours</legend>
-          <div className="fields">
-            <Field
-              label="Minimum"
-              note="Leave blank if there’s no lower limit."
-            >
-              <input
-                type="number"
-                min="0"
-                max="168"
-                value={prefs.hoursMin ?? ""}
-                onChange={(event) =>
-                  patch({ hoursMin: numeric(event.target.value) })
-                }
-              />
-            </Field>
-            <Field
-              label="Maximum"
-              note="Leave blank if there’s no upper limit."
-            >
-              <input
-                type="number"
-                min="0"
-                max="168"
-                value={prefs.hoursMax ?? ""}
-                onChange={(event) =>
-                  patch({ hoursMax: numeric(event.target.value) })
-                }
-              />
-            </Field>
-          </div>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={prefs.hoursRequired}
-              onChange={(event) =>
-                patch({ hoursRequired: event.target.checked })
-              }
-            />
-            Require this range
-          </label>
-        </fieldset>
-        <Field
-          label="Dealbreakers"
-          note="Write one reason to rule out a job per line, such as mandatory relocation."
-        >
-          <textarea
-            rows={3}
-            defaultValue={prefs.dealbreakers.join("\n")}
-            onChange={(event) =>
-              patch({ dealbreakers: lines(event.target.value) })
-            }
-          />
-        </Field>
         <div className="fields">
           <Field
             label="Search again after this many minutes"
@@ -542,19 +496,6 @@ export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
                 patch({ intervalMinutes: Number(event.target.value) })
               }
               required
-            />
-          </Field>
-          <Field
-            label="Public holidays for reminders"
-            note="Follow-up reminders skip public holidays in this region."
-          >
-            <Dropdown
-              value={holidayRegion}
-              options={holidays.map(([value, label]) => ({ value, label }))}
-              onChange={(value) => {
-                setHoliday(value);
-                setSaved(false);
-              }}
             />
           </Field>
         </div>
@@ -954,18 +895,26 @@ const cvDetails = [
 
 export function MasterEditor({
   value,
+  draft,
   approved,
   onSave,
+  onDraft,
   disabled,
   reviewTitle,
 }: {
   value: Resume;
+  draft?: Resume;
   approved: boolean;
   onSave: (value: Resume, approve: boolean) => Promise<void>;
+  onDraft?: (value: Resume) => void;
   disabled?: boolean;
   reviewTitle?: string;
 }) {
-  const [form, set] = useState(value);
+  const [form, setForm] = useState(draft ?? value);
+  function set(next: Resume) {
+    setForm(next);
+    onDraft?.(next);
+  }
   const language = languageName[value.language];
   const clean = (resume: Resume): Resume => ({
     ...resume,
@@ -1329,19 +1278,14 @@ function AnswerSettings({
   };
   const numbers = [
     [
-      "weeklyHours",
-      "Weekly hours",
-      "Enter the hours you’d give an employer as your expected workload.",
-    ],
-    [
       "annualSalary",
       "Full-time annual salary in euros",
       "Enter your expected gross annual pay for full-time roles.",
     ],
     [
       "hourlySalary",
-      "Werkstudent hourly salary in euros",
-      "Enter your expected gross hourly pay for student roles.",
+      "Hourly rate in euros",
+      "Enter your expected gross hourly pay for working student and part-time roles.",
     ],
   ] as const;
   return (
@@ -1368,7 +1312,7 @@ function AnswerSettings({
               options={[
                 { value: "", label: "Choose availability" },
                 { value: "immediate", label: "Immediately" },
-                { value: "relative", label: "After a number of weeks" },
+                { value: "relative", label: "Start later" },
               ]}
               onChange={(availability) => patch({ availability })}
             />
@@ -1389,26 +1333,6 @@ function AnswerSettings({
               />
             </Field>
           )}
-        </div>
-        <div className="fields">
-          <Field
-            label="Enrollment"
-            note="Describe your current student status as you’d report it to an employer."
-          >
-            <input
-              value={answer.enrollment}
-              onChange={(event) => patch({ enrollment: event.target.value })}
-            />
-          </Field>
-          <Field
-            label="Work authorization"
-            note="State where you can work and whether you need sponsorship."
-          >
-            <input
-              value={answer.authorization}
-              onChange={(event) => patch({ authorization: event.target.value })}
-            />
-          </Field>
         </div>
         <div className="fields">
           {numbers.map(([key, label, note]) => (
@@ -1477,19 +1401,40 @@ export function Connections({
               <div>
                 <strong>{item.label}</strong>
                 <small>
-                  {item.identity ??
-                    (item.kind === "gmail"
-                      ? "Read-only Gmail"
-                      : item.kind === "apify"
-                        ? "Apify"
-                        : "Career-site identity")}
+                  {item.gmailReconnectReason
+                    ? "Reconnect needed"
+                    : (item.identity ??
+                      (item.kind === "gmail"
+                        ? "Read-only Gmail"
+                        : item.kind === "apify"
+                          ? "Apify"
+                          : item.kind === "typesafe"
+                            ? "TypeSafe API key"
+                            : "Career-site identity"))}
                 </small>
+                {item.gmailReconnectReason && (
+                  <small>{item.gmailReconnectReason}</small>
+                )}
               </div>
-              <button
-                onClick={() => void run({ type: "disconnect", id: item.id })}
-              >
-                Disconnect
-              </button>
+              <div className="actions">
+                {item.gmailReconnectReason && (
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      await run({ type: "gmail-reconnect", id: item.id });
+                      setBusy(false);
+                    }}
+                  >
+                    Reconnect
+                  </button>
+                )}
+                <button
+                  onClick={() => void run({ type: "disconnect", id: item.id })}
+                >
+                  Disconnect
+                </button>
+              </div>
             </li>
           ))}
       </ul>

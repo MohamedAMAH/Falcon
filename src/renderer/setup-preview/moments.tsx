@@ -1,5 +1,6 @@
 import { ArrowRight } from "lucide-react";
 import type { BrowserStatus, Provider } from "../../shared/types";
+import { fieldFor } from "../../shared/occupations";
 import { usePreview } from "./PreviewStates";
 
 export function Complete({
@@ -34,7 +35,11 @@ export function Complete({
           : "Not selected",
     ],
     ["Browser", browser === "ready" ? "BrowserOS Neo" : "Not connected"],
-    ["Search", occupations.join(", ") || "No occupations selected"],
+    [
+      "Search",
+      occupations.map((value) => fieldFor(value)?.label ?? value).join(", ") ||
+        "No fields selected",
+    ],
     ["Sources", on.length ? on.join(", ") : "None"],
     [
       "Inbox",

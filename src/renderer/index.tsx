@@ -24,6 +24,7 @@ import "./setup-connections.css";
 import logo from "../../assets/falcon.svg";
 import type { Command, Settings, Snapshot } from "../shared/types";
 import { ONBOARDING_COMPLETE } from "../shared/types";
+import { fieldFor } from "../shared/occupations";
 import {
   Activity,
   Applications,
@@ -33,6 +34,7 @@ import {
 } from "./workspace";
 import {
   Connections,
+  JevSettings,
   BrowserSetup,
   PreferenceSettings,
   ProfileSettings,
@@ -128,7 +130,12 @@ function App() {
             window.scrollTo(0, 0);
           }, direction);
           main.current?.focus({ preventScroll: true });
-        } else await refresh();
+        } else if (
+          command.type !== "setup-draft" &&
+          command.type !== "setup-secret"
+        ) {
+          await refresh();
+        }
         return true;
       } catch (error) {
         setError(
@@ -261,7 +268,7 @@ function App() {
             run,
             move: async (position, patch) => {
               if (patch?.preferences && !patch.preferences.occupations.length) {
-                setError("Add at least one occupation before continuing.");
+                setError("Choose at least one field before continuing.");
                 return false;
               }
               if (
@@ -271,9 +278,17 @@ function App() {
                 setError("Enable at least one source before continuing.");
                 return false;
               }
+              if (
+                position - 1 === ONBOARDING_COMPLETE &&
+                !data.setupDrafts?.ready
+              )
+                return run(
+                  { type: "setup-draft", patch: { ready: true } },
+                  "forward",
+                );
               return run(
                 { type: "settings", patch: { ...patch, step: position - 1 } },
-                position - 1 < index ? "back" : "forward",
+                position - 1 <= index ? "back" : "forward",
               );
             },
           }}
@@ -356,8 +371,9 @@ function App() {
                             {item.finished ? "Finished" : "Running"}
                           </summary>
                           <p>
-                            {item.criteria.occupations.join(", ") ||
-                              "All configured occupations"}
+                            {item.criteria.occupations
+                              .map((value) => fieldFor(value)?.label ?? value)
+                              .join(", ") || "All configured fields"}
                             {item.criteria.places.length
                               ? " · " +
                                 item.criteria.places
@@ -445,6 +461,7 @@ function App() {
                 </div>
               </div>
               <ProviderSettings {...props} />
+              <JevSettings {...props} />
             </>
           )}
         </div>

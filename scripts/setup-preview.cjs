@@ -35,7 +35,7 @@ app.whenReady().then(async () => {
   const { AttachmentDrafts } =
     await import("../dist/desktop/main/attachment-drafts.js");
   const store = new Store(join(root, "falcon.sqlite"));
-  const attachmentDrafts = new AttachmentDrafts(store);
+  const attachmentDrafts = new AttachmentDrafts(store, root);
   let providers = {};
   const window = new BrowserWindow({
     title: "Falcon setup preview",
@@ -105,9 +105,13 @@ app.whenReady().then(async () => {
       case "document-snapshot":
         return {
           settings: store.settings(),
+          setupDrafts: store.setupDrafts(),
           documents: store.documents(),
           ...attachmentDrafts.snapshot(),
         };
+      case "setup-draft":
+        store.saveSetupDraft(command.patch);
+        return;
       case "settings": {
         const { provider } = command.patch;
         const { modelKeys } = await import("../dist/desktop/shared/types.js");
@@ -160,6 +164,7 @@ app.whenReady().then(async () => {
           const issue = cvSetupIssue(
             store.documents(),
             store.settings().profile,
+            store.setupDrafts().cv,
           );
           if (issue) throw new Error(issue);
         });
