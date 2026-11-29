@@ -612,7 +612,9 @@ function JobDetails({ job, data, run }: ScreenProps & { job: Job }) {
                 ? "search requirements"
                 : job.decision.method === "user"
                   ? "you"
-                  : "the subscription"}
+                  : job.decision.method === "jev"
+                    ? "Jev"
+                    : "the subscription"}
             </small>
           </>
         ) : (

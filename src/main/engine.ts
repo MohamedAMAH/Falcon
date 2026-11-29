@@ -3,6 +3,7 @@ import type { Lane, Provider, QueueItem, Snapshot } from "../shared/types.js";
 import { lanes, now, type Store } from "./store.js";
 import { ModelFailure, type SessionRunner } from "./subscription.js";
 import { sortJob } from "./decisions.js";
+import type { Jev } from "./jev.js";
 import { collectSource, type Transport } from "./sources.js";
 
 type Handler = (item: QueueItem) => Promise<void | { wait: string }>;
@@ -22,6 +23,7 @@ export class Engine {
       paid: boolean;
       transport?: Transport;
       runner?: SessionRunner;
+      jev?: () => Jev | undefined;
     },
   ) {}
 
@@ -184,6 +186,7 @@ export class Engine {
               settings,
               recorded?.criteria ?? settings.preferences,
               this.options.runner,
+              settings.jev?.sorting ? this.options.jev?.() : undefined,
             )
           : await this.handlers[task.lane](task);
       if (result?.wait)
