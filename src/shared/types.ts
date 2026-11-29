@@ -29,6 +29,7 @@ export type Opportunity =
 export interface Place {
   name: string;
   kind: "municipality" | "region";
+  state?: string;
   modes: WorkMode[];
   required: boolean;
 }

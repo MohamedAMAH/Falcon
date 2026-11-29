@@ -12,6 +12,30 @@ import { FieldContext } from "./ui";
 
 type Option<Value> = { value: Value; label: string; disabled?: boolean };
 
+export function positionDropdown(
+  button: HTMLElement,
+  menu: HTMLElement,
+  maxHeight = 312,
+) {
+  const rect = button.getBoundingClientRect();
+  const viewport = document.documentElement;
+  if (rect.bottom <= 0 || rect.top >= viewport.clientHeight) return false;
+  const gap = 6;
+  const edge = 8;
+  menu.style.width = `${rect.width}px`;
+  menu.style.left = `${rect.left}px`;
+  const below = viewport.clientHeight - rect.bottom - gap - edge;
+  const above = rect.top - gap - edge;
+  const desired = Math.min(maxHeight, menu.scrollHeight);
+  const aboveTrigger = below < desired && above > below;
+  menu.style.maxHeight = `${Math.min(maxHeight, aboveTrigger ? above : below)}px`;
+  menu.style.top = aboveTrigger ? "auto" : `${rect.bottom + gap}px`;
+  menu.style.bottom = aboveTrigger
+    ? `${window.innerHeight - rect.top + gap}px`
+    : "auto";
+  return true;
+}
+
 export function Dropdown<Value extends string | number>({
   value,
   options,
@@ -71,27 +95,7 @@ export function Dropdown<Value extends string | number>({
 
     const position = (event?: Event) => {
       if (event?.target === menu) return;
-      const rect = button.getBoundingClientRect();
-      const viewport = document.documentElement;
-      if (rect.bottom <= 0 || rect.top >= viewport.clientHeight) {
-        close();
-        return;
-      }
-
-      const gap = 6;
-      const edge = 8;
-      menu.style.width = `${rect.width}px`;
-      menu.style.left = `${rect.left}px`;
-
-      const below = viewport.clientHeight - rect.bottom - gap - edge;
-      const above = rect.top - gap - edge;
-      const desired = Math.min(312, menu.scrollHeight);
-      const aboveTrigger = below < desired && above > below;
-      menu.style.maxHeight = `${Math.min(312, aboveTrigger ? above : below)}px`;
-      menu.style.top = aboveTrigger ? "auto" : `${rect.bottom + gap}px`;
-      menu.style.bottom = aboveTrigger
-        ? `${window.innerHeight - rect.top + gap}px`
-        : "auto";
+      if (!positionDropdown(button, menu)) close();
     };
 
     position();
