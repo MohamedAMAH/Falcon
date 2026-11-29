@@ -11,13 +11,30 @@ import type {
   SourceResult,
 } from "../shared/types.js";
 import { documentKindFor } from "../shared/documents.js";
+import {
+  occupationSearchTerms,
+  primaryFieldSearchTerms,
+} from "../shared/occupations.js";
+import {
+  classifyOpportunities,
+  opportunitySearchTerms,
+  primaryOpportunity,
+  type Opportunity,
+} from "../shared/opportunities.js";
 import { canonicalRoute } from "./store.js";
+import {
+  readXingDescription,
+  readXingSearch,
+  xingHeaders,
+  xingSearches,
+  xingSearchUrl,
+} from "./xing.js";
 
 const board = "https://www.arbeitnow.com/api/job-board-api";
 const agency = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service";
 const agencyHeaders = { "X-API-Key": "jobboerse-jobsuche" };
 export const actorIds = {
-  linkedin: "harvestapi~linkedin-job-search",
+  linkedin: "curious_coder~linkedin-jobs-scraper",
   indeed: "misceres~indeed-scraper",
   stepstone: "blackfalcondata~stepstone-de-scraper",
 };
@@ -48,17 +65,52 @@ export function plain(value: string) {
     .join("\n");
 }
 
-function opportunity(title: string): Posting["opportunity"] {
-  for (const [pattern, kind] of [
-    [/werkstudent|working student|student assistant/i, "Werkstudent"],
-    [/praktik|internship|\bintern\b/i, "Praktikum"],
-    [/abschlussarbeit|bachelorarbeit|masterarbeit|thesis/i, "Abschlussarbeit"],
-    [/ausbildung|apprentice/i, "Ausbildung"],
-    [/teilzeit|part[ -]time/i, "Teilzeit"],
-    [/vollzeit|full[ -]time/i, "Vollzeit"],
-  ] as const)
-    if (pattern.test(title)) return kind;
-  return null;
+function opportunityFields(...metadata: unknown[]) {
+  const labels = metadata.flatMap((value) =>
+    Array.isArray(value) ? value.map(text) : text(value),
+  );
+  const opportunityTypes = classifyOpportunities(...labels);
+  return {
+    opportunity: primaryOpportunity(opportunityTypes),
+    opportunityTypes,
+  };
+}
+
+function withOpportunityTypes(post: Posting, more: readonly Opportunity[]) {
+  if (!more.length) return post;
+  const opportunityTypes = [
+    ...new Set([
+      ...(post.opportunityTypes ??
+        (post.opportunity ? [post.opportunity] : [])),
+      ...more,
+    ]),
+  ];
+  return {
+    ...post,
+    opportunityTypes,
+    opportunity: primaryOpportunity(opportunityTypes),
+  };
+}
+
+function jobSearchTerms(
+  occupations: string[],
+  typeTerms: string[],
+  fallback: string,
+) {
+  const primary = occupations.length
+    ? primaryFieldSearchTerms(occupations)
+    : [fallback];
+  const expanded = occupationSearchTerms(occupations);
+  return [
+    ...new Set([
+      ...primary,
+      ...expanded.slice(0, primary.length * 2),
+      ...primary.flatMap((occupation) =>
+        typeTerms.map((type) => [occupation, type].filter(Boolean).join(" ")),
+      ),
+      ...expanded,
+    ]),
+  ];
 }
 
 function url(value: unknown) {
@@ -113,7 +165,7 @@ function parseArbeitnow(raw: unknown) {
     complete: Boolean(description),
     postedAt: iso(item.created_at),
     mode: item.remote === true ? "remote" : null,
-    opportunity: opportunity([item.title, ...list(item.job_types)].join(" ")),
+    ...opportunityFields(item.title, item.job_types),
   });
 }
 
@@ -145,20 +197,50 @@ function parseAgency(raw: unknown) {
       ),
       route,
       mode: item.homeofficemoeglich === true ? "hybrid" : null,
-      opportunity:
-        opportunity(
-          [item.stellenangebotsTitel, item.titel, item.beruf].join(" "),
-        ) ??
-        (item.arbeitszeitVollzeit === true
-          ? "Vollzeit"
-          : Object.keys(item).some(
-                (key) =>
-                  key.startsWith("arbeitszeitTeilzeit") && item[key] === true,
-              )
-            ? "Teilzeit"
-            : null),
+      ...opportunityFields(
+        item.stellenangebotsTitel,
+        item.titel,
+        item.beruf,
+        item.anstellungsart,
+        item.befristung,
+        item.arbeitszeitVollzeit === true ? "Vollzeit" : "",
+        Object.keys(item).some(
+          (key) => key.startsWith("arbeitszeitTeilzeit") && item[key] === true,
+        )
+          ? "Teilzeit"
+          : "",
+      ),
     },
   );
+}
+
+function parseXing(item: Json, remote: boolean) {
+  const page = url(item.url);
+  const id = /^\d+/.exec(text(item.id))?.[0];
+  if (!page || new URL(page).hostname !== "www.xing.com" || !id) return null;
+  const company = object(item.companyInfo);
+  const locations = list(item.locations).length
+    ? list(item.locations)
+    : [item.location];
+  return posting("xing", id, page, {
+    title: text(item.title),
+    company: first(company.companyNameOverride, company.name),
+    places: [
+      ...new Set(
+        locations
+          .map((location) => text(object(location).city))
+          .filter(Boolean),
+      ),
+    ],
+    route: url(object(item.application).applyUrl),
+    mode: remote ? "remote" : null,
+    postedAt: iso(item.refreshedAt),
+    validThrough: iso(item.activeUntil),
+    ...opportunityFields(
+      item.title,
+      object(item.employmentType).localizationValue,
+    ),
+  });
 }
 
 export function parseApify(source: string, raw: unknown) {
@@ -181,10 +263,16 @@ export function parseApify(source: string, raw: unknown) {
     item.jobDescription,
   );
   const description = plain(sourceText);
+  const workplace = first(
+    item.workplaceType,
+    list(item.workplaceTypes).map(text).filter(Boolean).join(" "),
+  );
   return posting(source, id || page, page, {
-    route: url(
-      first(item.applyUrl, item.applicationUrl, item.externalApplyUrl),
-    ),
+    route:
+      url(item.applyUrl) ??
+      url(item.applicationUrl) ??
+      url(item.externalApplyUrl) ??
+      url(item.externalApplyLink),
     title: first(item.title, item.jobTitle, item.positionName),
     company: first(item.companyName, item.company, object(item.company).name),
     places: first(item.location, item.jobLocation, object(item.location).city)
@@ -193,21 +281,32 @@ export function parseApify(source: string, raw: unknown) {
       .filter(Boolean),
     mode:
       item.remote === true ||
-      /remote/i.test(first(item.workplaceType, item.workFromHome))
+      /remote/i.test(first(workplace, item.workFromHome))
         ? "remote"
-        : /hybrid/i.test(text(item.workplaceType))
+        : /hybrid/i.test(workplace)
           ? "hybrid"
           : null,
     description,
     sourceText,
     complete: Boolean(description),
-    postedAt: iso(
-      first(item.datePosted, item.postedAt, item.publishedAt, item.postedDate),
-    ),
-    opportunity: opportunity(
-      [item.title, item.contractType, item.workType, item.employmentType].join(
-        " ",
+    postedAt:
+      iso(item.postingDateParsed) ??
+      iso(
+        first(item.datePosted, item.postedAt, item.publishedAt, item.postedDate),
+      ) ??
+      iso(
+        typeof item.postedAtTimestamp === "number"
+          ? item.postedAtTimestamp / 1000
+          : item.postedAtTimestamp,
       ),
+    ...opportunityFields(
+      item.title,
+      item.jobTitle,
+      item.positionName,
+      item.contractType,
+      item.workType,
+      item.employmentType,
+      item.jobTypes,
     ),
   });
 }
@@ -245,12 +344,17 @@ export async function publicAddress(raw: string) {
 }
 
 export type Transport = typeof fetch;
-export async function publicGet(raw: string, transport: Transport = fetch) {
+export async function publicGet(
+  raw: string,
+  transport: Transport = fetch,
+  headers?: HeadersInit,
+) {
   let next = raw;
   for (let redirects = 0; redirects < 8; redirects++) {
     const href =
       transport === fetch ? await publicAddress(next) : canonicalRoute(next);
     const response = await transport(href, {
+      headers,
       redirect: "manual",
       signal: AbortSignal.timeout(20_000),
     });
@@ -269,6 +373,9 @@ type Captured = {
   entry: string | null;
   validThrough: string | null;
   closed: boolean;
+  countries: string[];
+  remote: boolean;
+  opportunityTypes: Opportunity[];
   questions: ApplicationQuestion[];
   attachments: {
     name: string;
@@ -299,6 +406,17 @@ export function inspectHtml(html: string, href: string): Captured {
   const item = nodes[0] ?? {};
   const validThrough = iso(item.validThrough);
   const description = text(item.description);
+  const array = (value: unknown) => (Array.isArray(value) ? value : [value]);
+  const countries = [
+    ...array(item.jobLocation).map(
+      (location) => object(object(location).address).addressCountry,
+    ),
+    ...array(item.applicantLocationRequirements)
+      .filter((location) => object(location)["@type"] === "Country")
+      .map((location) => object(location).name),
+  ]
+    .map((country) => first(country, object(country).name))
+    .filter(Boolean);
   let route: string | null = null;
   let entry: string | null = null;
   $("a[href]").each((_, node) => {
@@ -411,6 +529,10 @@ export function inspectHtml(html: string, href: string): Captured {
     validThrough,
     questions,
     attachments,
+    countries,
+    remote: array(item.jobLocationType).includes("TELECOMMUTE"),
+    opportunityTypes: opportunityFields(item.employmentType, item.title)
+      .opportunityTypes,
     closed:
       Boolean(validThrough && Date.parse(validThrough) < Date.now()) ||
       /position has been filled|job is no longer available|stelle (?:ist )?nicht mehr verfügbar|stellenangebot (?:ist )?abgelaufen/i.test(
@@ -419,10 +541,61 @@ export function inspectHtml(html: string, href: string): Captured {
   };
 }
 
+async function hydrateXing(
+  post: Posting,
+  transport: Transport,
+): Promise<Posting | null> {
+  if (transport === fetch) await delay(500);
+  const page = await publicGet(post.url, transport, xingHeaders).catch(
+    () => null,
+  );
+  if (page?.response.status === 429)
+    throw new Error(
+      "The source rate-limited the XING search (HTTP 429). Collected postings are preserved.",
+    );
+  if (!page) return post;
+  const { response, href } = page;
+  try {
+    if ([404, 410].includes(response.status)) return null;
+    if (response.ok) {
+      const html = await response.text();
+      const detail = inspectHtml(html, href);
+      if (
+        detail.closed ||
+        (detail.countries.length &&
+          !detail.countries.some((country) =>
+            /^(?:DE|DEU|Germany|Deutschland)$/i.test(country),
+          ))
+      )
+        return null;
+      const sourceText =
+        readXingDescription(html, post.externalId) || detail.description;
+      const description = plain(sourceText);
+      return withOpportunityTypes(
+        {
+          ...post,
+          route:
+            detail.route ?? post.route ?? (href !== post.url ? href : null),
+          description,
+          sourceText,
+          complete: Boolean(description),
+          validThrough: detail.validThrough ?? post.validThrough,
+          mode: detail.remote ? "remote" : post.mode,
+        },
+        detail.opportunityTypes,
+      );
+    }
+  } catch {
+    /* Keep the visible listing when a detail page cannot be fetched. */
+  }
+  return post;
+}
+
 async function hydrate(
   post: Posting,
   transport: Transport,
 ): Promise<Posting | null> {
+  if (post.source === "xing") return hydrateXing(post, transport);
   let result = post;
   if (post.source === "ba") {
     try {
@@ -437,13 +610,20 @@ async function hydrate(
         const detail = object(await response.json());
         const sourceText = text(detail.stellenangebotsBeschreibung);
         if (sourceText)
-          result = {
-            ...post,
-            sourceText,
-            description: plain(sourceText),
-            complete: true,
-            route: url(detail.externeURL) ?? post.route,
-          };
+          result = withOpportunityTypes(
+            {
+              ...post,
+              sourceText,
+              description: plain(sourceText),
+              complete: true,
+              route: url(detail.externeURL) ?? post.route,
+            },
+            opportunityFields(
+              detail.anstellungsart,
+              detail.arbeitszeitmodelle,
+              detail.befristung,
+            ).opportunityTypes,
+          );
       }
     } catch {
       /* The visible job is retained when details are unavailable. */
@@ -482,6 +662,7 @@ async function hydrate(
         route: external,
         validThrough: best.validThrough ?? result.validThrough,
       };
+      result = withOpportunityTypes(result, best.opportunityTypes);
     }
   } catch {
     /* Incomplete postings remain visible. */
@@ -520,6 +701,7 @@ export async function collectSource(
   } = {},
 ) {
   const transport = options.fetch ?? fetch;
+  const typeTerms = opportunitySearchTerms(criteria.opportunities);
   const result: SourceResult = {
     source: source.id,
     state: "running",
@@ -530,7 +712,14 @@ export async function collectSource(
   const seen = new Set<string>();
   const emit = () => onProgress({ ...result });
   async function save(job: Posting | null, hydratePosting = true) {
-    if (!job || seen.has(job.externalId)) return;
+    if (
+      !job ||
+      seen.has(job.externalId) ||
+      (job.source === "xing" &&
+        job.validThrough &&
+        Date.parse(job.validThrough) < Date.now())
+    )
+      return;
     seen.add(job.externalId);
     const full = hydratePosting ? await hydrate(job, transport) : job;
     if (!full) return;
@@ -613,12 +802,15 @@ export async function collectSource(
         if (transport === fetch) await delay(1050);
       }
     } else if (source.id === "ba") {
-      const terms = criteria.occupations.length ? criteria.occupations : [""];
-      const regions = criteria.places
-        .filter((place) => place.name !== "Deutschland")
-        .map((place) => place.name);
+      const terms = jobSearchTerms(criteria.occupations, typeTerms, "");
+      const regions = new Set([
+        "",
+        ...criteria.places
+          .map(({ name }) => name)
+          .filter((name) => name !== "Deutschland"),
+      ]);
       for (const term of terms)
-        for (const place of regions.length ? regions : [""]) {
+        for (const place of regions) {
           const size = 100;
           const pages = new Set<string>();
           for (let page = 1; ; page++) {
@@ -662,6 +854,50 @@ export async function collectSource(
             }
           }
         }
+    } else if (source.id === "xing") {
+      const search = xingSearches(
+        jobSearchTerms(criteria.occupations, typeTerms, "Softwareentwicklung"),
+        criteria.places,
+        criteria.occupations.length,
+      );
+      const pageBudget = 30;
+      const perQuery = 3;
+      let pending = search.map((query) => ({ query, signature: "" }));
+      for (
+        let page = 1;
+        page <= perQuery && pending.length && result.pages < pageBudget;
+        page++
+      ) {
+        const next: typeof pending = [];
+        for (const { query, signature } of pending) {
+          if (result.pages >= pageBudget) {
+            capped("XING reached this run’s search page limit.");
+            break;
+          }
+          if (result.pages && transport === fetch) await delay(1500);
+          const { response } = await publicGet(
+            xingSearchUrl(query, page),
+            transport,
+            xingHeaders,
+          );
+          if (!response.ok)
+            throw new Error(`Source returned HTTP ${response.status}.`);
+          const { rows, more } = readXingSearch(await response.text(), page);
+          const current = rows.map((row) => row.id).join("|");
+          result.pages++;
+          if (current && current === signature) {
+            capped("XING repeated a search page.");
+            continue;
+          }
+          for (const row of rows)
+            await save(parseXing(row, Boolean(query.remote)));
+          if (more) next.push({ query, signature: current });
+          emit();
+        }
+        pending = next;
+      }
+      if (pending.length && result.state === "running")
+        capped("XING has more results than this search run collects.");
     } else if (Object.hasOwn(actorIds, source.id)) {
       if (!options.allowPaid || !options.apify || source.budget < 1) {
         result.state = "budget";
@@ -669,47 +905,64 @@ export async function collectSource(
           "No paid calls. Enable the source with a credential and a positive result budget.";
       } else {
         const actor = actorIds[source.id as keyof typeof actorIds];
-        const query = criteria.occupations.join(" ") || "Softwareentwickler";
-        const location = criteria.places[0]?.name || "Germany";
-        const body =
-          source.id === "linkedin"
-            ? {
-                searchQueries: [query],
-                locations: [location],
-                maxItems: source.budget,
-              }
-            : source.id === "indeed"
+        const location = "Germany";
+        const budget = Math.floor(source.budget);
+        const queries = jobSearchTerms(
+          criteria.occupations,
+          typeTerms,
+          "Softwareentwickler",
+        ).slice(0, budget);
+        let received = 0;
+        for (const [index, query] of queries.entries()) {
+          const limit =
+            Math.floor(budget / queries.length) +
+            Number(index < budget % queries.length);
+          const body =
+            source.id === "linkedin"
               ? {
-                  position: query,
+                  keywords: query,
                   location,
-                  country: "DE",
-                  maxItems: source.budget,
+                  limitPerSource: limit,
+                  scrapeCompany: false,
                 }
-              : {
-                  query,
-                  location,
-                  country: "de",
-                  maxResults: source.budget,
-                  includeDetails: true,
-                };
-        const params = new URLSearchParams({ maxItems: String(source.budget) });
-        const data = await get(
-          `https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items?${params}`,
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${options.apify}`,
-              "Content-Type": "application/json",
+              : source.id === "indeed"
+                ? {
+                    position: query,
+                    location,
+                    country: "DE",
+                    maxItemsPerSearch: limit,
+                  }
+                : {
+                    query,
+                    location,
+                    country: "de",
+                    maxResults: limit,
+                    includeDetails: true,
+                  };
+          const params = new URLSearchParams({ maxItems: String(limit) });
+          if (source.id === "linkedin")
+            params.set("permissionLevel", "LIMITED_PERMISSIONS");
+          const data = await get(
+            `https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items?${params}`,
+            {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${options.apify}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(body),
             },
-            body: JSON.stringify(body),
-          },
-        );
-        if (!Array.isArray(data))
-          throw new Error("The paid source returned an unexpected dataset.");
-        for (const item of data.slice(0, source.budget))
-          await save(parseApify(source.id, item), false);
-        result.pages++;
-        if (data.length >= source.budget) {
+          );
+          if (!Array.isArray(data))
+            throw new Error("The paid source returned an unexpected dataset.");
+          const items = data.slice(0, limit);
+          for (const item of items)
+            await save(parseApify(source.id, item), false);
+          received += items.length;
+          result.pages++;
+          emit();
+        }
+        if (received >= budget) {
           result.state = "budget";
           result.message = "The result budget was reached.";
         }

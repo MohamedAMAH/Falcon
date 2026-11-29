@@ -1,4 +1,6 @@
 import type { DocumentKind } from "./documents.js";
+import type { Opportunity } from "./opportunities.js";
+export type { Opportunity } from "./opportunities.js";
 
 export const ONBOARDING_COMPLETE = 7;
 export const modelKeys = [
@@ -18,14 +20,6 @@ export type Language = "en" | "de";
 export type Lane = "sorting" | "tailoring" | "applying";
 export type WorkMode = "on-site" | "hybrid" | "remote";
 export type Verdict = "Strong match" | "Possible match" | "Filtered out";
-export type Opportunity =
-  | "Vollzeit"
-  | "Teilzeit"
-  | "Werkstudent"
-  | "Praktikum"
-  | "Abschlussarbeit"
-  | "Ausbildung";
-
 export interface Place {
   name: string;
   kind: "municipality" | "region";
@@ -171,6 +165,7 @@ export interface Posting {
   places: string[];
   mode: WorkMode | null;
   opportunity: Opportunity | null;
+  opportunityTypes?: Opportunity[];
   hours: number | null;
   postedAt: string | null;
   description: string;
