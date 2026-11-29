@@ -195,6 +195,16 @@ test("applying carries a pinned draft through the form, resumes missing answers,
         [
           { key: "email", label: "Email", type: "email" },
           { key: "cv", label: "CV", type: "file" },
+          {
+            key: "right",
+            label: "Are you authorized to work in Germany?",
+            type: "select-one",
+          },
+          {
+            key: "student",
+            label: "Are you currently enrolled at a university?",
+            type: "text",
+          },
         ],
         [{ key: "summary", label: "Why this role?", type: "textarea" }],
         [],
@@ -214,7 +224,8 @@ test("applying carries a pinned draft through the form, resumes missing answers,
             filled: answers.has(field.key),
             invalid: !answers.has(field.key),
             autocomplete: "",
-            options: [],
+            options:
+              field.type === "select-one" ? [{ value: "ja", label: "Ja" }] : [],
           }));
           const refs = fields.map(({ key, label, type }) => ({
             ref: key,
@@ -284,6 +295,8 @@ test("applying carries a pinned draft through the form, resumes missing answers,
       assert.equal(uploads, 1);
       assert.equal(submits, 1);
       assert.equal(answers.get("email"), settings.profile.masters.en.email);
+      assert.equal(answers.get("right"), "ja");
+      assert.equal(answers.get("student"), "Yes");
       assert.equal(answers.get("summary"), "Relevant work");
       if (disconnected) {
         assert.equal(store.application(id).state, "uncertain");

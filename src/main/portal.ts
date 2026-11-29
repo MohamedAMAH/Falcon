@@ -10,10 +10,12 @@ import type {
 } from "../shared/types.js";
 import {
   chooseAttachments,
+  dateInBerlin,
   formAnswers,
   matchApplicationAnswers,
   prepareApplication,
 } from "./applications.js";
+import { applicantAnswer, applicantFacts } from "./application-facts.js";
 import {
   neoApplicationBrowser,
   type ApplicationBrowser,
@@ -333,6 +335,7 @@ async function fillAndSubmit(
   const prepared = { ...item.preparedAnswers };
   const saved = formAnswers(settings.answers, job.opportunity);
   const profile = settings.profile;
+  const facts = applicantFacts(profile, job, dateInBerlin());
   const resume = profile.approved[profile.originalLanguage]
     ? profile.masters[profile.originalLanguage]
     : undefined;
@@ -354,6 +357,9 @@ async function fillAndSubmit(
       resume?.links.find(({ label }) => /portfolio|website/i.test(label))
         ?.url ?? "",
   };
+  const answerFor = (field: ReturnType<typeof controls>[number]) =>
+    knownAnswer(field, prepared, contact) ||
+    applicantAnswer(field.label, facts);
   const current = () => store.application(item.jobId);
   const pause = (details: string, questions: ApplicationQuestion[] = []) => {
     const application = current();
@@ -473,7 +479,7 @@ async function fillAndSubmit(
       const unknown = editable.filter(
         (field) =>
           field.required &&
-          !knownAnswer(field, prepared, contact) &&
+          !answerFor(field) &&
           !matched.has(fingerprintBefore + field.questionKey),
       );
       if (unknown.length) {
@@ -499,13 +505,15 @@ async function fillAndSubmit(
       }
       const entry = editable.flatMap((field) => {
         const value =
-          knownAnswer(field, prepared, contact) ||
+          answerFor(field) ||
           matched.get(fingerprintBefore + field.questionKey);
         const answer =
           field.type === "select-one" && value
             ? field.options.find((option) =>
                 [option.value, option.label].some(
-                  (label) => normalize(label) === normalize(value),
+                  (label) =>
+                    normalize(label) === normalize(value) ||
+                    (normalize(value) === "yes" && normalize(label) === "ja"),
                 ),
               )?.value
             : value;
@@ -550,7 +558,7 @@ async function fillAndSubmit(
               textTypes.has(field.type) &&
               !field.filled &&
               !attempted.has(fingerprintBefore + field.questionKey) &&
-              !knownAnswer(field, prepared, contact),
+              !answerFor(field),
           )
           .map((field) => ({ key: field.questionKey, label: field.label }));
         pause(

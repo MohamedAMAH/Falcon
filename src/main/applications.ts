@@ -13,9 +13,9 @@ import type {
   Settings,
 } from "../shared/types.js";
 import { canonicalRoute, folderName, type Store } from "./store.js";
-import { deterministic } from "./decisions.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
 import { applyingSkill } from "./skills/applying.js";
+import { applicantAnswer, applicantFacts } from "./application-facts.js";
 import {
   inspectHtml,
   publicAddress,
@@ -38,80 +38,37 @@ export function relativeDate(base: string, calendarDays: number) {
   return date.toISOString().slice(0, 10);
 }
 
-function easter(year: number) {
-  const a = year % 19,
-    b = Math.floor(year / 100),
-    c = year % 100;
-  const d = Math.floor(b / 4),
-    e = b % 4,
-    f = Math.floor((b + 8) / 25),
-    g = Math.floor((b - f + 1) / 3);
-  const h = (19 * a + b - d - g + 15) % 30,
-    i = Math.floor(c / 4),
-    k = c % 4;
-  const l = (32 + 2 * e + 2 * i - h - k) % 7,
-    m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const month = Math.floor((h + l - 7 * m + 114) / 31),
-    day = ((h + l - 7 * m + 114) % 31) + 1;
-  return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
-}
-export function businessDay(date: string, region: string) {
+function isWeekday(date: string) {
   const day = new Date(date + "T12:00:00Z").getUTCDay();
-  if (day === 0 || day === 6) return false;
-  const fixed = new Set(["01-01", "05-01", "10-03", "12-25", "12-26"]);
-  if (["BW", "BY", "ST"].includes(region)) fixed.add("01-06");
-  if (["BE", "MV"].includes(region)) fixed.add("03-08");
-  if (region === "SL") fixed.add("08-15");
-  if (region === "TH") fixed.add("09-20");
-  if (["BB", "HB", "HH", "MV", "NI", "SN", "ST", "SH", "TH"].includes(region))
-    fixed.add("10-31");
-  if (["BW", "BY", "NW", "RP", "SL"].includes(region)) fixed.add("11-01");
-  if (fixed.has(date.slice(5))) return false;
-  if (
-    region === "SN" &&
-    day === 3 &&
-    date.slice(5) >= "11-16" &&
-    date.slice(5) <= "11-22"
-  )
-    return false;
-  const sunday = easter(Number(date.slice(0, 4)));
-  const offsets = [-2, 1, 39, 50];
-  if (["BW", "BY", "HE", "NW", "RP", "SL"].includes(region)) offsets.push(60);
-  return !offsets.some((offset) => date === relativeDate(sunday, offset));
+  return day >= 1 && day <= 5;
 }
-export function addBusinessDays(date: string, days: number, region: string) {
+
+export function addBusinessDays(date: string, days: number) {
   let result = date;
   while (days > 0) {
     result = relativeDate(result, 1);
-    if (businessDay(result, region)) days--;
+    if (isWeekday(result)) days--;
   }
   return result;
 }
 export function dueReminders(
   applications: Application[],
-  region: string,
   today = dateInBerlin(),
 ) {
-  if (!businessDay(today, region)) return [];
+  if (!isWeekday(today)) return [];
   return applications.filter(
     (item) =>
       item.state === "submitted" &&
       item.submittedAt &&
       !item.dismissed &&
       (!item.snoozedUntil || item.snoozedUntil <= today) &&
-      addBusinessDays(dateInBerlin(new Date(item.submittedAt)), 5, region) <=
-        today,
+      addBusinessDays(dateInBerlin(new Date(item.submittedAt)), 5) <= today,
   );
 }
 
-export const fields = [
-  "availability",
-  "enrollment",
-  "authorization",
-  "weeklyHours",
-  "annualSalary",
-  "hourlySalary",
-] as const;
+const takesHourlyRate = (opportunity: Job["opportunity"]) =>
+  opportunity === "Werkstudent" || opportunity === "Teilzeit";
+
 export function formAnswers(
   answers: Answers,
   opportunity: Job["opportunity"],
@@ -126,16 +83,12 @@ export function formAnswers(
   return {
     ...answers.extra,
     availability,
-    enrollment: answers.enrollment,
-    authorization: answers.authorization,
-    weeklyHours:
-      answers.weeklyHours === null ? "" : String(answers.weeklyHours),
     annualSalary:
       opportunity === "Vollzeit" && answers.annualSalary !== null
         ? String(answers.annualSalary)
         : "",
     hourlySalary:
-      opportunity === "Werkstudent" && answers.hourlySalary !== null
+      takesHourlyRate(opportunity) && answers.hourlySalary !== null
         ? String(answers.hourlySalary)
         : "",
   };
@@ -268,8 +221,6 @@ export async function prepareApplication(
         ? "The requested tailoring did not produce a ready draft. Review the result and choose a version before continuing."
         : "Review a ready draft before continuing.",
     );
-  const rule = deterministic(job, settings.preferences);
-  if (rule) return block(rule.reason);
   if (job.decision?.verdict === "Filtered out")
     return block("Review or reverse the job’s exclusion before applying.");
   const live = await recheckPosting(job, transport);
@@ -320,6 +271,7 @@ export async function prepareApplication(
     }
   }
   const savedAnswers = formAnswers(settings.answers, job.opportunity);
+  const facts = applicantFacts(settings.profile, job, dateInBerlin());
   const answers = Object.assign(
     Object.create(null) as Record<string, string>,
     savedAnswers,
@@ -342,13 +294,18 @@ export async function prepareApplication(
   }
   const preset = [
     [
+      /hourly (?:rate|pay|salary)|stundenlohn|stundenvergütung/i,
+      "hourlySalary",
+    ],
+    [
+      /annual salary|yearly salary|jahresgehalt|jahresvergütung/i,
+      "annualSalary",
+    ],
+    [
       /salary|gehalt|compensation|vergütung/i,
-      job.opportunity === "Werkstudent" ? "hourlySalary" : "annualSalary",
+      takesHourlyRate(job.opportunity) ? "hourlySalary" : "annualSalary",
     ],
     [/availability|start date|verfügbar|eintritt|startdatum/i, "availability"],
-    [/enrol|immatrikul|studienstatus/i, "enrollment"],
-    [/authori[sz]ation|work permit|arbeitserlaubnis/i, "authorization"],
-    [/weekly hours|wochenstunden/i, "weeklyHours"],
   ] as const;
   const unmatched: ApplicationQuestion[] = [];
   for (const question of questions) {
@@ -361,13 +318,16 @@ export async function prepareApplication(
         ? settings.profile.examples[0]
         : "";
     answers[question.key] =
-      answers[question.key] || (field ? answers[field] : "") || example;
+      answers[question.key] ||
+      applicantAnswer(question.label, facts) ||
+      (field ? answers[field] : "") ||
+      example;
     if (!field && !answers[question.key] && !/example|beispiel/i.test(label))
       unmatched.push(question);
   }
-  const available = preset
-    .map(([, field]) => field)
-    .filter((field) => savedAnswers[field]?.trim());
+  const available = [...new Set(preset.map(([, field]) => field))].filter(
+    (field) => savedAnswers[field]?.trim(),
+  );
   const matches = await matchApplicationAnswers(
     store,
     settings,
