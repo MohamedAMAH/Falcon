@@ -146,6 +146,7 @@ export interface Settings {
   tailoringModels: Record<Provider, string>;
   applyingModels: Record<Provider, string>;
   inboxModels: Record<Provider, string>;
+  jev?: { sorting: boolean; inbox: boolean };
   contextChars: number;
   concurrency: number;
   sources: SourceConfig[];
@@ -198,7 +199,7 @@ export interface Decision {
   verdict: Verdict;
   reason: string;
   evidence: string[];
-  method: "rules" | "subscription" | "user";
+  method: "rules" | "subscription" | "jev" | "user";
 }
 
 export interface Job extends Posting {
@@ -348,9 +349,10 @@ export interface StagedAttachment {
 
 export interface Connection {
   id: string;
-  kind: "gmail" | "apify" | "site";
+  kind: "gmail" | "apify" | "typesafe" | "site";
   label: string;
   identity?: string;
+  gmailReconnectReason?: string;
 }
 
 export interface Snapshot {
@@ -426,6 +428,8 @@ export type Command =
       secret: string;
     }
   | { type: "gmail-connect"; clientId: string; clientSecret: string }
+  | { type: "gmail-reconnect"; id: string }
+  | { type: "open-gmail-personal-setup" }
   | { type: "disconnect"; id: string }
   | { type: "reminder"; id: number; action: "dismiss" | "snooze" | "resolve" }
   | { type: "retry"; id: number };
