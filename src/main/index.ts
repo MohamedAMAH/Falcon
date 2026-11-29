@@ -22,6 +22,7 @@ import type {
   Detection,
   Provider,
   Settings,
+  SetupSecretKind,
 } from "../shared/types.js";
 import {
   BROWSEROS_DOWNLOAD_URL,
@@ -55,9 +56,17 @@ import {
   prepareApplication,
   queueApplication,
 } from "./applications.js";
-import { authorizeGmail, gmailMailbox, syncMailbox } from "./mail.js";
+import {
+  authorizeGmail,
+  GmailReconnectError,
+  GmailRequestError,
+  gmailMailbox,
+  reconnectGmail,
+  syncMailbox,
+} from "./mail.js";
 import { publicAddress } from "./sources.js";
 import { loadTestFixture } from "./test-fixture.js";
+import { jevClient } from "./jev.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const project = resolve(here, "../../..");
@@ -135,6 +144,17 @@ function decrypt(id: string) {
   }
 }
 
+function configuredJev() {
+  const key = testRoot ? null : decrypt("typesafe");
+  return key ? jevClient(key) : undefined;
+}
+
+function setupSecretKey(kind: SetupSecretKind) {
+  if (kind !== "apify" && kind !== "gmail")
+    throw new Error("Unknown setup credential.");
+  return `setup-secret:${kind}`;
+}
+
 function careerSiteLogin(url: URL) {
   if (url.protocol !== "https:") return null;
   const accounts = store.connections().filter((connection) => {
@@ -166,8 +186,8 @@ function connect(
   if (!encryptionAvailable())
     throw new Error("Your operating-system secret store is unavailable.");
   const id =
-    kind === "apify"
-      ? "apify"
+    kind === "apify" || kind === "typesafe"
+      ? kind
       : kind +
         "-" +
         createHash("sha256")
@@ -208,11 +228,9 @@ async function maintain() {
   try {
     updateTray();
     const today = dateInBerlin();
-    const reminders = dueReminders(
-      store.applications(),
-      store.settings().holidayRegion,
-      today,
-    ).filter((item) => item.remindedOn !== today);
+    const reminders = dueReminders(store.applications(), today).filter(
+      (item) => item.remindedOn !== today,
+    );
     if (reminders.length) {
       for (const item of reminders)
         store.saveApplication({ ...item, remindedOn: today });
@@ -233,19 +251,40 @@ async function maintain() {
       nextMail = Date.now() + 60 * 60_000;
       for (const account of store
         .connections()
-        .filter((item) => item.kind === "gmail")) {
+        .filter(
+          (item) => item.kind === "gmail" && !item.gmailReconnectReason,
+        )) {
+        const encrypted = store.secret(account.id);
         try {
           const secret = decrypt(account.id);
-          if (secret)
-            await syncMailbox(
-              store,
-              root,
-              account.id,
-              await gmailMailbox(secret),
+          if (!secret)
+            throw new GmailRequestError(
+              "Falcon could not open the system’s secret store.",
             );
-        } catch {
+          await syncMailbox(
+            store,
+            root,
+            account.id,
+            await gmailMailbox(secret),
+            undefined,
+            undefined,
+            store.settings().jev?.inbox ? configuredJev() : undefined,
+          );
+        } catch (error) {
+          if (error instanceof GmailReconnectError && encrypted) {
+            if (
+              store.markGmailReconnectNeeded(account, encrypted, error.message)
+            )
+              store.event(
+                `Reconnect needed for ${account.label}. ${error.message}`,
+                true,
+              );
+            continue;
+          }
           store.event(
-            "A Gmail inbox could not be checked. Check Connections for the account.",
+            error instanceof GmailRequestError
+              ? `${account.label} could not be checked. ${error.message}`
+              : "A Gmail inbox could not be checked. Check Connections for the account.",
             true,
           );
         }
@@ -267,6 +306,15 @@ async function maintain() {
 function settingsPatch(patch: Partial<Settings>) {
   const current = store.settings();
   const updated = { ...current, ...patch };
+  if (patch.jev) {
+    if (
+      typeof patch.jev.sorting !== "boolean" ||
+      typeof patch.jev.inbox !== "boolean"
+    )
+      throw new Error("Check the Jev settings before saving.");
+    if ((patch.jev.sorting || patch.jev.inbox) && !decrypt("typesafe"))
+      throw new Error("Save a TypeSafe API key before enabling Jev.");
+  }
   const providers = store.get<Partial<Record<Provider, Detection>>>(
     "providers",
     {},
@@ -302,14 +350,12 @@ function settingsPatch(patch: Partial<Settings>) {
   ) {
     throw new Error("Check the settings values before saving.");
   }
-  if (
-    updated.preferences.hoursMin !== null &&
-    updated.preferences.hoursMax !== null &&
-    updated.preferences.hoursMin > updated.preferences.hoursMax
-  )
-    throw new Error("Minimum weekly hours must be at most the maximum.");
   if (current.step === 2 && updated.step > 2) {
-    const issue = cvSetupIssue(store.documents(), current.profile);
+    const issue = cvSetupIssue(
+      store.documents(),
+      current.profile,
+      store.setupDrafts().cv,
+    );
     if (issue) throw new Error(issue);
   }
   if (patch.profile) {
@@ -324,15 +370,45 @@ function settingsPatch(patch: Partial<Settings>) {
       updated.profile = { ...updated.profile, updatedAt: now() };
   }
   store.set("settings", updated);
+  if (updated.step === ONBOARDING_COMPLETE) {
+    store.run(
+      "DELETE FROM kv WHERE key IN ('setup-drafts', 'setup-attachment-drafts') OR key GLOB 'setup-secret:*'",
+    );
+  } else if (patch.step !== undefined && store.setupDrafts().ready) {
+    store.saveSetupDraft({ ready: undefined });
+  }
 }
 
 async function run(command: Command) {
   if (!window) return;
   switch (command.type) {
     case "settings":
-      settingsPatch(command.patch);
+      store.atomic(() => settingsPatch(command.patch));
       engine.tick();
       return;
+    case "setup-draft": {
+      const { step } = store.settings();
+      if (step >= ONBOARDING_COMPLETE) return false;
+      if (command.patch.ready && step !== ONBOARDING_COMPLETE - 1)
+        throw new Error("Finish the remaining setup steps first.");
+      store.saveSetupDraft(command.patch);
+      return;
+    }
+    case "setup-secret": {
+      const key = setupSecretKey(command.kind);
+      if (store.settings().step >= ONBOARDING_COMPLETE) return false;
+      if (!command.value) {
+        store.run("DELETE FROM kv WHERE key=?", key);
+        return;
+      }
+      if (!encryptionAvailable())
+        throw new Error("Your operating-system secret store is unavailable.");
+      store.set(
+        key,
+        safeStorage.encryptString(command.value).toString("base64"),
+      );
+      return;
+    }
     case "detect":
       return detectConnections();
     case "provider-install": {
@@ -371,16 +447,21 @@ async function run(command: Command) {
       });
       return;
     }
-    case "import":
-      return chooseDocuments(
+    case "import": {
+      const setupCv = command.kind === "cv" && store.settings().step === 2;
+      const imported = await chooseDocuments(
         window,
         store,
         root,
         command.kind,
-        command.kind === "cv" && store.settings().step === 2
+        setupCv
           ? () => window?.webContents.send("falcon:cv-selected")
           : undefined,
       );
+      if (imported && setupCv)
+        store.saveSetupDraft({ cv: { selectedId: null } });
+      return imported;
+    }
     case "stage-attachment":
       if (store.settings().step !== 2)
         throw new Error(
@@ -599,28 +680,64 @@ async function run(command: Command) {
       return;
     }
     case "connection":
-      return connect(
-        command.kind,
-        command.label,
-        command.secret,
-        command.identity,
+      connect(command.kind, command.label, command.secret, command.identity);
+      if (command.kind === "apify")
+        store.run("DELETE FROM kv WHERE key=?", setupSecretKey("apify"));
+      return;
+    case "open-gmail-personal-setup":
+      return shell.openExternal(
+        "https://console.cloud.google.com/auth/overview/personal?clientType=desktop",
       );
-    case "gmail-connect": {
+    case "gmail-connect":
+    case "gmail-reconnect": {
       if (testRoot || !encryptionAvailable())
         throw new Error(
           "An operating-system secret store is required for Gmail.",
         );
-      const gmail = await authorizeGmail(
-        command.clientId,
-        command.clientSecret,
-        (url) => shell.openExternal(url),
-      );
-      connect("gmail", gmail.email, gmail.secret);
+      const open = (url: string) => shell.openExternal(url);
+      if (command.type === "gmail-connect") {
+        const gmail = await authorizeGmail(
+          command.clientId.trim(),
+          command.clientSecret.trim(),
+          open,
+        );
+        connect("gmail", gmail.email, gmail.secret);
+        store.run("DELETE FROM kv WHERE key=?", setupSecretKey("gmail"));
+      } else {
+        const account = store.connections().find(({ id }) => id === command.id);
+        const encrypted = store.secret(command.id);
+        const secret = decrypt(command.id);
+        if (account?.kind !== "gmail" || !encrypted || !secret)
+          throw new Error(
+            "Falcon could not open this Gmail connection. Enter your Desktop app credentials again.",
+          );
+        const gmail = await reconnectGmail(secret, open);
+        if (gmail.email.toLowerCase() !== account.label.toLowerCase())
+          throw new Error(
+            `Sign in as ${account.label} to reconnect this inbox.`,
+          );
+        if (!store.secret(command.id)?.equals(encrypted))
+          throw new Error(
+            "This Gmail connection changed during sign-in. Try again from Connections.",
+          );
+        store.saveConnection(
+          { ...account, gmailReconnectReason: undefined },
+          safeStorage.encryptString(gmail.secret),
+        );
+      }
       nextMail = 0;
       return;
     }
     case "disconnect":
-      store.run("DELETE FROM connections WHERE id=?", command.id);
+      store.atomic(() => {
+        store.run("DELETE FROM connections WHERE id=?", command.id);
+        if (command.id === "typesafe") {
+          store.set("settings", {
+            ...store.settings(),
+            jev: { sorting: false, inbox: false },
+          });
+        }
+      });
       return;
     case "reminder": {
       const item = store.application(command.id);
@@ -629,11 +746,7 @@ async function run(command: Command) {
         command.action === "snooze"
           ? {
               ...item,
-              snoozedUntil: addBusinessDays(
-                dateInBerlin(),
-                1,
-                store.settings().holidayRegion,
-              ),
+              snoozedUntil: addBusinessDays(dateInBerlin(), 1),
             }
           : { ...item, dismissed: true },
       );
@@ -666,7 +779,7 @@ async function initialize() {
   root = engineRoot(app.getPath("userData"));
   await mkdir(root, { recursive: true });
   store = new Store(join(root, "falcon.sqlite"));
-  attachmentDrafts = new AttachmentDrafts(store);
+  attachmentDrafts = new AttachmentDrafts(store, root);
   if (!testRoot) store.set("providers", {});
   fixture =
     testRoot && process.env.FALCON_TEST_FIXTURE
@@ -690,7 +803,12 @@ async function initialize() {
               login: careerSiteLogin,
             }),
     },
-    { credential: () => decrypt("apify"), paid: !testRoot, ...fixture },
+    {
+      credential: () => decrypt("apify"),
+      paid: !testRoot,
+      jev: configuredJev,
+      ...fixture,
+    },
   );
   const requireMainFrame = (event: IpcMainInvokeEvent) => {
     if (
@@ -704,22 +822,31 @@ async function initialize() {
     requireMainFrame(event);
     return {
       ...engine.snapshot(
-        dueReminders(store.applications(), store.settings().holidayRegion).map(
-          (item) => item.jobId,
-        ),
+        dueReminders(store.applications()).map((item) => item.jobId),
       ),
       ...attachmentDrafts.snapshot(),
+      setupDrafts: store.setupDrafts(),
     };
   });
   ipcMain.handle("falcon:run", (event, command: Command) => {
     requireMainFrame(event);
     return run(command);
   });
+  ipcMain.handle("falcon:setup-secret", (event, kind: SetupSecretKind) => {
+    requireMainFrame(event);
+    const key = setupSecretKey(kind);
+    if (store.settings().step >= ONBOARDING_COMPLETE || !encryptionAvailable())
+      return "";
+    const cipher = store.get(key, "");
+    if (!cipher) return "";
+    return safeStorage.decryptString(Buffer.from(cipher, "base64"));
+  });
   ipcMain.handle("falcon:drop-cv", async (event, path: string) => {
     requireMainFrame(event);
     if (!path || store.settings().step !== 2)
       throw new Error("Drop the CV in Documents during setup.");
     await importDocuments(store, root, [path], "cv");
+    store.saveSetupDraft({ cv: { selectedId: null } });
   });
   ipcMain.handle("falcon:preview", async (event, id: number, file: string) => {
     requireMainFrame(event);

@@ -13,10 +13,13 @@ import type {
   SearchRun,
   SessionLog,
   Settings,
+  SetupDrafts,
   SourceResult,
 } from "../shared/types.js";
-import { defaultSettings } from "./defaults.js";
+import { defaultSettings, xingSource } from "./defaults.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
+import { preferredOpportunityTypes } from "../shared/opportunities.js";
+import { normalizeFields } from "../shared/occupations.js";
 
 const encode = JSON.stringify;
 const decode = <T>(value: unknown): T => JSON.parse(String(value)) as T;
@@ -198,6 +201,159 @@ export class Store {
         this.db.exec("PRAGMA user_version=7");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 7) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const answers = { ...settings.answers } as Settings["answers"] &
+            Partial<Record<"enrollment" | "authorization", unknown>>;
+          delete answers.enrollment;
+          delete answers.authorization;
+          this.set("settings", { ...settings, answers });
+        }
+        this.db.exec("PRAGMA user_version=8");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 8) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const answers = { ...settings.answers } as Settings["answers"] & {
+            weeklyHours?: unknown;
+          };
+          delete answers.weeklyHours;
+          this.set("settings", { ...settings, answers });
+        }
+        this.db.exec("PRAGMA user_version=9");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 9) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const preferences = { ...settings.preferences } as Preferences & {
+            opportunityRequired?: unknown;
+          };
+          delete preferences.opportunityRequired;
+          this.set("settings", { ...settings, preferences });
+        }
+        this.run(
+          `UPDATE jobs SET decision=json_set(decision, '$.verdict', 'Possible match',
+            '$.reason', 'The posting lists a different opportunity type.')
+          WHERE json_extract(decision, '$.method')='rules'
+            AND json_extract(decision, '$.reason')='The opportunity type is outside your requirements.'`,
+        );
+        this.db.exec("PRAGMA user_version=10");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 10) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const preferences = settings.preferences;
+          const opportunities = preferredOpportunityTypes(
+            preferences.opportunities,
+          );
+          this.set("settings", {
+            ...settings,
+            preferences: { ...preferences, opportunities },
+          });
+        }
+        this.db.exec("PRAGMA user_version=11");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 11) {
+      this.atomic(() => {
+        const settings = this.get<
+          (Settings & { holidayRegion?: unknown }) | null
+        >("settings", null);
+        if (settings) {
+          delete settings.holidayRegion;
+          const { occupations, opportunities, places, intervalMinutes } =
+            settings.preferences;
+          this.set("settings", {
+            ...settings,
+            preferences: {
+              occupations,
+              opportunities,
+              places,
+              intervalMinutes,
+            },
+          });
+        }
+        this.run(
+          `UPDATE jobs SET decision=json_set(decision, '$.verdict', 'Possible match',
+            '$.reason', 'Review this posting against your current search preferences.')
+          WHERE json_extract(decision, '$.method')='rules'
+            AND json_extract(decision, '$.reason')='The published weekly hours are outside your range.'`,
+        );
+        this.db.exec("PRAGMA user_version=12");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 12) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const places = settings.preferences.places.map(
+            ({ name, kind, state, modes }) => ({ name, kind, state, modes }),
+          );
+          this.set("settings", {
+            ...settings,
+            preferences: { ...settings.preferences, places },
+          });
+        }
+        this.run(
+          `UPDATE jobs SET decision=json_set(decision, '$.verdict', 'Possible match',
+            '$.reason', 'This posting is outside your preferred locations or work modes.')
+          WHERE json_extract(decision, '$.method')='rules'
+            AND json_extract(decision, '$.reason')='The published location and work mode do not match a required place.'`,
+        );
+        this.db.exec("PRAGMA user_version=13");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 13) {
+      this.atomic(() => {
+        const addXing = (sources: Settings["sources"]) => [
+          ...sources.filter(({ paid }) => !paid),
+          xingSource,
+          ...sources.filter(({ paid }) => paid),
+        ];
+        const settings = this.get<Settings | null>("settings", null);
+        if (
+          settings?.sources &&
+          !settings.sources.some(({ id }) => id === xingSource.id)
+        )
+          this.set("settings", {
+            ...settings,
+            sources: addXing(settings.sources),
+          });
+        const { sources } = this.setupDrafts();
+        if (sources && !sources.some(({ id }) => id === xingSource.id))
+          this.saveSetupDraft({ sources: addXing(sources) });
+        this.db.exec("PRAGMA user_version=14");
+      });
+    }
+    const fieldVersion = this.row("PRAGMA user_version")?.user_version;
+    if (fieldVersion === 14 || fieldVersion === 15) {
+      this.atomic(() => {
+        const upgrade = (preferences: Preferences): Preferences => ({
+          ...preferences,
+          occupations: normalizeFields(preferences.occupations),
+        });
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings)
+          this.set("settings", {
+            ...settings,
+            preferences: upgrade(settings.preferences),
+          });
+        const { search } = this.setupDrafts();
+        if (search)
+          this.saveSetupDraft({
+            search: { ...search, preferences: upgrade(search.preferences) },
+          });
+        this.db.exec("PRAGMA user_version=16");
+      });
+    }
   }
   atomic<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -232,6 +388,12 @@ export class Store {
   }
   settings() {
     return this.get<Settings>("settings", defaultSettings);
+  }
+  setupDrafts() {
+    return this.get<SetupDrafts>("setup-drafts", {});
+  }
+  saveSetupDraft(patch: Partial<SetupDrafts>) {
+    this.set("setup-drafts", { ...this.setupDrafts(), ...patch });
   }
   event(message: string, error = false) {
     this.run(
@@ -498,6 +660,16 @@ export class Store {
       value.id,
       encode(value),
       secret,
+    );
+  }
+  markGmailReconnectNeeded(value: Connection, secret: Buffer, reason: string) {
+    return Boolean(
+      this.run(
+        "UPDATE connections SET data=? WHERE id=? AND secret=?",
+        encode({ ...value, gmailReconnectReason: reason }),
+        value.id,
+        secret,
+      ).changes,
     );
   }
   secret(id: string) {

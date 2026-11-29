@@ -1,26 +1,5 @@
-import type { Settings } from "../shared/types.js";
+import type { Settings, SourceConfig } from "../shared/types.js";
 
-export const occupations = [
-  "Softwareentwickler",
-  "Fachinformatiker Anwendungsentwicklung",
-  "Data Scientist",
-  "Data Engineer",
-  "Machine Learning Engineer",
-  "IT-Sicherheit",
-  "DevOps Engineer",
-  "Webentwickler",
-  "IT-Support",
-  "IT-Projektmanagement",
-  "Wissenschaftlicher Mitarbeiter",
-];
-export const opportunities = [
-  "Vollzeit",
-  "Teilzeit",
-  "Werkstudent",
-  "Praktikum",
-  "Abschlussarbeit",
-  "Ausbildung",
-] as const;
 export const places = [
   "Dortmund",
   "Bochum",
@@ -67,6 +46,14 @@ const modelIds = ({ codex, claude }: typeof fastModels) => ({
 
 export const cvReviewModels = modelIds(capableModels);
 
+export const xingSource: SourceConfig = {
+  id: "xing",
+  label: "XING",
+  paid: false,
+  enabled: true,
+  budget: 0,
+};
+
 export const defaultSettings: Settings = {
   step: 0,
   setupStarted: false,
@@ -75,6 +62,7 @@ export const defaultSettings: Settings = {
   tailoringModels: modelIds(modelDefaults.tailoringModels),
   applyingModels: modelIds(modelDefaults.applyingModels),
   inboxModels: modelIds(modelDefaults.inboxModels),
+  jev: { sorting: false, inbox: false },
   contextChars: 160_000,
   concurrency: 2,
   sources: [
@@ -92,6 +80,7 @@ export const defaultSettings: Settings = {
       enabled: true,
       budget: 0,
     },
+    xingSource,
     {
       id: "linkedin",
       label: "LinkedIn through Apify",
@@ -117,13 +106,8 @@ export const defaultSettings: Settings = {
   preferences: {
     occupations: [],
     opportunities: [],
-    opportunityRequired: false,
     places: [],
-    hoursMin: null,
-    hoursMax: null,
-    hoursRequired: false,
     intervalMinutes: 60,
-    dealbreakers: [],
   },
   profile: {
     masters: {},
@@ -139,13 +123,9 @@ export const defaultSettings: Settings = {
   answers: {
     availability: "",
     relativeWeeks: null,
-    enrollment: "",
-    authorization: "",
-    weeklyHours: null,
     annualSalary: null,
     hourlySalary: null,
     examples: "ask",
     extra: {},
   },
-  holidayRegion: "NW",
 };

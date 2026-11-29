@@ -20,24 +20,19 @@ export type Language = "en" | "de";
 export type Lane = "sorting" | "tailoring" | "applying";
 export type WorkMode = "on-site" | "hybrid" | "remote";
 export type Verdict = "Strong match" | "Possible match" | "Filtered out";
+
 export interface Place {
   name: string;
   kind: "municipality" | "region";
   state?: string;
   modes: WorkMode[];
-  required: boolean;
 }
 
 export interface Preferences {
   occupations: string[];
   opportunities: Opportunity[];
-  opportunityRequired: boolean;
   places: Place[];
-  hoursMin: number | null;
-  hoursMax: number | null;
-  hoursRequired: boolean;
   intervalMinutes: number;
-  dealbreakers: string[];
 }
 
 export interface Link {
@@ -121,9 +116,6 @@ export interface Profile {
 export interface Answers {
   availability: "immediate" | "relative" | "";
   relativeWeeks: number | null;
-  enrollment: string;
-  authorization: string;
-  weeklyHours: number | null;
   annualSalary: number | null;
   hourlySalary: number | null;
   examples: "ask" | "use";
@@ -153,7 +145,6 @@ export interface Settings {
   preferences: Preferences;
   profile: Profile;
   answers: Answers;
-  holidayRegion: string;
 }
 
 export interface SetupDrafts {
