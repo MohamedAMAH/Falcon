@@ -1,0 +1,306 @@
+import {
+  areaCityNames,
+  foldPlace,
+  nationwidePlace,
+  placeLabel,
+  stateCityNames,
+} from "../../shared/places";
+import { opportunityLabel } from "../../shared/opportunities";
+import type { Application, Job, QueueItem, Snapshot } from "../../shared/types";
+import { stamp } from "../ui";
+import type { ActivityItem, Attention, DashboardJob, Source } from "./data";
+
+export const laneLabels = {
+  sorting: "Sorting",
+  tailoring: "Tailoring",
+  applying: "Applying",
+} as const;
+
+export const applicationLabels: Record<Application["state"], string> = {
+  queued: "Queued",
+  "needs-input": "Needs input",
+  "entry-point": "Application ready",
+  uncertain: "Outcome uncertain",
+  submitted: "Submitted",
+  interview: "Interview",
+  offer: "Offer",
+  rejected: "Rejected",
+};
+
+export const isActive = (task: QueueItem) =>
+  task.state === "queued" ||
+  task.state === "running" ||
+  task.state === "waiting";
+
+const verdicts = {
+  "Strong match": "strong",
+  "Possible match": "possible",
+  "Filtered out": "filtered",
+} as const;
+
+export const modes = {
+  "on-site": "On site",
+  hybrid: "Hybrid",
+  remote: "Remote",
+} as const;
+
+export function matchesSource(job: DashboardJob, key: string) {
+  return job.sourceIds.includes(key);
+}
+
+const hoursSince = (value: string, now: number) =>
+  Math.max(0, (now - Date.parse(value)) / 3_600_000);
+
+const cleanLocation = (value: string) =>
+  foldPlace(value).split(/[,()]/)[0].trim();
+
+function matchingPlace(job: Job, choices: ReturnType<typeof preparePlaces>) {
+  const names = job.places.map(cleanLocation);
+  const mode = job.mode;
+  const rank = choices.findIndex(
+    ({ place, names: included, nationwide }) =>
+      (!mode || place.modes.includes(mode)) &&
+      (names.some((name) => included.has(name)) ||
+        (nationwide && !!mode && (names.length > 0 || mode === "remote"))),
+  );
+  return rank < 0 ? choices.length : rank;
+}
+
+function preparePlaces(places: Snapshot["settings"]["preferences"]["places"]) {
+  return places.map((place) => ({
+    place,
+    nationwide: place.kind === "region" && place.name === nationwidePlace.name,
+    names: new Set(
+      [place.name, ...areaCityNames(place), ...stateCityNames(place)].map(
+        cleanLocation,
+      ),
+    ),
+  }));
+}
+
+function stage(application: Application | undefined, job: DashboardJob) {
+  if (!application) return job.draft === "approved" ? "to-apply" : "none";
+  switch (application.state) {
+    case "interview":
+    case "offer":
+    case "rejected":
+      return application.state;
+    case "submitted":
+      return "applied";
+    default:
+      return "applying";
+  }
+}
+
+const dayFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "long",
+  timeZone: "Europe/Berlin",
+});
+const timeFormat = new Intl.DateTimeFormat(undefined, {
+  timeStyle: "short",
+  timeZone: "Europe/Berlin",
+});
+
+function activityLane(text: string): ActivityItem["lane"] {
+  if (/\binbox\b|\bmail\b|gmail/i.test(text)) return "Inbox";
+  if (/tailor|draft/i.test(text)) return "Tailoring";
+  if (/application|submission|applying|receipt/i.test(text)) return "Applying";
+  if (/\bsort(?:ing)?\b|queued .* postings/i.test(text)) return "Sorting";
+  if (/search|source/i.test(text)) return "Search";
+  return "General";
+}
+
+export function fromSnapshot(data: Snapshot, now = Date.now()) {
+  const choices = preparePlaces(data.settings.preferences.places);
+  const places = choices.map(({ place }, index) => ({
+    name: placeLabel(place),
+    hint: place.modes.map((mode) => modes[mode]).join(" · "),
+    tone: "p" + ((index % 5) + 1),
+  }));
+  const rankedPlaces = [
+    ...places,
+    { name: "Other", hint: "Outside your ranked places", tone: "p-other" },
+  ];
+  const applications = new Map(
+    data.applications.map((item) => [item.jobId, item]),
+  );
+  const drafts = new Map<number, Snapshot["drafts"][number]>();
+  for (const draft of data.drafts)
+    if (!drafts.has(draft.jobId)) drafts.set(draft.jobId, draft);
+  const tailoring = new Set(
+    data.queues
+      .filter((task) => task.lane === "tailoring" && isActive(task))
+      .map((task) => task.jobId),
+  );
+  const sourceNames = new Map(
+    data.settings.sources.map((source) => [source.id, source.label]),
+  );
+  const jobs: DashboardJob[] = data.jobs.map((job) => {
+    const draft = drafts.get(job.id);
+    const application = applications.get(job.id);
+    const entry: DashboardJob = {
+      id: job.id,
+      title: job.title,
+      company: job.company,
+      city: job.places.join(" · "),
+      place: matchingPlace(job, choices),
+      mode: job.mode ? modes[job.mode] : null,
+      kind: job.opportunity
+        ? opportunityLabel(job.opportunity)
+        : "Type unspecified",
+      source: sourceNames.get(job.source) ?? job.source,
+      sourceIds: data.jobSources?.[job.id] ?? [job.source],
+      hoursAgo: hoursSince(job.firstSeen, now),
+      postedHoursAgo: hoursSince(job.postedAt ?? job.firstSeen, now),
+      isNew: job.id > (data.jobsSeenThrough ?? 0),
+      verdict: job.decision ? verdicts[job.decision.verdict] : "pending",
+      reason: job.decision?.reason ?? job.review ?? "Waiting for sorting.",
+      draft: tailoring.has(job.id)
+        ? "tailoring"
+        : draft?.approvedAt
+          ? "approved"
+          : draft
+            ? "ready"
+            : "none",
+      stage: "none",
+      stageNote: application?.details || undefined,
+    };
+    entry.stage = stage(application, entry);
+    return entry;
+  });
+
+  const results = new Map<
+    string,
+    { result: Snapshot["searches"][number]["results"][number]; started: string }
+  >();
+  for (const run of data.searches)
+    for (const result of run.results)
+      if (!results.has(result.source))
+        results.set(result.source, { result, started: run.started });
+  const sources: Source[] = data.settings.sources.map((source) => {
+    const last = results.get(source.id);
+    const result = last?.result;
+    const state = !source.enabled
+      ? "off"
+      : !result
+        ? "waiting"
+        : result.state === "pending" || result.state === "running"
+          ? "running"
+          : result.state === "failed"
+            ? "failed"
+            : result.state === "capped" || result.state === "budget"
+              ? "limited"
+              : "ok";
+    const postings = jobs.filter((job) => matchesSource(job, source.id));
+    return {
+      id: source.id,
+      name: source.label,
+      kind: source.paid ? "Apify" : "Free job board",
+      paid: source.paid,
+      budget: source.budget,
+      state,
+      found: postings.length,
+      fresh: postings.filter((job) => job.isNew).length,
+      lastRun: last ? stamp(last.started) : "Not run yet",
+      note:
+        (result &&
+          "Last search: " +
+            result.count +
+            " results · " +
+            result.pages +
+            " pages") ||
+        "",
+      error: result?.message || undefined,
+    };
+  });
+
+  const attention: Attention[] = [];
+  for (const source of sources)
+    if (source.state === "failed")
+      attention.push({
+        id: "source-" + source.id,
+        kind: "source",
+        title: source.name + " failed",
+        detail: source.error ?? source.lastRun,
+        action: "View source",
+        problem: true,
+      });
+  for (const connection of data.connections)
+    if (connection.gmailReconnectReason)
+      attention.push({
+        id: connection.id,
+        kind: "reconnect",
+        title: connection.label + " needs to be reconnected",
+        detail: connection.gmailReconnectReason,
+        action: "Reconnect",
+        problem: true,
+      });
+  for (const job of jobs) {
+    const application = applications.get(job.id);
+    const reminder = data.reminders.includes(job.id);
+    const detail = application?.details ?? "";
+    const item = { jobId: job.id, id: "job-" + job.id };
+    if (
+      application &&
+      ["uncertain", "needs-input", "entry-point"].includes(application.state)
+    )
+      attention.push({
+        ...item,
+        kind: "captcha",
+        title: applicationLabels[application.state] + " · " + job.title,
+        detail: detail || job.company,
+        action: "View application",
+      });
+    else if (
+      reminder ||
+      application?.state === "interview" ||
+      application?.state === "offer"
+    )
+      attention.push({
+        ...item,
+        kind: "reply",
+        title:
+          (reminder ? "Follow up" : applicationLabels[application!.state]) +
+          " · " +
+          job.company,
+        detail: detail || job.title,
+        action: "View application",
+      });
+    else if (!application && job.draft === "ready")
+      attention.push({
+        ...item,
+        kind: "draft",
+        title: "Drafts to review · " + job.title,
+        detail: job.company,
+        action: "Review",
+      });
+  }
+
+  const activity: ActivityItem[] = [
+    ...data.activity.map(({ at, message, error }) => ({
+      at,
+      text: message,
+      error,
+      lane: activityLane(message),
+    })),
+    ...data.sessions.slice(0, 100).map((session) => ({
+      at: session.at,
+      jobId: session.jobId ?? undefined,
+      text: [session.task.replaceAll("-", " "), session.model, session.outcome]
+        .filter(Boolean)
+        .join(" · "),
+      error: /fail|error|limited/i.test(session.outcome),
+      lane: /\bmail|inbox/i.test(session.task)
+        ? ("Inbox" as const)
+        : activityLane(session.task),
+    })),
+  ]
+    .sort((a, b) => b.at.localeCompare(a.at))
+    .map((item) => ({
+      ...item,
+      day: dayFormat.format(new Date(item.at)),
+      at: timeFormat.format(new Date(item.at)),
+    }));
+
+  return { jobs, sources, activity, attention, places, rankedPlaces };
+}
