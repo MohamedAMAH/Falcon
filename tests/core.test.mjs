@@ -61,7 +61,9 @@ const model = (output, id = "session") => ({
 test("place search ranks name fragments and distinguishes German cities by state", () => {
   const search = (value) => searchPlaces(placeGroups, nationwidePlace, value);
   assert.deepEqual(
-    search("Ruhr").slice(0, 2).map(({ name }) => name),
+    search("Ruhr")
+      .slice(0, 2)
+      .map(({ name }) => name),
     ["Ruhrgebiet", "Rhein-Ruhr"],
   );
   assert.equal(search("gebiet")[0].name, "Ruhrgebiet");
@@ -85,7 +87,9 @@ test("place search ranks name fragments and distinguishes German cities by state
   const rheinRuhr = areaCityNames({ name: "Rhein-Ruhr", kind: "region" });
   assert.ok(rheinRuhr.includes("Düsseldorf"));
   assert.ok(ruhr.every((city) => rheinRuhr.includes(city)));
-  assert.ok(search("Oer-Erkenschwick").some(({ name }) => name === "Ruhrgebiet"));
+  assert.ok(
+    search("Oer-Erkenschwick").some(({ name }) => name === "Ruhrgebiet"),
+  );
   assert.ok(
     placeGroups
       .find(({ label }) => label === "Areas")
@@ -126,7 +130,9 @@ test("place coverage respects rank, geographic boundaries, and work modes", () =
     "Berlin-Brandenburg",
   );
   assert.equal(
-    coveringPreference(region("Metropolregion Hamburg"), [region("Schleswig-Holstein")]),
+    coveringPreference(region("Metropolregion Hamburg"), [
+      region("Schleswig-Holstein"),
+    ]),
     undefined,
   );
   const lichtenau = {
@@ -810,7 +816,8 @@ test("Apify adapters consume recorded response shapes and release mode makes zer
       positionName: "Engineer",
       company: "Recorded Indeed",
       description: "Build software",
-      externalApplyLink: "https://jobs.example.com/indeed?utm_source=indeed&id=22",
+      externalApplyLink:
+        "https://jobs.example.com/indeed?utm_source=indeed&id=22",
       postedAt: null,
       postingDateParsed: "2026-11-26T20:16:57.244Z",
     },
@@ -1065,6 +1072,22 @@ test("search holds one run and saves the exact criteria used for each", async ()
     store.searches().map((run) => run.criteria.occupations),
     [["Second"], ["First"]],
   );
+  const scheduled = engine.snapshot([]).nextSearchAt;
+  const original = store.lastFullSearch();
+  const retry = settings.sources[0];
+  store.set("settings", {
+    ...store.settings(),
+    sources: [retry, { ...settings.sources[1], enabled: true }],
+  });
+  await engine.search(retry.id);
+  const latest = store.searches()[0];
+  assert.equal(latest.retry, true);
+  assert.deepEqual(
+    latest.results.map((result) => result.source),
+    [retry.id],
+  );
+  assert.equal(store.lastFullSearch().id, original.id);
+  assert.equal(engine.snapshot([]).nextSearchAt, scheduled);
 });
 
 test("opening a previously extracted CV recovers its header and body formatting from the original PDF", async () => {

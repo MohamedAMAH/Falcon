@@ -354,6 +354,19 @@ export class Store {
         this.db.exec("PRAGMA user_version=16");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 16) {
+      this.atomic(() => {
+        if (
+          !this.rows("PRAGMA table_info(searches)").some(
+            (column) => column.name === "retry",
+          )
+        )
+          this.db.exec(
+            "ALTER TABLE searches ADD COLUMN retry INTEGER NOT NULL DEFAULT 0",
+          );
+        this.db.exec("PRAGMA user_version=17");
+      });
+    }
   }
   atomic<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -506,6 +519,12 @@ export class Store {
       "SELECT * FROM jobs ORDER BY posted DESC NULLS LAST, first_seen DESC, id DESC",
     ).map((row) => this.readJob(row));
   }
+  jobSources() {
+    const sources: Record<number, string[]> = {};
+    for (const row of this.rows("SELECT DISTINCT job_id,source FROM origins"))
+      (sources[Number(row.job_id)] ??= []).push(String(row.source));
+    return sources;
+  }
   decide(id: number, decision: Decision | null, review: string | null = null) {
     this.run(
       "UPDATE jobs SET decision=?,review=? WHERE id=?",
@@ -594,6 +613,17 @@ export class Store {
       decode<Draft>(row.data),
     );
   }
+  approveDraft(id: number) {
+    const draft = this.draft(id);
+    if (!draft || draft.status !== "ready")
+      throw new Error("Choose a ready draft before approving it.");
+    if (!draft.approvedAt)
+      this.run(
+        "UPDATE drafts SET data=? WHERE id=?",
+        encode({ ...draft, approvedAt: now() }),
+        id,
+      );
+  }
   saveDraft(taskId: number, data: Omit<Draft, "id">) {
     return this.atomic(() => {
       const previous = this.row(
@@ -676,13 +706,14 @@ export class Store {
     const row = this.row("SELECT secret FROM connections WHERE id=?", id);
     return row ? Buffer.from(row.secret as Uint8Array) : null;
   }
-  startSearch(criteria: Preferences, results: SourceResult[]) {
+  startSearch(criteria: Preferences, results: SourceResult[], retry?: true) {
     return Number(
       this.run(
-        "INSERT INTO searches(started,criteria,results) VALUES (?,?,?)",
+        "INSERT INTO searches(started,criteria,results,retry) VALUES (?,?,?,?)",
         now(),
         encode(criteria),
         encode(results),
+        Number(!!retry),
       ).lastInsertRowid,
     );
   }
@@ -690,6 +721,12 @@ export class Store {
     return this.rows("SELECT * FROM searches ORDER BY id DESC LIMIT 30").map(
       this.readSearch,
     );
+  }
+  lastFullSearch() {
+    const row = this.row(
+      "SELECT * FROM searches WHERE retry=0 ORDER BY id DESC LIMIT 1",
+    );
+    return row ? this.readSearch(row) : null;
   }
   search(id: number) {
     const row = this.row("SELECT * FROM searches WHERE id=?", id);
@@ -702,6 +739,7 @@ export class Store {
       finished: row.finished ? String(row.finished) : null,
       criteria: decode(row.criteria),
       results: decode(row.results),
+      ...(row.retry ? { retry: true as const } : {}),
     };
   }
   updateSearch(run: SearchRun) {

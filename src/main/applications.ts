@@ -158,7 +158,7 @@ export function queueApplication(
   const existing = store.application(jobId);
   if (
     existing &&
-    (["uncertain", "submitted", "rejected", "interview"].includes(
+    (["uncertain", "submitted", "rejected", "interview", "offer"].includes(
       existing.state,
     ) ||
       (existing.autoSubmit &&

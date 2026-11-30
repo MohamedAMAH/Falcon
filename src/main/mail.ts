@@ -617,7 +617,7 @@ export async function syncMailbox(
       }
       if (
         ["receipt", "rejection", "interview"].includes(match.kind) &&
-        ["uncertain", "submitted", "rejected", "interview"].includes(
+        ["uncertain", "submitted", "rejected", "interview", "offer"].includes(
           application.state,
         )
       ) {
@@ -643,8 +643,8 @@ export async function syncMailbox(
               thread: mail.thread,
             };
         } else if (
-          !application.lastMailAt ||
-          mail.date >= application.lastMailAt
+          (application.state !== "offer" || match.kind === "rejection") &&
+          (!application.lastMailAt || mail.date >= application.lastMailAt)
         ) {
           updated = {
             ...application,

@@ -32,7 +32,7 @@ export class Engine {
     this.store.recover();
     this.timer = setInterval(() => {
       this.tick();
-      const { step, preferences } = this.store.settings();
+      const { step } = this.store.settings();
       if (
         step < ONBOARDING_COMPLETE ||
         this.searchRunning ||
@@ -40,11 +40,10 @@ export class Engine {
       )
         return;
       const previous = this.store.searches()[0];
+      const next = this.nextSearchAt();
       if (
         previous &&
-        (!previous.finished ||
-          Date.now() - Date.parse(previous.started) >=
-            preferences.intervalMinutes * 60_000)
+        (!previous.finished || (next && Date.now() >= Date.parse(next)))
       ) {
         void this.search().catch(() =>
           this.store.event(
@@ -71,6 +70,33 @@ export class Engine {
     this.tick();
   }
 
+  pauseAll(paused: boolean) {
+    this.store.atomic(() => {
+      this.store.set("paused", {
+        sorting: paused,
+        tailoring: paused,
+        applying: paused,
+      });
+      this.store.set("searchPaused", paused);
+      this.store.event(
+        paused ? "Background work paused." : "Background work resumed.",
+      );
+    });
+    this.tick();
+  }
+
+  private nextSearchAt() {
+    if (this.store.get("searchPaused", false)) return null;
+    const { sources, preferences } = this.store.settings();
+    if (!sources.some((source) => source.enabled)) return null;
+    const last = this.store.lastFullSearch();
+    return last
+      ? new Date(
+          Date.parse(last.started) + preferences.intervalMinutes * 60_000,
+        ).toISOString()
+      : null;
+  }
+
   providerPause() {
     const settings = this.store.settings();
     const current = this.store.get<Partial<Record<Provider, string>>>(
@@ -81,13 +107,25 @@ export class Engine {
     return until && Date.parse(until) > Date.now() ? until : null;
   }
 
-  async search() {
-    if (this.searchRunning) return;
+  async search(onlySource?: string) {
+    if (this.searchRunning) {
+      if (onlySource)
+        throw new Error(
+          "Wait for the current search to finish before retrying a source.",
+        );
+      return;
+    }
     if (this.store.get("searchPaused", false))
       throw new Error("Resume sorting to start the search.");
     const settings = this.store.settings();
-    const sources = settings.sources.filter((source) => source.enabled);
+    const sources = settings.sources.filter(
+      (source) => source.enabled && (!onlySource || source.id === onlySource),
+    );
     const last = this.store.searches()[0];
+    if (onlySource && (!sources.length || (last && !last.finished)))
+      throw new Error(
+        "Enable this source and wait for the current search to finish before retrying it.",
+      );
     if ((!last || last.finished) && !sources.length)
       throw new Error("Enable at least one source first.");
     this.searchRunning = true;
@@ -102,6 +140,7 @@ export class Engine {
             pages: 0,
             message: "",
           })),
+          onlySource ? true : undefined,
         );
       const current = this.store.searches()[0];
       if (!current) throw new Error("The search could not be created.");
@@ -247,6 +286,10 @@ export class Engine {
       sessions: this.store.sessions(),
       searches: this.store.searches(),
       reminders,
+      jobsSeenThrough: this.store.get("jobs-seen-through", 0),
+      jobSources: this.store.jobSources(),
+      weeklyApplicationGoal: this.store.get("weekly-application-goal", 10),
+      nextSearchAt: this.nextSearchAt(),
     };
   }
 }

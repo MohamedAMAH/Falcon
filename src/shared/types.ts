@@ -211,6 +211,7 @@ export interface Draft {
   pages: number;
   status: "ready" | "needs-review";
   notes: string;
+  approvedAt?: string;
 }
 
 export type ApplicationStatus =
@@ -220,7 +221,8 @@ export type ApplicationStatus =
   | "uncertain"
   | "submitted"
   | "rejected"
-  | "interview";
+  | "interview"
+  | "offer";
 export interface ApplicationQuestion {
   key: string;
   label: string;
@@ -312,6 +314,7 @@ export interface SearchRun {
   finished: string | null;
   criteria: Preferences;
   results: SourceResult[];
+  retry?: true;
 }
 
 export interface DocumentRecord {
@@ -366,6 +369,11 @@ export interface Snapshot {
   sessions: SessionLog[];
   searches: SearchRun[];
   reminders: number[];
+  jobsSeenThrough?: number;
+  jobSources?: Record<number, string[]>;
+  weeklyApplicationGoal?: number;
+  nextSearchAt?: string | null;
+  launchAtLogin?: boolean;
 }
 
 export type Command =
@@ -377,8 +385,18 @@ export type Command =
   | { type: "detect-browser" }
   | { type: "browser-download" }
   | { type: "search" }
+  | { type: "retry-source"; id: string }
+  | {
+      type: "source-config";
+      id: string;
+      patch: Partial<Pick<SourceConfig, "enabled" | "budget">>;
+    }
   | { type: "recheck" }
   | { type: "pause"; lane: Lane; paused: boolean }
+  | { type: "pause-all"; paused: boolean }
+  | { type: "mark-jobs-seen"; through: number }
+  | { type: "weekly-application-goal"; goal: number }
+  | { type: "launch-at-login"; enabled: boolean }
   | { type: "decision"; id: number; verdict: Verdict }
   | { type: "import"; kind: DocumentRecord["kind"] }
   | { type: "stage-attachment"; id: string }
@@ -390,7 +408,13 @@ export type Command =
   | { type: "translate" }
   | { type: "save-master"; resume: Resume; approved: boolean }
   | { type: "tailor"; id: number; comments: string }
-  | { type: "apply"; id: number; draftId?: number }
+  | { type: "approve-draft"; id: number }
+  | { type: "apply"; id: number; draftId?: number; reviewed?: true }
+  | {
+      type: "application-outcome";
+      id: number;
+      outcome: "interview" | "offer" | "rejected";
+    }
   | {
       type: "record-application";
       id: number;

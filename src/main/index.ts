@@ -305,6 +305,14 @@ async function maintain() {
 
 function settingsPatch(patch: Partial<Settings>) {
   const current = store.settings();
+  if (
+    current.step === ONBOARDING_COMPLETE &&
+    patch.step !== undefined &&
+    patch.step !== ONBOARDING_COMPLETE
+  )
+    throw new Error(
+      "Setup is already complete. You can make changes in Settings.",
+    );
   const updated = { ...current, ...patch };
   if (patch.jev) {
     if (
@@ -422,10 +430,20 @@ async function run(command: Command) {
     case "browser-download":
       return shell.openExternal(BROWSEROS_DOWNLOAD_URL);
     case "search":
+    case "retry-source":
       if (store.get("searchPaused", false))
         throw new Error("Resume sorting to start the search.");
+      if (!store.settings().sources.some((source) => source.enabled))
+        throw new Error("Enable at least one source first.");
+      if (
+        command.type === "retry-source" &&
+        !store
+          .settings()
+          .sources.some((source) => source.enabled && source.id === command.id)
+      )
+        throw new Error("Enable this source before retrying it.");
       void engine
-        .search()
+        .search(command.type === "retry-source" ? command.id : undefined)
         .catch((error) =>
           store.event(
             error instanceof Error ? error.message : "Search failed.",
@@ -435,8 +453,62 @@ async function run(command: Command) {
       return;
     case "recheck":
       return engine.recheck();
+    case "source-config": {
+      const { id, patch } = command;
+      const { sources } = store.settings();
+      const source = sources.find((item) => item.id === id);
+      if (!source) throw new Error("This source could not be found.");
+      if (
+        patch.budget !== undefined &&
+        (!source.paid ||
+          !Number.isInteger(patch.budget) ||
+          patch.budget < 0 ||
+          patch.budget > 500)
+      )
+        throw new Error("Choose a result limit between 0 and 500.");
+      if (patch.enabled !== undefined && typeof patch.enabled !== "boolean")
+        throw new Error("Choose whether this source is enabled.");
+      store.atomic(() =>
+        settingsPatch({
+          sources: sources.map((item) =>
+            item === source
+              ? {
+                  ...item,
+                  budget: patch.budget ?? item.budget,
+                  enabled: patch.enabled ?? item.enabled,
+                }
+              : item,
+          ),
+        }),
+      );
+      return;
+    }
     case "pause":
       return engine.pause(command.lane, command.paused);
+    case "pause-all":
+      return engine.pauseAll(command.paused);
+    case "mark-jobs-seen": {
+      store.job(command.through);
+      store.set(
+        "jobs-seen-through",
+        Math.max(command.through, store.get("jobs-seen-through", 0)),
+      );
+      return;
+    }
+    case "weekly-application-goal":
+      if (
+        !Number.isInteger(command.goal) ||
+        command.goal < 1 ||
+        command.goal > 100
+      )
+        throw new Error("Choose a weekly goal between 1 and 100.");
+      store.set("weekly-application-goal", command.goal);
+      return;
+    case "launch-at-login":
+      if (process.platform !== "win32" || !app.isPackaged)
+        throw new Error("Start with Windows is available in installed Falcon.");
+      app.setLoginItemSettings({ openAtLogin: command.enabled });
+      return;
     case "decision": {
       const job = store.job(command.id);
       store.decide(job.id, {
@@ -510,10 +582,46 @@ async function run(command: Command) {
       engine.tick();
       return;
     }
+    case "approve-draft":
+      return store.approveDraft(command.id);
     case "apply":
+      if (
+        command.reviewed &&
+        (!command.draftId ||
+          !store.draft(command.draftId)?.approvedAt ||
+          store.active("tailoring", command.id))
+      )
+        throw new Error(
+          "Review and approve the finished draft before applying.",
+        );
       queueApplication(store, command.id, command.draftId, !fixture);
       engine.tick();
       return;
+    case "application-outcome": {
+      const item = store.application(command.id);
+      if (
+        !item?.submittedAt ||
+        !["submitted", "interview", "offer", "rejected"].includes(item.state) ||
+        store.active("applying", command.id)
+      )
+        throw new Error("Record the submission before changing the outcome.");
+      if (!["interview", "offer", "rejected"].includes(command.outcome))
+        throw new Error("Choose a valid application outcome.");
+      const label = {
+        interview: "Interview",
+        offer: "Offer",
+        rejected: "Rejection",
+      }[command.outcome];
+      store.saveApplication({
+        ...item,
+        state: command.outcome,
+        details: `${label} recorded manually.`,
+        lastMailAt: now(),
+        dismissed: true,
+      });
+      store.event(`${label} recorded for ${store.job(command.id).title}.`);
+      return;
+    }
     case "record-application": {
       const job = store.job(command.id);
       if (store.active("applying", job.id))
@@ -521,7 +629,9 @@ async function run(command: Command) {
       const existing =
         store.application(job.id) ??
         newApplication(job.id, job.route ?? job.url, null);
-      if (["rejected", "interview", "submitted"].includes(existing.state))
+      if (
+        ["rejected", "interview", "submitted", "offer"].includes(existing.state)
+      )
         throw new Error("This application is already recorded.");
       if (
         !/^\d{4}-\d{2}-\d{2}$/.test(command.submittedAt) ||
@@ -826,6 +936,9 @@ async function initialize() {
       ),
       ...attachmentDrafts.snapshot(),
       setupDrafts: store.setupDrafts(),
+      ...(process.platform === "win32" && app.isPackaged
+        ? { launchAtLogin: app.getLoginItemSettings().openAtLogin }
+        : {}),
     };
   });
   ipcMain.handle("falcon:run", (event, command: Command) => {

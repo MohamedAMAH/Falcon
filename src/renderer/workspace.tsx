@@ -39,6 +39,7 @@ const states: Record<Application["state"], string> = {
   submitted: "Submitted",
   rejected: "Rejected",
   interview: "Interview",
+  offer: "Offer",
 };
 
 function SearchButton({ data, run }: ScreenProps) {
