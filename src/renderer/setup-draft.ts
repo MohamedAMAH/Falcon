@@ -5,7 +5,7 @@ import type { Run } from "./ui";
 export function useSetupDraft<Key extends keyof SetupDrafts>(
   key: Key,
   initial: NonNullable<SetupDrafts[Key]>,
-  run: Run,
+  run: Run | null,
 ) {
   type Value = NonNullable<SetupDrafts[Key]>;
   const latest = useRef(initial);
@@ -15,7 +15,7 @@ export function useSetupDraft<Key extends keyof SetupDrafts>(
     const next = change(latest.current);
     latest.current = next;
     setValue(next);
-    void run({ type: "setup-draft", patch: { [key]: next } });
+    void run?.({ type: "setup-draft", patch: { [key]: next } });
   }
 
   return [value, update] as const;
