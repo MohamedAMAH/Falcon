@@ -1,0 +1,886 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Check,
+  Copy,
+  FileText,
+  FolderOpen,
+  Inbox,
+  RefreshCw,
+  Search,
+  Send,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
+import { ago, verdictLabel, type DashboardJob, type Verdict } from "./data";
+import type { Draft, Job } from "../../shared/types";
+import { Dropdown } from "../dropdown";
+import { ApplicationDetails, PdfPreview } from "./details";
+import { Field, languageName, stamp } from "../ui";
+import { applicationLabels, isActive, matchesSource } from "./live";
+import { cx, useDash } from "./state";
+import { Empty, NewDot, PlaceTag, Tag, VerdictTag } from "./ui";
+
+type View = "new" | "matches" | "all" | "filtered";
+const views: { id: View; label: string }[] = [
+  { id: "new", label: "New" },
+  { id: "matches", label: "Matches" },
+  { id: "all", label: "All" },
+  { id: "filtered", label: "Filtered out" },
+];
+const order: Verdict[] = ["strong", "possible", "pending", "filtered"];
+const sourceLabel = (name: string) =>
+  name === "Bundesagentur für Arbeit" ? "Arbeitsagentur" : name;
+
+function byBest(a: DashboardJob, b: DashboardJob) {
+  return (
+    order.indexOf(a.verdict) - order.indexOf(b.verdict) ||
+    a.place - b.place ||
+    a.hoursAgo - b.hoursAgo
+  );
+}
+
+const toggle = <T,>(list: T[], value: T) =>
+  list.includes(value)
+    ? list.filter((item) => item !== value)
+    : [...list, value];
+
+/* A filter group with a quiet title and a Clear link once something is on. */
+function Group({
+  title,
+  onClear,
+  children,
+}: {
+  title: string;
+  onClear?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="db-facet-group" role="group" aria-label={title}>
+      <div className="db-facet-head">
+        <h3>{title}</h3>
+        {onClear && (
+          <button type="button" className="db-facet-clear" onClick={onClear}>
+            Clear
+          </button>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/* The old Studio filter row: a drawn checkbox, a colour dot, label, count. */
+function Option({
+  checked,
+  onClick,
+  dot,
+  label,
+  count,
+}: {
+  checked: boolean;
+  onClick: () => void;
+  dot: ReactNode;
+  label: string;
+  count: number;
+}) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      className="db-option"
+      onClick={onClick}
+    >
+      <span className="db-check" aria-hidden>
+        {checked && <Check size={12} strokeWidth={3} />}
+      </span>
+      {dot}
+      <span className="db-option-label">{label}</span>
+      <small>{count}</small>
+    </button>
+  );
+}
+
+export function Jobs() {
+  const {
+    jobs,
+    data,
+    run,
+    rankedPlaces: places,
+    sources,
+    selected,
+    sourceFilter,
+    jobSection,
+  } = useDash();
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.key !== "/" ||
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        (event.target instanceof HTMLElement &&
+          event.target.closest("input, textarea, select, [contenteditable]"))
+      )
+        return;
+      event.preventDefault();
+      search.current?.focus();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  const [view, setView] = useState<View>(
+    sourceFilter || selected !== null ? "all" : "matches",
+  );
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<"best" | "newest">("best");
+  const [fitFilter, setFitFilter] = useState<Verdict[]>([]);
+  const [placeFilter, setPlaceFilter] = useState<number[]>([]);
+  const [kindFilter, setKindFilter] = useState<string[]>([]);
+  const [sourceList, setSourceList] = useState<string[]>(
+    sourceFilter ? [sourceFilter] : [],
+  );
+  const [allSources, setAllSources] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const empty = !jobs.length;
+
+  const inView = (job: DashboardJob, id: View) =>
+    id === "new"
+      ? job.isNew
+      : id === "matches"
+        ? job.verdict === "strong" || job.verdict === "possible"
+        : id === "filtered"
+          ? job.verdict === "filtered"
+          : true;
+
+  const visible = useMemo(() => {
+    if (empty) return [];
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return jobs
+      .filter((job) => inView(job, view))
+      .filter((job) => !fitFilter.length || fitFilter.includes(job.verdict))
+      .filter((job) => !placeFilter.length || placeFilter.includes(job.place))
+      .filter((job) => !kindFilter.length || kindFilter.includes(job.kind))
+      .filter(
+        (job) =>
+          !sourceList.length ||
+          sourceList.some((source) => matchesSource(job, source)),
+      )
+      .filter((job) =>
+        words.every((word) =>
+          `${job.title} ${job.company} ${job.city}`
+            .toLowerCase()
+            .includes(word),
+        ),
+      )
+      .sort(
+        sort === "best"
+          ? byBest
+          : (a, b) => a.postedHoursAgo - b.postedHoursAgo || b.id - a.id,
+      );
+  }, [
+    jobs,
+    view,
+    query,
+    sort,
+    fitFilter,
+    placeFilter,
+    kindFilter,
+    sourceList,
+    empty,
+  ]);
+
+  const current = visible.find((job) => job.id === selected) ?? visible[0];
+  const original = data.jobs.find((job) => job.id === current?.id);
+  const count = (test: (job: DashboardJob) => boolean) =>
+    jobs.filter(test).length;
+  const activeFilters =
+    fitFilter.length +
+    placeFilter.length +
+    kindFilter.length +
+    sourceList.length;
+  const kinds = [...new Set(jobs.map((job) => job.kind))].sort();
+  const rankedSources = [
+    ...new Map([
+      ...jobs.flatMap((job) =>
+        job.sourceIds.map((id) => [id, { id, name: id }] as const),
+      ),
+      ...sources.map(({ id, name }) => [id, { id, name }] as const),
+    ]).values(),
+  ].sort(
+    (a, b) =>
+      count((job) => matchesSource(job, b.id)) -
+        count((job) => matchesSource(job, a.id)) ||
+      a.name.localeCompare(b.name),
+  );
+  const shownSources = allSources
+    ? rankedSources
+    : rankedSources.filter(
+        ({ id }, index) => index < 5 || sourceList.includes(id),
+      );
+
+  return (
+    <div className="db-page db-jobs">
+      <header className="db-head">
+        <div>
+          <h1>Jobs</h1>
+          <p>
+            {empty
+              ? "Nothing collected yet"
+              : `${visible.length} shown · sorted by ${sort === "best" ? "fit, then your place order" : "posting date"}`}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="db-link"
+          disabled={!jobs.length}
+          onClick={() => void run({ type: "recheck" })}
+        >
+          <RefreshCw size={13} /> Recheck existing postings
+        </button>
+      </header>
+
+      <div className="db-toolbar">
+        <div className="db-seg" role="tablist" aria-label="Show">
+          {views.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={view === item.id}
+              onClick={() => setView(item.id)}
+            >
+              {item.label}
+              <b>{count((job) => inView(job, item.id))}</b>
+            </button>
+          ))}
+        </div>
+        <label className="db-search">
+          <Search size={15} />
+          <input
+            ref={search}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search titles, employers and places"
+            aria-label="Search jobs"
+          />
+          <kbd>/</kbd>
+        </label>
+        <button
+          type="button"
+          className="db-button db-filter-toggle"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen(!filtersOpen)}
+        >
+          <SlidersHorizontal size={15} /> Filters
+          {activeFilters > 0 && <b className="db-badge">{activeFilters}</b>}
+        </button>
+        <div className="db-seg db-seg-quiet" aria-label="Sort">
+          <button
+            type="button"
+            aria-pressed={sort === "best"}
+            onClick={() => setSort("best")}
+          >
+            Best fit
+          </button>
+          <button
+            type="button"
+            aria-pressed={sort === "newest"}
+            onClick={() => setSort("newest")}
+          >
+            Newest
+          </button>
+        </div>
+      </div>
+
+      <div className="db-split">
+        <aside
+          className={cx("db-facets", filtersOpen && "is-open")}
+          aria-label="Filters"
+        >
+          <Group
+            title="Fit"
+            onClear={fitFilter.length ? () => setFitFilter([]) : undefined}
+          >
+            {order.map((verdict) => (
+              <Option
+                key={verdict}
+                checked={fitFilter.includes(verdict)}
+                onClick={() => setFitFilter(toggle(fitFilter, verdict))}
+                dot={<i className={cx("db-fdot", `is-${verdict}`)} />}
+                label={verdictLabel[verdict]}
+                count={count((job) => job.verdict === verdict)}
+              />
+            ))}
+          </Group>
+          <Group
+            title="Place"
+            onClear={placeFilter.length ? () => setPlaceFilter([]) : undefined}
+          >
+            {places.map((place, index) => (
+              <Option
+                key={place.name}
+                checked={placeFilter.includes(index)}
+                onClick={() => setPlaceFilter(toggle(placeFilter, index))}
+                dot={
+                  <b className={cx("db-rank", place.tone)}>
+                    {place.tone === "p-other" ? null : index + 1}
+                  </b>
+                }
+                label={place.name}
+                count={count((job) => job.place === index)}
+              />
+            ))}
+          </Group>
+          <Group
+            title="Kind"
+            onClear={kindFilter.length ? () => setKindFilter([]) : undefined}
+          >
+            {kinds.map((kind) => (
+              <Option
+                key={kind}
+                checked={kindFilter.includes(kind)}
+                onClick={() => setKindFilter(toggle(kindFilter, kind))}
+                dot={<i className="db-fdot is-source" />}
+                label={kind}
+                count={count((job) => job.kind === kind)}
+              />
+            ))}
+          </Group>
+          <Group
+            title="Source"
+            onClear={sourceList.length ? () => setSourceList([]) : undefined}
+          >
+            {shownSources.map(({ id, name }) => (
+              <Option
+                key={id}
+                checked={sourceList.includes(id)}
+                onClick={() => setSourceList(toggle(sourceList, id))}
+                dot={<i className="db-fdot is-source" />}
+                label={sourceLabel(name)}
+                count={count((job) => matchesSource(job, id))}
+              />
+            ))}
+            {rankedSources.length > 5 && (
+              <button
+                type="button"
+                className="db-facet-more"
+                onClick={() => setAllSources(!allSources)}
+              >
+                {allSources
+                  ? "Show fewer"
+                  : `Show all ${rankedSources.length} sources`}
+              </button>
+            )}
+          </Group>
+        </aside>
+        <div className="db-list" role="listbox" aria-label="Jobs">
+          {visible.length ? (
+            visible.map((job) => (
+              <ListItem
+                key={job.id}
+                job={job}
+                active={job.id === current?.id}
+              />
+            ))
+          ) : (
+            <Empty
+              icon={<Inbox size={18} />}
+              title={empty ? "No postings yet" : "No jobs match"}
+            >
+              {empty
+                ? "Run the first search and Falcon collects postings here."
+                : "Clear a filter or the search to see more."}
+            </Empty>
+          )}
+        </div>
+        <div className="db-reader-wrap">
+          {current && original ? (
+            <Reader
+              key={current.id}
+              job={current}
+              original={original}
+              section={current.id === selected ? jobSection : undefined}
+            />
+          ) : (
+            <Empty
+              icon={<Sparkles size={18} />}
+              title="Pick a job to read it"
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ListItem({ job, active }: { job: DashboardJob; active: boolean }) {
+  const { select } = useDash();
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={active}
+      className={cx(
+        "db-item",
+        active && "is-active",
+        job.verdict === "filtered" && "is-dim",
+      )}
+      onClick={() => select(job.id)}
+    >
+      <span className="db-item-title">
+        {job.isNew && <i className="db-dot" aria-label="New" />}
+        <strong>{job.title}</strong>
+      </span>
+      <small>
+        {job.company} · {job.city}
+      </small>
+      <span className="db-item-reason">{job.reason}</span>
+      <span className="db-item-meta">
+        <PlaceTag job={job} />
+        <VerdictTag verdict={job.verdict} />
+        <small>
+          {sourceLabel(job.source)} · {ago(job.hoursAgo)}
+        </small>
+      </span>
+    </button>
+  );
+}
+
+function Reader({
+  job,
+  original,
+  section,
+}: {
+  job: DashboardJob;
+  original: Job;
+  section?: "drafts" | "application";
+}) {
+  const { run, data } = useDash();
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const [showApplication, setShowApplication] = useState(
+    section === "application",
+  );
+  const application = data.applications.find((item) => item.jobId === job.id);
+  const related = data.applications.find(
+    (item) =>
+      item.jobId !== job.id &&
+      item.submittedAt &&
+      data.jobs.some(
+        (posting) =>
+          posting.id === item.jobId &&
+          posting.company.trim().toLowerCase() ===
+            job.company.trim().toLowerCase(),
+      ),
+  );
+  const applySection = useRef<HTMLElement>(null);
+  const draftSection = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const target =
+      section === "drafts"
+        ? draftSection.current
+        : section === "application"
+          ? applySection.current
+          : null;
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "nearest" });
+    }
+  }, [section]);
+
+  return (
+    <article className="db-reader" aria-label={`Details for ${job.title}`}>
+      <div className="db-reader-tags">
+        <NewDot on={job.isNew} />
+        <VerdictTag verdict={job.verdict} />
+        <PlaceTag job={job} />
+        <Tag>{job.kind}</Tag>
+        {job.mode && <Tag>{job.mode}</Tag>}
+      </div>
+      <h2 className="db-reader-title">{job.title}</h2>
+      <p className="db-reader-sub">
+        {[job.company, job.city, sourceLabel(job.source)]
+          .filter(Boolean)
+          .join(" · ")}
+        {original.postedAt &&
+          ` · Posted ${ago(job.postedHoursAgo).toLowerCase()}`}
+      </p>
+      <div className="db-actions">
+        <button
+          type="button"
+          className="db-primary"
+          onClick={() => void run({ type: "open-posting", id: job.id })}
+        >
+          Open posting <ArrowUpRight size={15} />
+        </button>
+        <button
+          type="button"
+          className="db-button"
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(original.url);
+              setCopyError(false);
+              setCopied(true);
+            } catch {
+              setCopyError(true);
+            }
+          }}
+        >
+          {copied ? <Check size={15} /> : <Copy size={15} />}
+          {copied ? "Copied" : "Copy link"}
+        </button>
+        <button
+          type="button"
+          className="db-button"
+          onClick={() => void run({ type: "folder", id: job.id })}
+        >
+          <FolderOpen size={15} /> Open application folder
+        </button>
+      </div>
+      {copyError && (
+        <p role="alert" className="db-flag">
+          Falcon could not copy this link.
+        </p>
+      )}
+      {job.company && related && (
+        <p className="db-flag">
+          <AlertTriangle size={14} /> You have another application with this
+          employer.
+        </p>
+      )}
+
+      <section className="db-why">
+        <h3>Sorting decision</h3>
+        <p>{job.reason}</p>
+        {original.review && original.decision && (
+          <p className="db-flag">
+            <AlertTriangle size={14} />
+            {original.review}
+          </p>
+        )}
+        {original.decision?.evidence.map((quote, index) => (
+          <blockquote key={index}>{quote}</blockquote>
+        ))}
+        <Field label="Change verdict">
+          <Dropdown
+            value={original.decision?.verdict ?? ""}
+            options={[
+              { value: "", label: "Choose a verdict" },
+              "Strong match",
+              "Possible match",
+              "Filtered out",
+            ]}
+            onChange={(verdict) => {
+              if (verdict) void run({ type: "decision", id: job.id, verdict });
+            }}
+          />
+        </Field>
+      </section>
+
+      <section className="db-docs" ref={draftSection} tabIndex={-1}>
+        <header>
+          <h3>Application documents</h3>
+        </header>
+        <Drafts job={job} />
+      </section>
+
+      <section className="db-docs" ref={applySection} tabIndex={-1}>
+        <header>
+          <h3>Application</h3>
+          {!application && (
+            <button
+              type="button"
+              className="db-link"
+              aria-expanded={showApplication}
+              onClick={() => setShowApplication(!showApplication)}
+            >
+              {showApplication ? "Hide submission form" : "Record a submission"}
+            </button>
+          )}
+        </header>
+        {application && (
+          <p className="db-stage-note">
+            {applicationLabels[application.state]}
+          </p>
+        )}
+        {(application || showApplication) && (
+          <ApplicationDetails
+            data={data}
+            run={run}
+            item={application}
+            job={original}
+          />
+        )}
+        {application?.submittedAt &&
+          ["submitted", "interview", "offer", "rejected"].includes(
+            application.state,
+          ) && (
+            <Field label="Record an outcome">
+              <Dropdown
+                value={
+                  application.state === "submitted"
+                    ? ""
+                    : (application.state as
+                        "" | "interview" | "offer" | "rejected")
+                }
+                options={[
+                  { value: "", label: "Choose an outcome" },
+                  { value: "interview", label: "Interview" },
+                  { value: "offer", label: "Offer" },
+                  { value: "rejected", label: "Rejected" },
+                ]}
+                onChange={(outcome) => {
+                  if (outcome)
+                    void run({
+                      type: "application-outcome",
+                      id: job.id,
+                      outcome,
+                    });
+                }}
+              />
+            </Field>
+          )}
+      </section>
+
+      <section className="db-posting">
+        <h3>The posting</h3>
+        <p className="posting-text">
+          {original.description ||
+            "The source did not expose a complete description."}
+        </p>
+        {original.sourceText &&
+          original.sourceText !== original.description && (
+            <details className="posting">
+              <summary>Original source text</summary>
+              <pre>{original.sourceText}</pre>
+            </details>
+          )}
+      </section>
+    </article>
+  );
+}
+
+function Drafts({ job }: { job: DashboardJob }) {
+  const { data, run } = useDash();
+  const [draftId, setDraftId] = useState<number>();
+  const [note, setNote] = useState("");
+  const [preview, setPreview] = useState("");
+  const [pending, setPending] = useState(false);
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const revisions = data.drafts.filter((draft) => draft.jobId === job.id);
+  const draft = revisions.find((item) => item.id === draftId) ?? revisions[0];
+  const application = data.applications.find((item) => item.jobId === job.id);
+  const task = data.queues.find(
+    (item) => item.jobId === job.id && item.lane === "tailoring",
+  );
+  const tailoring = task && isActive(task);
+  const canApply =
+    !!draft?.approvedAt &&
+    !tailoring &&
+    job.verdict !== "filtered" &&
+    (!application ||
+      (!application.autoSubmit &&
+        ["entry-point", "needs-input"].includes(application.state)));
+
+  async function tailor() {
+    setPending(true);
+    try {
+      if (await run({ type: "tailor", id: job.id, comments: note })) {
+        setNote("");
+        setDraftId(undefined);
+        setPreview("");
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const open = (draft: Draft, file: string) =>
+    void run({ type: "open-file", group: "draft", id: draft.id, file });
+
+  return (
+    <>
+      {!draft && (
+        <div className="db-tailor">
+          <span>
+            <strong>
+              {tailoring ? "Tailoring in progress" : "No documents yet"}
+            </strong>
+            <small>
+              Falcon tailors your CV and cover letter for this posting.
+            </small>
+          </span>
+          <button
+            type="button"
+            className="db-primary"
+            disabled={tailoring || pending}
+            onClick={() => void tailor()}
+          >
+            {tailoring || pending ? (
+              <RefreshCw size={15} className="db-spin" />
+            ) : (
+              <Sparkles size={15} />
+            )}
+            {tailoring || pending ? "Tailoring…" : "Tailor CV and letter"}
+          </button>
+        </div>
+      )}
+      {draft && (
+        <>
+          <Field label="Draft version">
+            <Dropdown
+              value={draft.id}
+              options={revisions.map((item) => ({
+                value: item.id,
+                label: `${stamp(item.createdAt)} · ${languageName[item.language]} · ${item.approvedAt ? "Approved" : item.status === "ready" ? "Ready for review" : "Needs revision"}`,
+              }))}
+              onChange={(id) => {
+                setDraftId(id);
+                setPreview("");
+              }}
+            />
+          </Field>
+          {draft.notes && <p className="db-stage-note">{draft.notes}</p>}
+          {data.settings.profile.updatedAt > draft.profileUpdatedAt && (
+            <p className="db-flag">
+              <AlertTriangle size={14} />
+              Your base CV or tailoring settings changed after this draft.
+            </p>
+          )}
+          <div className="db-sheets">
+            {draft.files
+              .filter((file) => file.endsWith(".pdf"))
+              .map((file) => (
+                <button
+                  key={file}
+                  type="button"
+                  className={cx("db-sheet", draft.approvedAt && "is-approved")}
+                  aria-pressed={preview === file}
+                  onClick={(event) => {
+                    previewTrigger.current = event.currentTarget;
+                    setPreview(file);
+                  }}
+                >
+                  <span className="db-paper db-document-icon">
+                    <FileText size={30} strokeWidth={1.3} />
+                  </span>
+                  <span className="db-sheet-caption">
+                    <strong>
+                      {file === "cv.pdf"
+                        ? "CV"
+                        : file === "cover-letter.pdf"
+                          ? "Cover letter"
+                          : file}
+                    </strong>
+                    <small>
+                      {languageName[draft.language]}
+                      {file === "cv.pdf"
+                        ? ` · ${draft.pages} ${draft.pages === 1 ? "page" : "pages"}`
+                        : ""}
+                    </small>
+                  </span>
+                </button>
+              ))}
+          </div>
+          {preview && (
+            <PdfPreview
+              key={`${draft.id}:${preview}`}
+              draft={draft}
+              file={preview}
+              open={() => open(draft, preview)}
+              close={() => {
+                setPreview("");
+                requestAnimationFrame(() => previewTrigger.current?.focus());
+              }}
+            />
+          )}
+          <div className="db-review">
+            <label className="db-field">
+              <span>Changes for the next version</span>
+              <textarea
+                rows={2}
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+              />
+            </label>
+            <div className="db-actions">
+              {!draft.approvedAt && draft.status === "ready" && (
+                <button
+                  type="button"
+                  className="db-primary"
+                  disabled={tailoring}
+                  onClick={() =>
+                    void run({ type: "approve-draft", id: draft.id })
+                  }
+                >
+                  <Check size={15} /> Approve drafts
+                </button>
+              )}
+              <button
+                type="button"
+                className="db-button"
+                disabled={tailoring || pending}
+                onClick={() => void tailor()}
+              >
+                <RefreshCw
+                  size={15}
+                  className={tailoring ? "db-spin" : undefined}
+                />
+                {tailoring || pending ? "Tailoring…" : "Re-tailor"}
+              </button>
+              <button
+                type="button"
+                className="db-button"
+                onClick={() => open(draft, "editable-cv.html")}
+              >
+                Open editable source
+              </button>
+            </div>
+          </div>
+          {canApply && (
+            <div className="db-tailor is-go">
+              <span>
+                <strong>Approved and ready</strong>
+                <small>
+                  Falcon uses this draft to fill and submit the employer form.
+                </small>
+              </span>
+              <button
+                type="button"
+                className="db-primary"
+                onClick={() =>
+                  void run({
+                    type: "apply",
+                    id: job.id,
+                    draftId: draft.id,
+                    reviewed: true,
+                  })
+                }
+              >
+                <Send size={15} /> Apply and submit
+              </button>
+            </div>
+          )}
+        </>
+      )}
+      {task?.state === "failed" && (
+        <div className="db-flag" role="status">
+          <AlertTriangle size={14} />
+          {task.message || "Tailoring failed."}
+          <button
+            type="button"
+            className="db-link"
+            onClick={() => void run({ type: "retry", id: task.id })}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
