@@ -1,13 +1,5 @@
 import { useState } from "react";
-import {
-  Check,
-  ExternalLink,
-  Plus,
-  RefreshCw,
-  Save,
-  Trash2,
-  Upload,
-} from "lucide-react";
+import { Check, ExternalLink, RefreshCw, Save, Upload } from "lucide-react";
 import { DOCUMENT_KINDS, kindLabel } from "../shared/documents";
 import { entryTextRuns } from "../shared/resume";
 import { BROWSEROS_DOWNLOAD_URL } from "../shared/types";
@@ -15,33 +7,15 @@ import type {
   Connection,
   DocumentRecord,
   Link,
-  Profile,
   Provider,
   Resume,
   Section,
-  Settings,
-  WorkMode,
 } from "../shared/types";
-import { places } from "../main/defaults";
-import { placeKey, placeLabel } from "../shared/places";
-import { opportunityGroups, opportunityLabel } from "../shared/opportunities";
 import { Dropdown } from "./dropdown";
-import { FieldPicker } from "./occupation-picker";
 import { modelChoices, selectedModels } from "./model-choices";
-import {
-  date,
-  Field,
-  languageName,
-  numeric,
-  Panel,
-  type ScreenProps,
-} from "./ui";
+import { date, Field, languageName, Panel, type ScreenProps } from "./ui";
 
-type SetupFormProps = ScreenProps & {
-  onContinue?: (patch: Partial<Settings>) => Promise<void>;
-};
-
-export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
+export function ProviderSettings({ data, run }: ScreenProps) {
   const [form, setForm] = useState(data.settings);
   const [checking, setChecking] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -69,7 +43,6 @@ export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
       }
     >
       <form
-        id={onContinue ? "setup-form" : undefined}
         className="stack"
         onSubmit={async (event) => {
           event.preventDefault();
@@ -79,8 +52,7 @@ export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
             concurrency: form.concurrency,
             contextChars: form.contextChars,
           };
-          if (onContinue) await onContinue(patch);
-          else setSaved(await run({ type: "settings", patch }));
+          setSaved(await run({ type: "settings", patch }));
         }}
       >
         <div className="provider-options">
@@ -157,18 +129,16 @@ export function ProviderSettings({ data, run, onContinue }: SetupFormProps) {
             />
           </Field>
         </div>
-        {!onContinue && (
-          <div className="actions">
-            <button className="primary" type="submit">
-              Save provider
-            </button>
-            {saved && (
-              <span className="muted" role="status">
-                Saved
-              </span>
-            )}
-          </div>
-        )}
+        <div className="actions">
+          <button className="primary" type="submit">
+            Save provider
+          </button>
+          {saved && (
+            <span className="muted" role="status">
+              Saved
+            </span>
+          )}
+        </div>
       </form>
     </Panel>
   );
@@ -331,291 +301,6 @@ export function BrowserSetup({ data, run }: ScreenProps) {
   );
 }
 
-const modeLabels: Record<WorkMode, string> = {
-  "on-site": "On site",
-  hybrid: "Hybrid",
-  remote: "Remote",
-};
-export function PreferenceSettings({ data, run, onContinue }: SetupFormProps) {
-  const [prefs, set] = useState(data.settings.preferences);
-  const [place, setPlace] = useState("");
-  const [saved, setSaved] = useState(false);
-  const patch = (change: Partial<typeof prefs>) => {
-    setSaved(false);
-    set({ ...prefs, ...change });
-  };
-  function addPlace() {
-    const name = place.trim();
-    if (name && !prefs.places.some((item) => item.name === name)) {
-      patch({
-        places: [
-          ...prefs.places,
-          {
-            name,
-            kind: ["Ruhrgebiet", "Nordrhein-Westfalen", "Deutschland"].includes(
-              name,
-            )
-              ? "region"
-              : "municipality",
-            modes: ["on-site", "hybrid", "remote"],
-          },
-        ],
-      });
-      setPlace("");
-    }
-  }
-  return (
-    <Panel title="Search criteria">
-      <form
-        id={onContinue ? "setup-form" : undefined}
-        className="stack"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          const patch = { preferences: prefs };
-          if (onContinue) await onContinue(patch);
-          else setSaved(await run({ type: "settings", patch }));
-        }}
-      >
-        <Field
-          label="Fields of work"
-          note="Falcon searches for related roles in each field."
-        >
-          <FieldPicker
-            values={prefs.occupations}
-            onChange={(occupations) => patch({ occupations })}
-          />
-        </Field>
-        <fieldset>
-          <legend>Preferred opportunity types</legend>
-          <div className="actions">
-            {opportunityGroups
-              .flatMap((group) => group.types)
-              .map((kind) => (
-                <label key={kind} className="check">
-                  <input
-                    type="checkbox"
-                    checked={prefs.opportunities.includes(kind)}
-                    onChange={(event) =>
-                      patch({
-                        opportunities: event.target.checked
-                          ? [...prefs.opportunities, kind]
-                          : prefs.opportunities.filter((item) => item !== kind),
-                      })
-                    }
-                  />
-                  {opportunityLabel(kind)}
-                </label>
-              ))}
-          </div>
-        </fieldset>
-        <div className="inline-entry">
-          <Field
-            label="Municipalities and regions"
-            note="Add a place, then choose which work modes you’d accept there."
-          >
-            <input
-              list="places"
-              value={place}
-              onChange={(event) => setPlace(event.target.value)}
-            />
-          </Field>
-          <button type="button" onClick={addPlace}>
-            <Plus size={15} /> Add place
-          </button>
-        </div>
-        <datalist id="places">
-          {places.map((name) => (
-            <option value={name} key={name} />
-          ))}
-        </datalist>
-        {prefs.places.map((item, index) => {
-          const updatePlace = (change: Partial<typeof item>) =>
-            patch({
-              places: prefs.places.map((value, i) =>
-                i === index ? { ...value, ...change } : value,
-              ),
-            });
-          return (
-            <fieldset key={placeKey(item)}>
-              <legend>{placeLabel(item)}</legend>
-              <div className="actions">
-                <Field
-                  label={`Place type for ${placeLabel(item)}`}
-                  note="Choose Region for an area that covers more than one town or city."
-                >
-                  <Dropdown
-                    value={item.kind}
-                    options={[
-                      { value: "municipality", label: "Municipality" },
-                      { value: "region", label: "Region" },
-                    ]}
-                    onChange={(kind) => updatePlace({ kind, state: undefined })}
-                  />
-                </Field>
-                {(Object.keys(modeLabels) as WorkMode[]).map((mode) => (
-                  <label className="check" key={mode}>
-                    <input
-                      type="checkbox"
-                      checked={item.modes.includes(mode)}
-                      onChange={(event) =>
-                        updatePlace({
-                          modes: event.target.checked
-                            ? [...item.modes, mode]
-                            : item.modes.filter((value) => value !== mode),
-                        })
-                      }
-                    />
-                    {modeLabels[mode]}
-                  </label>
-                ))}
-                <button
-                  type="button"
-                  aria-label={`Remove ${placeLabel(item)}`}
-                  onClick={() =>
-                    patch({
-                      places: prefs.places.filter((_, i) => i !== index),
-                    })
-                  }
-                >
-                  <Trash2 size={15} />
-                </button>
-              </div>
-            </fieldset>
-          );
-        })}
-        <div className="fields">
-          <Field
-            label="Search again after this many minutes"
-            note="Falcon checks sources again while it’s running. The minimum is 15 minutes."
-          >
-            <input
-              type="number"
-              min="15"
-              value={prefs.intervalMinutes}
-              onChange={(event) =>
-                patch({ intervalMinutes: Number(event.target.value) })
-              }
-              required
-            />
-          </Field>
-        </div>
-        {!onContinue && (
-          <div className="actions">
-            <button className="primary" type="submit">
-              Save search
-            </button>
-            {saved && (
-              <span className="muted" role="status">
-                Saved
-              </span>
-            )}
-          </div>
-        )}
-      </form>
-    </Panel>
-  );
-}
-
-export function SourceSettings({ data, run, onContinue }: SetupFormProps) {
-  const [sources, setSources] = useState(data.settings.sources);
-  const [saved, setSaved] = useState(false);
-  const latest = data.searches[0];
-  return (
-    <Panel title="Enabled sources">
-      <form
-        id={onContinue ? "setup-form" : undefined}
-        className="stack"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (onContinue) await onContinue({ sources });
-          else setSaved(await run({ type: "settings", patch: { sources } }));
-        }}
-      >
-        <ul className="rows">
-          {sources.map((source, index) => {
-            const progress = latest?.results.find(
-              (item) => item.source === source.id,
-            );
-            return (
-              <li className="list-row" key={source.id}>
-                <div>
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={source.enabled}
-                      onChange={(event) => {
-                        setSaved(false);
-                        setSources(
-                          sources.map((item, i) =>
-                            i === index
-                              ? { ...item, enabled: event.target.checked }
-                              : item,
-                          ),
-                        );
-                      }}
-                    />
-                    <strong>{source.label}</strong>
-                  </label>
-                  <small>
-                    {source.paid ? "Uses your Apify account" : "Public source"}
-                    {progress &&
-                      ` · ${progress.state} · ${progress.count} postings · ${progress.pages} pages`}
-                  </small>
-                  {progress?.message && (
-                    <small
-                      className={progress.state === "failed" ? "failure" : ""}
-                    >
-                      {progress.message}
-                    </small>
-                  )}
-                </div>
-                {source.paid && (
-                  <Field
-                    label="Results per run"
-                    note="Cap results from this paid source. Set 0 to skip paid calls."
-                  >
-                    <input
-                      className="short"
-                      type="number"
-                      min="0"
-                      max="10000"
-                      value={source.budget}
-                      onChange={(event) => {
-                        setSaved(false);
-                        setSources(
-                          sources.map((item, i) =>
-                            i === index
-                              ? { ...item, budget: Number(event.target.value) }
-                              : item,
-                          ),
-                        );
-                      }}
-                    />
-                  </Field>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        {!onContinue && (
-          <div className="actions">
-            <button type="submit" className="primary">
-              Save sources
-            </button>
-            {saved && (
-              <span className="muted" role="status">
-                Saved
-              </span>
-            )}
-          </div>
-        )}
-      </form>
-    </Panel>
-  );
-}
-
-/* The CV details are shown as found in the PDF. Every value can be corrected,
-   but nothing can be added or removed. */
 function LinkRows({
   value,
   change,
@@ -998,384 +683,153 @@ export function MasterEditor({
   );
 }
 
-type ProfileSection = "documents" | "library" | "answers";
-
-export function ProfileSettings({
-  data,
-  run,
-  section,
-  onContinue,
-}: SetupFormProps & { section?: ProfileSection }) {
+export function ProfileSettings({ data, run }: ScreenProps) {
   const profile = data.settings.profile;
   const [kind, setKind] = useState<DocumentRecord["kind"]>("cv");
-  const [tab, setTab] = useState<ProfileSection>("documents");
-  const active = section ?? tab;
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
-  const save = (patch: Partial<Profile>) =>
-    run({ type: "settings", patch: { profile: { ...profile, ...patch } } });
   const original = profile.originalLanguage;
   const second = original === "en" ? "de" : "en";
   return (
     <div className="stack">
-      {!section && (
-        <div className="segmented" aria-label="Profile sections">
-          {(
-            [
-              ["documents", "Documents"],
-              ["library", "Tailoring library"],
-              ["answers", "Application answers"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              type="button"
-              key={key}
-              aria-pressed={tab === key}
-              onClick={() => setTab(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      {active === "documents" && (
-        <>
-          <Panel title="Original documents">
-            <div className="inline-entry">
-              <Field
-                label="Document type"
-                note="Falcon attaches it when an employer asks for this kind of document."
-              >
-                <Dropdown
-                  value={kind}
-                  options={[...DOCUMENT_KINDS]}
-                  onChange={setKind}
-                />
-              </Field>
-              <button
-                disabled={!!busy}
-                onClick={async () => {
-                  setBusy("upload");
-                  const added = await run({ type: "import", kind });
-                  if (added && kind === "cv") {
-                    setBusy("analyze");
-                    await run({ type: "extract" });
-                  }
-                  setBusy("");
-                }}
-              >
-                <Upload size={16} /> Upload PDF
-              </button>
-            </div>
-            {busy === "analyze" && (
-              <p role="status" className="muted">
-                Analyzing your CV…
-              </p>
-            )}
-            <ul className="rows">
-              {data.documents.map((item) => (
-                <li key={item.id} className="list-row">
-                  <div>
-                    <strong>{item.filename}</strong>
-                    <small>
-                      {kindLabel(item.kind)} · {date(item.imported)}
-                    </small>
-                  </div>
-                  <div className="actions">
-                    <button
-                      onClick={() =>
-                        void run({
-                          type: "open-file",
-                          group: "originals",
-                          id: item.id,
-                        })
-                      }
-                    >
-                      Open original
-                    </button>
-                    {item.kind === "cv" && item.id !== profile.source && (
-                      <button
-                        disabled={!!busy}
-                        onClick={async () => {
-                          setBusy("analyze");
-                          await run({ type: "extract", id: item.id });
-                          setBusy("");
-                        }}
-                      >
-                        Use this CV
-                      </button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </Panel>
-          <Panel
-            title="CV details"
-            action={
-              profile.approved[original] &&
-              !profile.masters[second] &&
-              busy !== "translate" ? (
-                <button
-                  disabled={!!busy}
-                  onClick={async () => {
-                    setBusy("translate");
-                    await run({ type: "translate" });
-                    setBusy("");
-                  }}
-                >
-                  {`Translate to ${languageName[second]} again`}
-                </button>
-              ) : undefined
-            }
+      <Panel title="Original documents">
+        <div className="inline-entry">
+          <Field
+            label="Document type"
+            note="Falcon attaches it when an employer asks for this kind of document."
           >
-            {!profile.masters[original] ? (
-              <p className="muted">
-                Upload your CV as a PDF. Falcon analyzes it right away.
-              </p>
-            ) : (
-              <div className="master-grid">
-                {[profile.masters[original], profile.masters[second]].map(
-                  (resume) =>
-                    resume && (
-                      <MasterEditor
-                        key={resume.language + JSON.stringify(resume)}
-                        value={resume}
-                        approved={Boolean(profile.approved[resume.language])}
-                        onSave={async (value, approved) => {
-                          setMessage("");
-                          if (
-                            await run({
-                              type: "save-master",
-                              resume: value,
-                              approved,
-                            })
-                          ) {
-                            setMessage(
-                              `${languageName[value.language]} CV details ${approved ? "confirmed" : "saved for review"}.`,
-                            );
-                            if (approved && value.language === original) {
-                              setBusy("translate");
-                              await run({ type: "translate" });
-                              setBusy("");
-                            }
-                          }
-                        }}
-                      />
-                    ),
+            <Dropdown
+              value={kind}
+              options={[...DOCUMENT_KINDS]}
+              onChange={setKind}
+            />
+          </Field>
+          <button
+            disabled={!!busy}
+            onClick={async () => {
+              setBusy("upload");
+              const added = await run({ type: "import", kind });
+              if (added && kind === "cv") {
+                setBusy("analyze");
+                await run({ type: "extract" });
+              }
+              setBusy("");
+            }}
+          >
+            <Upload size={16} /> Upload PDF
+          </button>
+        </div>
+        {busy === "analyze" && (
+          <p role="status" className="muted">
+            Analyzing your CV…
+          </p>
+        )}
+        <ul className="rows">
+          {data.documents.map((item) => (
+            <li key={item.id} className="list-row">
+              <div>
+                <strong>{item.filename}</strong>
+                <small>
+                  {kindLabel(item.kind)} · {date(item.imported)}
+                </small>
+              </div>
+              <div className="actions">
+                <button
+                  onClick={() =>
+                    void run({
+                      type: "open-file",
+                      group: "originals",
+                      id: item.id,
+                    })
+                  }
+                >
+                  Open original
+                </button>
+                {item.kind === "cv" && item.id !== profile.source && (
+                  <button
+                    disabled={!!busy}
+                    onClick={async () => {
+                      setBusy("analyze");
+                      await run({ type: "extract", id: item.id });
+                      setBusy("");
+                    }}
+                  >
+                    Use this CV
+                  </button>
                 )}
               </div>
-            )}
-            {busy === "translate" && (
-              <p role="status" className="muted">
-                Translating your CV into {languageName[second]}…
-              </p>
-            )}
-            {message && busy !== "translate" && (
-              <p role="status" className="muted">
-                {message}
-              </p>
-            )}
-          </Panel>
-        </>
-      )}
-      {active === "library" && (
-        <Library
-          key={profile.updatedAt}
-          profile={profile}
-          save={save}
-          onContinue={onContinue}
-        />
-      )}
-      {active === "answers" && (
-        <AnswerSettings
-          settings={data.settings}
-          run={run}
-          onContinue={onContinue}
-        />
-      )}
-    </div>
-  );
-}
-
-function Library({
-  profile,
-  save,
-  onContinue,
-}: {
-  profile: Profile;
-  save: (patch: Partial<Profile>) => Promise<boolean>;
-  onContinue?: SetupFormProps["onContinue"];
-}) {
-  const [library, setLibrary] = useState(profile.library);
-  const [language, setLanguage] = useState(profile.preferredLanguage);
-  return (
-    <Panel title="Tailoring library">
-      <form
-        id={onContinue ? "setup-form" : undefined}
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const patch = {
-            library,
-            preferredLanguage: language,
-          };
-          if (onContinue)
-            void onContinue({ profile: { ...profile, ...patch } });
-          else void save(patch);
-        }}
-      >
-        <div className="fields">
-          <Field
-            label="CV language"
-            note="Apply this choice to the tailored CV and cover letter."
-          >
-            <Dropdown
-              value={language}
-              options={[
-                {
-                  value: "posting",
-                  label: "Match the employer or posting language",
-                },
-                { value: "en", label: languageName.en },
-                { value: "de", label: languageName.de },
-              ]}
-              onChange={setLanguage}
-            />
-          </Field>
-        </div>
-        <Sections
-          original={profile.library}
-          value={library}
-          change={setLibrary}
-        />
-        {!onContinue && (
-          <div>
-            <button className="primary" type="submit">
-              Save tailoring library
-            </button>
-          </div>
-        )}
-      </form>
-    </Panel>
-  );
-}
-
-function AnswerSettings({
-  settings,
-  run,
-  onContinue,
-}: {
-  settings: Settings;
-  run: ScreenProps["run"];
-  onContinue?: SetupFormProps["onContinue"];
-}) {
-  const [answer, set] = useState(settings.answers);
-  const [saved, setSaved] = useState(false);
-  const patch = (change: Partial<typeof answer>) => {
-    set({ ...answer, ...change });
-    setSaved(false);
-  };
-  const numbers = [
-    [
-      "annualSalary",
-      "Full-time annual salary in euros",
-      "Enter your expected gross annual pay for full-time roles.",
-    ],
-    [
-      "hourlySalary",
-      "Hourly rate in euros",
-      "Enter your expected gross hourly pay for working student and part-time roles.",
-    ],
-  ] as const;
-  return (
-    <Panel title="Application answers">
-      <form
-        id={onContinue ? "setup-form" : undefined}
-        className="stack"
-        onSubmit={async (event) => {
-          event.preventDefault();
-          if (onContinue) await onContinue({ answers: answer });
-          else
-            setSaved(
-              await run({ type: "settings", patch: { answers: answer } }),
-            );
-        }}
-      >
-        <div className="fields">
-          <Field
-            label="Availability"
-            note="Choose how Falcon should answer questions about your start date."
-          >
-            <Dropdown
-              value={answer.availability}
-              options={[
-                { value: "", label: "Choose availability" },
-                { value: "immediate", label: "Immediately" },
-                { value: "relative", label: "Start later" },
-              ]}
-              onChange={(availability) => patch({ availability })}
-            />
-          </Field>
-          {answer.availability === "relative" && (
-            <Field
-              label="Weeks until you can start"
-              note="Falcon counts these weeks from the day it prepares the application."
-            >
-              <input
-                type="number"
-                min="0"
-                value={answer.relativeWeeks ?? ""}
-                onChange={(event) =>
-                  patch({ relativeWeeks: numeric(event.target.value) })
-                }
-                required
-              />
-            </Field>
-          )}
-        </div>
-        <div className="fields">
-          {numbers.map(([key, label, note]) => (
-            <Field key={key} label={label} note={note}>
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={answer[key] ?? ""}
-                onChange={(event) =>
-                  patch({ [key]: numeric(event.target.value) })
-                }
-              />
-            </Field>
+            </li>
           ))}
-        </div>
-        <Field
-          label="Personal-example questions"
-          note="Choose whether Falcon can reuse a saved experience when an employer asks for an example."
-        >
-          <Dropdown
-            value={answer.examples}
-            options={[
-              { value: "ask", label: "Pause and ask me" },
-              { value: "use", label: "Use saved experiences" },
-            ]}
-            onChange={(examples) => patch({ examples })}
-          />
-        </Field>
-        {!onContinue && (
-          <div className="actions">
-            <button className="primary" type="submit">
-              Save application answers
+        </ul>
+      </Panel>
+      <Panel
+        title="CV details"
+        action={
+          profile.approved[original] &&
+          !profile.masters[second] &&
+          busy !== "translate" ? (
+            <button
+              disabled={!!busy}
+              onClick={async () => {
+                setBusy("translate");
+                await run({ type: "translate" });
+                setBusy("");
+              }}
+            >
+              {`Translate to ${languageName[second]} again`}
             </button>
-            {saved && (
-              <span role="status" className="muted">
-                Saved
-              </span>
+          ) : undefined
+        }
+      >
+        {!profile.masters[original] ? (
+          <p className="muted">
+            Upload your CV as a PDF. Falcon analyzes it right away.
+          </p>
+        ) : (
+          <div className="master-grid">
+            {[profile.masters[original], profile.masters[second]].map(
+              (resume) =>
+                resume && (
+                  <MasterEditor
+                    key={resume.language + JSON.stringify(resume)}
+                    value={resume}
+                    approved={Boolean(profile.approved[resume.language])}
+                    onSave={async (value, approved) => {
+                      setMessage("");
+                      if (
+                        await run({
+                          type: "save-master",
+                          resume: value,
+                          approved,
+                        })
+                      ) {
+                        setMessage(
+                          `${languageName[value.language]} CV details ${approved ? "confirmed" : "saved for review"}.`,
+                        );
+                        if (approved && value.language === original) {
+                          setBusy("translate");
+                          await run({ type: "translate" });
+                          setBusy("");
+                        }
+                      }
+                    }}
+                  />
+                ),
             )}
           </div>
         )}
-      </form>
-    </Panel>
+        {busy === "translate" && (
+          <p role="status" className="muted">
+            Translating your CV into {languageName[second]}…
+          </p>
+        )}
+        {message && busy !== "translate" && (
+          <p role="status" className="muted">
+            {message}
+          </p>
+        )}
+      </Panel>
+    </div>
   );
 }
 

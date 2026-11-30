@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode, type Ref } from "react";
+import { useId, useState, type Ref } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -38,14 +38,10 @@ const providers = {
 
 export function SetupWelcome({
   main,
-  content,
-  headerAction,
   error,
   begin,
 }: {
   main: Ref<HTMLElement>;
-  content?: Ref<HTMLDivElement>;
-  headerAction?: ReactNode;
   error: string;
   begin: () => void;
 }) {
@@ -55,7 +51,6 @@ export function SetupWelcome({
         <div className="sp-brand">
           <img src={logo} alt="" />
           <strong>Falcon</strong>
-          {headerAction}
         </div>
       </header>
       <main
@@ -65,7 +60,7 @@ export function SetupWelcome({
         className="sp-main"
         aria-labelledby="sp-title"
       >
-        <div className="sp-content" ref={content}>
+        <div className="sp-content">
           <div className="sp-moment sp-welcome">
             <div className="sp-mark">
               <img src={logo} alt="" />
@@ -207,8 +202,6 @@ export function ConnectionSetup({
   error,
   steps,
   main,
-  content,
-  headerAction,
   advance,
   finishDocuments,
   back,
@@ -229,8 +222,6 @@ export function ConnectionSetup({
   error: string;
   steps: readonly string[];
   main: Ref<HTMLElement>;
-  content?: Ref<HTMLDivElement>;
-  headerAction?: ReactNode;
   advance: (patch?: Partial<Settings>) => Promise<void>;
   finishDocuments: (changes: AttachmentChanges) => Promise<void>;
   back: (target?: number) => void;
@@ -359,7 +350,6 @@ export function ConnectionSetup({
         <div className="sp-brand">
           <img src={logo} alt="" />
           <strong>Falcon</strong>
-          {headerAction}
         </div>
         <div className="sp-progress">
           <span className="sp-count">
@@ -404,7 +394,7 @@ export function ConnectionSetup({
         </div>
       </header>
       <main id="workspace" ref={main} tabIndex={-1} className="sp-main">
-        <div className="sp-content" key={step} ref={content}>
+        <div className="sp-content" key={step}>
           <section className="sp-step" aria-labelledby="sp-title">
             <div className="sp-head">
               <h1 id="sp-title" tabIndex={-1}>
