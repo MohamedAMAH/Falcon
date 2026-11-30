@@ -138,6 +138,13 @@ const heading = (page, name) =>
     page.getByRole("heading", { name, level: 1, exact: true }),
   ).toBeVisible({ timeout: 15_000 });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+const today = (page) =>
+  expect(
+    page.getByRole("heading", {
+      name: /^Good (morning|afternoon|evening)$/,
+      level: 1,
+    }),
+  ).toBeVisible({ timeout: 15_000 });
 
 try {
   let page = await start();
@@ -523,7 +530,7 @@ try {
   const uploaded = await page.evaluate(() => window.falcon.snapshot());
   assert.equal(uploaded.documents[0].kind, "recommendation");
   assert.equal(uploaded.stagedAttachments.length, 0);
-  await expect(page.locator(".sidebar")).toHaveCount(0);
+  await expect(page.locator(".db-side")).toHaveCount(0);
   const documents = uploaded.sessions.filter(
     ({ task }) => task === "Extract CV" || task === "Translate CV details",
   );
@@ -566,6 +573,15 @@ try {
   await fields.fill("Softwareentwickler");
   await fields.press("Enter");
   await fields.press("Escape");
+  await desktop.close();
+  desktop = await launch();
+  page = await start();
+  await heading(page, "What are you looking for?");
+  assert.deepEqual(
+    (await page.evaluate(() => window.falcon.snapshot())).setupDrafts.search
+      .preferences.occupations,
+    ["software-engineering"],
+  );
   await button(page, "Continue").click();
   await heading(page, "Where should Falcon look?");
   await screenshot(page, "setup-sources");
@@ -582,7 +598,7 @@ try {
     6,
   );
   await button(page, "Go to dashboard").click();
-  await heading(page, "Overview");
+  await today(page);
   const configured = (await page.evaluate(() => window.falcon.snapshot()))
     .settings;
   assert.equal(configured.answers.hourlySalary, 16);
@@ -596,25 +612,28 @@ try {
     await desktop.close();
     desktop = await launch();
     page = await start();
-    await heading(page, "Overview");
+    await today(page);
     console.log(
       "Seven-step setup passed through CV review, application settings, and restart.",
     );
   } else {
     await screenshot(page, "first-search");
-    await button(page, "Run first search").click();
+    await button(page.locator(".db-side"), "Search now").click();
     await expect(
       page.getByText("Newest Data Engineer", { exact: true }),
     ).toBeVisible({ timeout: 20_000 });
     await screenshot(page, "overview");
-    await button(page, "Pause sorting").click();
-    await expect(button(page, "Resume sorting")).toBeVisible();
-    await button(page, "Jobs").click();
+    await button(page, "Pause all").click();
+    await expect(button(page, "Resume all")).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Workspace" })
+      .getByRole("button", { name: /^Jobs/ })
+      .click();
     await heading(page, "Jobs");
-    await expect(page.locator(".job-rows > li").first()).toContainText(
+    await expect(page.locator(".db-item").first()).toContainText(
       "Newest Data Engineer",
     );
-    await page.getByRole("button", { name: /^Newest Data Engineer/ }).click();
+    await page.getByRole("option", { name: /Newest Data Engineer/ }).click();
     const draft = sampleProfile().masters.en;
     const previous = await page.evaluate(() => window.falcon.snapshot());
     await page.evaluate(
@@ -625,9 +644,12 @@ try {
         approved: { en: true },
       },
     );
-    await button(page, "Tailor").click();
-    await expect(button(page, "Preview CV")).toBeVisible({ timeout: 20_000 });
-    await button(page, "Preview CV").click();
+    await button(page, "Resume all").click();
+    await button(page, "Tailor CV and letter").click();
+    await expect(page.getByRole("button", { name: /^CV English/ })).toBeVisible(
+      { timeout: 20_000 },
+    );
+    await page.getByRole("button", { name: /^CV English/ }).click();
     await expect(page.locator("canvas")).toBeVisible({ timeout: 20_000 });
     await expect(
       page.getByRole("region", { name: "CV preview", exact: true }),
@@ -653,7 +675,10 @@ try {
       "%PDF-",
     );
     await button(page, "Close preview").click();
-    await expect(button(page, "Preview CV")).toBeFocused();
+    await expect(
+      page.getByRole("button", { name: /^CV English/ }),
+    ).toBeFocused();
+    await button(page, "Approve drafts").click();
     await button(page, "Apply and submit").click();
     await expect(page.getByText(/Application ready/).first()).toBeVisible({
       timeout: 20_000,
@@ -687,11 +712,12 @@ try {
         ),
       )
       .toBe(true);
+    await button(page, "Pause all").click();
     await desktop.close();
     desktop = await launch();
     page = await start();
-    await heading(page, "Overview");
-    await expect(button(page, "Resume sorting")).toBeVisible();
+    await today(page);
+    await expect(button(page, "Resume all")).toBeVisible();
     const state = await page.evaluate(() => window.falcon.snapshot());
     assert.equal(state.documents.length, 3);
     assert.equal(state.applications[0].state, "entry-point");
@@ -717,17 +743,60 @@ try {
           session.model === "gpt-6.2-sol",
       ),
     );
-    await page.getByRole("button", { name: /^Drafts ready/ }).click();
-    const jobFilter = page.getByRole("combobox", { name: "Filter jobs" });
-    await expect(jobFilter).toHaveText("Ready drafts");
-    await expect(page.locator(".job-rows > li")).toHaveCount(1);
-    await screenshot(page, "ready-drafts");
-    await jobFilter.click();
-    await expect(page.getByRole("option", { selected: true })).toHaveText(
-      "Ready drafts",
+    assert.ok(state.drafts[0].approvedAt);
+    await button(page, "Mark all seen").click();
+    await expect(button(page, "Mark all seen")).toBeDisabled();
+    await button(page, "Change goal").click();
+    await page.getByLabel("Weekly goal").fill("12");
+    await button(page, "Save goal").click();
+    await expect(page.getByText(/of 12 applications sent/)).toBeVisible();
+
+    await button(page, "Applications").click();
+    await heading(page, "Applications");
+    await expect(page.locator(".db-column.is-applying")).toContainText(
+      "Newest Data Engineer",
     );
-    await page.getByRole("option", { name: "All jobs" }).click();
-    await expect(page.locator(".job-rows > li")).toHaveCount(2);
+    await screenshot(page, "applications");
+
+    await button(page, "Sources").click();
+    await heading(page, "Sources");
+    const activeSource = state.settings.sources.find((item) => item.enabled);
+    const sourceSwitch = page.getByRole("switch", {
+      name: `Search ${activeSource.label}`,
+      exact: true,
+    });
+    await expect(sourceSwitch).toBeChecked();
+    await sourceSwitch.click();
+    await expect(sourceSwitch).not.toBeChecked();
+    assert.equal(
+      (
+        await page.evaluate(() => window.falcon.snapshot())
+      ).settings.sources.find((item) => item.id === activeSource.id).enabled,
+      false,
+    );
+    await screenshot(page, "sources");
+
+    await button(page, "Settings").click();
+    await heading(page, "Settings");
+    await button(page, "Application answers").click();
+    await expect(
+      page.getByRole("combobox", { name: "CV language" }),
+    ).toHaveText("English");
+    await button(page, "Background work").click();
+    await expect(
+      page
+        .locator(".db-settings-body")
+        .getByRole("button", { name: "Resume", exact: true }),
+    ).toHaveCount(3);
+    await screenshot(page, "settings");
+
+    await desktop.close();
+    desktop = await launch();
+    page = await start();
+    await today(page);
+    await expect(button(page, "Mark all seen")).toBeDisabled();
+    await expect(page.getByText(/of 12 applications sent/)).toBeVisible();
+
     await writeFile(
       join(out, "result.json"),
       JSON.stringify(
