@@ -15,7 +15,7 @@ export function SubscriptionUse() {
         <button
           type="button"
           className="db-link"
-          onClick={() => go("settings", "connections")}
+          onClick={() => go("settings", "ai")}
         >
           Models <ArrowRight size={14} />
         </button>

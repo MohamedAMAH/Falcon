@@ -561,7 +561,31 @@ export function LiveSources({
 }
 
 /* 9 · Inbox */
-export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
+function lastCheck(data: Snapshot, label: string) {
+  const entry = data.activity.find(({ message }) =>
+    message.toLowerCase().includes(label.toLowerCase()),
+  );
+  if (!entry) return null;
+  const when = new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(entry.at));
+  const text = entry.message
+    .replace(label, "")
+    .replace(/^\s*could not be checked\.\s*/i, "")
+    .trim();
+  return { error: entry.error, when, text };
+}
+
+export function LiveInbox({
+  data,
+  run,
+  error = "",
+}: {
+  data: Snapshot;
+  run: Run;
+  error?: string;
+}) {
   const [clientId, setClientId] = useSetupDraft(
     "gmailClientId",
     data.setupDrafts?.gmailClientId ?? "",
@@ -577,10 +601,14 @@ export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
     ? [
         "is-checking",
         "Waiting for Google",
-        "Finish the sign in in your browser.",
+        "Finish the sign in in the browser window Falcon opened. Falcon waits up to three minutes.",
       ]
     : failed
-      ? ["is-missing", "Google did not connect the inbox", ""]
+      ? [
+          "is-missing",
+          "Google did not connect the inbox",
+          error || "Check the steps below, then try again.",
+        ]
       : connected
         ? [
             "is-ready",
@@ -596,7 +624,7 @@ export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
           : [
               "is-idle",
               "Let Falcon read replies",
-              "Falcon matches receipts, rejections and interview invitations to your applications. It never sends mail.",
+              "Falcon matches receipts, rejections and interview invitations to your applications. It never sends, deletes or changes mail.",
             ];
 
   async function connect(id?: string) {
@@ -622,7 +650,7 @@ export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
   return (
     <div className="sp-stack">
       <div className="sp-stack sp-center">
-        <div className={cx("sp-signal", view[0])}>
+        <div className={cx("sp-signal", view[0])} role="status">
           <span className="sp-signal-orb">
             {waiting ? (
               <RefreshCw size={20} className="sp-spin" />
@@ -640,47 +668,59 @@ export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
       </div>
       {inboxes.length > 0 && (
         <ul className="sp-list">
-          {inboxes.map((inbox) => (
-            <li key={inbox.id}>
-              <span>
-                <strong>{inbox.label}</strong>
-                <small>
-                  {inbox.gmailReconnectReason
-                    ? "Reconnect needed"
-                    : "Read-only Gmail"}
-                </small>
-                {inbox.gmailReconnectReason && (
-                  <small>{inbox.gmailReconnectReason}</small>
-                )}
-              </span>
-              <div className="sp-language-actions">
-                {inbox.gmailReconnectReason && (
+          {inboxes.map((inbox) => {
+            const check = lastCheck(data, inbox.label);
+            return (
+              <li key={inbox.id}>
+                <span>
+                  <strong>{inbox.label}</strong>
+                  <small>
+                    {inbox.gmailReconnectReason
+                      ? "Reconnect needed"
+                      : "Read-only Gmail · checked every hour"}
+                  </small>
+                  {inbox.gmailReconnectReason && (
+                    <small className="sp-inbox-error">
+                      {inbox.gmailReconnectReason}
+                    </small>
+                  )}
+                  {!inbox.gmailReconnectReason && check?.error && (
+                    <small className="sp-inbox-error">
+                      Last check failed · {check.when}. {check.text}
+                    </small>
+                  )}
+                </span>
+                <div className="sp-language-actions">
+                  {inbox.gmailReconnectReason && (
+                    <button
+                      type="button"
+                      className="sp-ghost sp-compact-action"
+                      disabled={waiting}
+                      onClick={() => void connect(inbox.id)}
+                    >
+                      Reconnect
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="sp-ghost sp-compact-action"
                     disabled={waiting}
-                    onClick={() => void connect(inbox.id)}
+                    onClick={() =>
+                      void run({ type: "disconnect", id: inbox.id })
+                    }
                   >
-                    Reconnect
+                    Disconnect
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="sp-ghost sp-compact-action"
-                  disabled={waiting}
-                  onClick={() => void run({ type: "disconnect", id: inbox.id })}
-                >
-                  Disconnect
-                </button>
-              </div>
-            </li>
-          ))}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
       {!connected && (
         <Section
           title="Google sign in"
-          note="Use a Google Cloud Desktop app to give Falcon read-only access."
+          note="Gmail needs a small Google Cloud project of your own. It takes about five minutes, once."
         >
           <div className="sp-gmail-guide">
             <button
@@ -688,32 +728,40 @@ export function LiveInbox({ data, run }: { data: Snapshot; run: Run }) {
               className="sp-ghost sp-compact-action"
               onClick={() => void run({ type: "open-gmail-personal-setup" })}
             >
-              Open Personal mode setup{" "}
-              <ExternalLink size={14} aria-hidden="true" />
+              Open Google Cloud <ExternalLink size={14} aria-hidden="true" />
             </button>
             <ol>
               <li>
-                In <strong>Select Project</strong>, choose your Personal project
-                or <strong>Create a new project</strong>. Confirm{" "}
-                <strong>Desktop app</strong> and enter{" "}
-                <strong>falcon-personal</strong> in <strong>Name</strong>.
-                Review Google’s policy, check the agreement if you accept it,
-                and click <strong>Continue</strong>.
+                <strong>Create the app.</strong> Choose your project or{" "}
+                <strong>Create a new project</strong>, pick{" "}
+                <strong>Desktop app</strong> as the client type, name it{" "}
+                <strong>falcon-personal</strong> and click{" "}
+                <strong>Create</strong>.
               </li>
               <li>
-                Copy the <strong>Client ID</strong> and{" "}
-                <strong>Client secret</strong> before closing the creation
-                dialog. Google shows the full secret there once.
+                <strong>Copy both values.</strong> Copy the{" "}
+                <strong>Client ID</strong> and the{" "}
+                <strong>Client secret</strong> before you close the dialog.
+                Google shows the full secret only once.
               </li>
               <li>
-                Select your new project at the top of Google Cloud. Open{" "}
+                <strong>Turn on Gmail.</strong> Open{" "}
                 <strong>APIs &amp; Services → Library</strong>, search for{" "}
-                <strong>Gmail API</strong>, and click <strong>Enable</strong>.
+                <strong>Gmail API</strong> and click <strong>Enable</strong>.
               </li>
               <li>
-                Paste the two values into the fields below and click{" "}
+                <strong>Publish the app.</strong> Open{" "}
+                <strong>Google Auth Platform → Audience</strong> and click{" "}
+                <strong>Publish app</strong>. While an app stays in Testing,
+                Google signs Falcon out of Gmail after 7 days and only allows
+                accounts listed under <strong>Test users</strong>.
+              </li>
+              <li>
+                <strong>Connect.</strong> Paste both values below and click{" "}
                 <strong>Connect Gmail</strong>. Sign in with the same Google
-                account you used to create the project.
+                account. Google warns that it has not verified the app, because
+                it is your own: click <strong>Advanced</strong>, then{" "}
+                <strong>Go to falcon-personal</strong>, and allow read access.
               </li>
             </ol>
           </div>

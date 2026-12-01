@@ -785,8 +785,8 @@ try {
     await button(page, "Background work").click();
     await expect(
       page
-        .locator(".db-settings-body")
-        .getByRole("button", { name: "Resume", exact: true }),
+        .getByRole("region", { name: "Running in the background" })
+        .getByRole("switch", { checked: false }),
     ).toHaveCount(3);
     await screenshot(page, "settings");
 

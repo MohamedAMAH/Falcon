@@ -27,7 +27,7 @@ import { cvSetupIssue } from "../shared/setup-cv";
 import type { Run } from "./ui";
 import { useSetupDraft } from "./setup-draft";
 
-const providers = {
+export const providers = {
   codex: { name: "Codex", account: "ChatGPT", login: "codex login" },
   claude: {
     name: "Claude Code",
@@ -111,13 +111,13 @@ function Recheck({
   );
 }
 
-function authState(detection?: Detection) {
+export function authState(detection?: Detection) {
   if (!detection) return "pending";
   if (!detection.installed) return "missing";
   return detection.signIn;
 }
 
-const authLabels = {
+export const authLabels = {
   subscription: "",
   other: "Subscription sign-in required",
   "signed-out": "Signed out",
@@ -126,7 +126,7 @@ const authLabels = {
   pending: "Waiting for check",
 };
 
-function BrowserStatusView({
+export function BrowserStatusView({
   state,
   checking,
   recheck,

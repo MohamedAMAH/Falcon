@@ -17,7 +17,7 @@ export function Applications() {
   const tracked = jobs.filter((job) => job.stage !== "none");
 
   return (
-    <div className="db-page">
+    <div className={cx("db-page", !tracked.length && "is-blank")}>
       <header className="db-head">
         <div>
           <h1>Applications</h1>
@@ -30,7 +30,7 @@ export function Applications() {
       </header>
 
       {!tracked.length ? (
-        <div className="db-panel">
+        <div className="db-blank">
           <Empty icon={<ClipboardList size={18} />} title="No applications yet">
             Approve a job's drafts and it lands here under To apply.
           </Empty>

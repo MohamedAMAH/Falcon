@@ -69,7 +69,7 @@ export function PdfPreview({
   }, [draft.id, file]);
   return (
     <section
-      className="preview"
+      className="preview legacy"
       ref={section}
       tabIndex={-1}
       aria-label={file === "cv.pdf" ? "CV preview" : "Cover letter preview"}
@@ -131,7 +131,7 @@ export function ApplicationDetails({
     (item?.state === "entry-point" ||
       (item?.state === "needs-input" && !item?.questions?.length));
   return (
-    <div className="job-detail">
+    <div className="job-detail legacy">
       <p>
         {item?.details ||
           (item

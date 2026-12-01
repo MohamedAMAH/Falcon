@@ -19,7 +19,7 @@ export function PlaceTag({ job }: { job: DashboardJob }) {
       className={cx("db-place", place.tone)}
       title={`${place.name} · ${place.hint}`}
     >
-      {place.tone !== "p-other" && <b>{job.place + 1}</b>}
+      <b>{job.place + 1}</b>
       {place.tone === "p-other" ? "Other" : place.name}
     </span>
   );

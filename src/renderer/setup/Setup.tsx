@@ -187,7 +187,7 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
               {step === 4 && <LiveAnswers {...props} onSave={onSave} />}
               {step === 5 && <LiveSearch {...props} onSave={onSave} />}
               {step === 6 && <LiveSources {...props} onSave={onSave} />}
-              {step === 7 && <LiveInbox {...props} />}
+              {step === 7 && <LiveInbox {...props} error={error} />}
             </section>
           ) : (
             <Complete

@@ -1929,3 +1929,12 @@ code {
 .sp-ranked .sp-toggles button:disabled {
   cursor: default;
 }
+
+/* Gmail: the reason a check or a reconnect failed */
+.sp-inbox-error {
+  color: var(--rust);
+  line-height: 1.4;
+}
+.sp-gmail-guide li strong:first-child {
+  color: var(--ink);
+}

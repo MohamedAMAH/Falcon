@@ -74,7 +74,7 @@ function NeedsYou({ items }: { items: Attention[] }) {
                     )
                   : item.kind === "source"
                     ? go("sources")
-                    : go("settings", "connections")
+                    : go("settings", "gmail")
               }
             >
               {item.action}
@@ -212,7 +212,7 @@ function WhereNew() {
           return (
             <li key={place.name}>
               <span className={cx("db-place", place.tone)}>
-                {place.tone !== "p-other" && <b>{index + 1}</b>}
+                <b>{index + 1}</b>
                 {place.name}
               </span>
               <span className="db-bar">
@@ -444,7 +444,7 @@ export function Today() {
             {places.map((place, index) => (
               <li key={place.name}>
                 <span className={cx("db-place", place.tone)}>
-                  {place.tone !== "p-other" && <b>{index + 1}</b>}
+                  <b>{index + 1}</b>
                   {place.name}
                 </span>
                 <small>{place.hint}</small>

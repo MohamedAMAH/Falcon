@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, RefreshCw } from "lucide-react";
+import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
@@ -7,7 +7,7 @@ import { stamp } from "../ui";
 import type { ActivityItem, Source } from "./data";
 import { isActive, laneLabels, modes } from "./live";
 import { cx, useDash } from "./state";
-import { Panel } from "./ui";
+import { Empty, Panel } from "./ui";
 
 const healthWord: Record<Source["state"], string> = {
   running: "Searching now",
@@ -40,9 +40,8 @@ export function Sources() {
         <div>
           <h1>Sources</h1>
           <p>
-            {sources.filter((source) => source.state !== "off").length} of{" "}
-            {sources.length} sources enabled · Every{" "}
-            {data.settings.preferences.intervalMinutes} min
+            The job boards Falcon searches for new postings every{" "}
+            {data.settings.preferences.intervalMinutes} minutes.
           </p>
         </div>
         <div className="db-head-actions">
@@ -70,51 +69,64 @@ export function Sources() {
       {!filtered(show).length && (
         <p className="db-column-empty">No sources in this view.</p>
       )}
-      <Panel title="Search history">
-        {data.searches.length ? (
-          <ul className="db-rows">
-            {data.searches.map((search) => (
-              <li key={search.id} className="db-row">
-                <details>
-                  <summary>
-                    {stamp(search.started)} ·{" "}
-                    {search.retry ? "Source retry" : "Search"} ·{" "}
-                    {search.finished ? "Finished" : "Running"}
-                  </summary>
-                  <p>
-                    {search.criteria.occupations
-                      .map((field) => fieldFor(field)?.label ?? field)
-                      .join(", ") || "All fields"}
-                  </p>
-                  {!!search.criteria.places.length && (
-                    <p>
-                      {search.criteria.places
-                        .map(
-                          (place) =>
-                            `${placeLabel(place)} (${place.modes.map((mode) => modes[mode]).join(", ")})`,
-                        )
-                        .join(" · ")}
-                    </p>
-                  )}
-                  <ul>
-                    {search.results.map((result) => (
-                      <li key={result.source}>
-                        {sources.find((source) => source.id === result.source)
-                          ?.name ?? result.source}{" "}
-                        · {result.state} · {result.count} results
-                        {result.message && ` · ${result.message}`}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="db-column-empty">No searches yet.</p>
-        )}
-      </Panel>
     </div>
+  );
+}
+
+/* Every search Falcon ran: when, what for, and how each source did. */
+function SearchHistory() {
+  const { data, sources } = useDash();
+  return (
+    <Panel
+      title="Searches"
+      note="Every search Falcon ran, newest first"
+      className="db-history"
+    >
+      {data.searches.length ? (
+        <ul className="db-rows db-scroll">
+          {data.searches.map((search) => (
+            <li key={search.id} className="db-row">
+              <details>
+                <summary>
+                  {stamp(search.started)} ·{" "}
+                  {search.retry ? "Source retry" : "Search"} ·{" "}
+                  {search.finished ? "Finished" : "Running"}
+                </summary>
+                <p>
+                  {search.criteria.occupations
+                    .map((field) => fieldFor(field)?.label ?? field)
+                    .join(", ") || "All fields"}
+                </p>
+                {!!search.criteria.places.length && (
+                  <p>
+                    {search.criteria.places
+                      .map(
+                        (place) =>
+                          `${placeLabel(place)} (${place.modes.map((mode) => modes[mode]).join(", ")})`,
+                      )
+                      .join(" · ")}
+                  </p>
+                )}
+                <ul>
+                  {search.results.map((result) => (
+                    <li key={result.source}>
+                      {sources.find((source) => source.id === result.source)
+                        ?.name ?? result.source}{" "}
+                      · {result.state} · {result.count} results
+                      {result.message && ` · ${result.message}`}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Empty icon={<Search size={18} />} title="No searches yet">
+          Each search Falcon runs is listed here.
+        </Empty>
+      )}
+    </Panel>
   );
 }
 
@@ -265,92 +277,103 @@ export function Activity() {
   );
   const titles = new Map(data.jobs.map((job) => [job.id, job.title]));
   return (
-    <div className="db-page">
+    <div className="db-page db-activity-page">
       <header className="db-head">
         <div>
           <h1>Activity</h1>
-          <p>Background work and recent events</p>
+          <p>Every search and everything Falcon did for you.</p>
         </div>
       </header>
-      <div className="db-panel">
-        <div className="db-seg db-panel-seg" aria-label="Show activity">
-          {(["All", ...lanes] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              aria-pressed={lane === item}
-              onClick={() => setLane(item)}
-            >
-              {item}
-            </button>
-          ))}
+      <div className="db-activity-grid">
+        <SearchHistory />
+        <div className="db-panel db-log-panel">
+          <h2 className="db-log-title">Log</h2>
+          <div className="db-seg db-panel-seg" aria-label="Show activity">
+            {(["All", ...lanes] as const).map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={lane === item}
+                onClick={() => setLane(item)}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          <div className="db-log-scroll db-scroll">
+            {!!tasks.length && (
+              <section className="db-day">
+                <h3>Queue</h3>
+                <ul className="db-rows">
+                  {tasks.map((task) => (
+                    <li className="db-row" key={task.id}>
+                      <span className="db-row-text">
+                        <button
+                          type="button"
+                          className="db-link"
+                          onClick={() => openJob(task.jobId)}
+                        >
+                          {titles.get(task.jobId) ?? `Job ${task.jobId}`}
+                        </button>
+                        <small>
+                          {laneLabels[task.lane]} · {task.state}
+                          {task.message && ` · ${task.message}`}
+                        </small>
+                      </span>
+                      {task.state === "failed" && (
+                        <button
+                          type="button"
+                          className="db-button db-button-small"
+                          onClick={() =>
+                            void run({ type: "retry", id: task.id })
+                          }
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {days.map((day) => (
+              <section key={day} className="db-day">
+                <h3>{day}</h3>
+                <ol className="db-log">
+                  {items
+                    .filter((item) => item.day === day)
+                    .map((item, index) => (
+                      <li key={index} className={cx(item.error && "is-error")}>
+                        <time>{item.at}</time>
+                        <span
+                          className={cx(
+                            "db-lane",
+                            `is-${item.lane.toLowerCase()}`,
+                          )}
+                        >
+                          {item.lane}
+                        </span>
+                        {item.jobId && titles.has(item.jobId) ? (
+                          <button
+                            type="button"
+                            className="db-link"
+                            onClick={() => openJob(item.jobId!)}
+                          >
+                            {item.text}
+                          </button>
+                        ) : (
+                          <span>{item.text}</span>
+                        )}
+                      </li>
+                    ))}
+                </ol>
+              </section>
+            ))}
+            {!items.length && (
+              <p className="db-column-empty">No events in this view.</p>
+            )}
+          </div>
         </div>
-        {!!tasks.length && (
-          <section className="db-day">
-            <h3>Queue</h3>
-            <ul className="db-rows">
-              {tasks.map((task) => (
-                <li className="db-row" key={task.id}>
-                  <span className="db-row-text">
-                    <button
-                      type="button"
-                      className="db-link"
-                      onClick={() => openJob(task.jobId)}
-                    >
-                      {titles.get(task.jobId) ?? `Job ${task.jobId}`}
-                    </button>
-                    <small>
-                      {laneLabels[task.lane]} · {task.state}
-                      {task.message && ` · ${task.message}`}
-                    </small>
-                  </span>
-                  {task.state === "failed" && (
-                    <button
-                      type="button"
-                      className="db-button db-button-small"
-                      onClick={() => void run({ type: "retry", id: task.id })}
-                    >
-                      Retry
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        {days.map((day) => (
-          <section key={day} className="db-day">
-            <h3>{day}</h3>
-            <ol className="db-log">
-              {items
-                .filter((item) => item.day === day)
-                .map((item, index) => (
-                  <li key={index} className={cx(item.error && "is-error")}>
-                    <time>{item.at}</time>
-                    <span
-                      className={cx("db-lane", `is-${item.lane.toLowerCase()}`)}
-                    >
-                      {item.lane}
-                    </span>
-                    {item.jobId && titles.has(item.jobId) ? (
-                      <button
-                        type="button"
-                        className="db-link"
-                        onClick={() => openJob(item.jobId!)}
-                      >
-                        {item.text}
-                      </button>
-                    ) : (
-                      <span>{item.text}</span>
-                    )}
-                  </li>
-                ))}
-            </ol>
-          </section>
-        ))}
-        {!items.length && (
-          <p className="db-column-empty">No events in this view.</p>
-        )}
       </div>
     </div>
   );

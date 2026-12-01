@@ -79,7 +79,10 @@ textarea {
   font: inherit;
   color: inherit;
 }
-button {
+/* The old controls apply only outside the dashboard, or inside a .legacy
+   island such as the settings forms and the job details. */
+button:not(.db-app *),
+.legacy button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -93,7 +96,8 @@ button {
   font-size: 0.88rem;
   font-weight: 520;
 }
-button:hover:not(:disabled) {
+button:not(.db-app *):hover:not(:disabled),
+.legacy button:hover:not(:disabled) {
   background: var(--line);
 }
 button:disabled {
@@ -133,9 +137,11 @@ button svg {
 .external-link:hover {
   background: var(--line);
 }
-input:not([type="radio"], [type="checkbox"]),
+input:not([type="radio"], [type="checkbox"]):not(.db-app *),
+.legacy input:not([type="radio"], [type="checkbox"]),
 .dropdown-trigger,
-textarea {
+textarea:not(.db-app *),
+.legacy textarea {
   width: 100%;
   border: 1px solid #cbd0bf;
   background: #fcfcf7;
@@ -149,9 +155,11 @@ textarea::placeholder {
   color: #697160;
   opacity: 1;
 }
-input:not([type="radio"], [type="checkbox"]):focus,
+input:not([type="radio"], [type="checkbox"]):not(.db-app *):focus,
+.legacy input:not([type="radio"], [type="checkbox"]):focus,
 .dropdown-trigger:focus,
-textarea:focus {
+textarea:not(.db-app *):focus,
+.legacy textarea:focus {
   border-color: var(--moss);
   outline: 1px solid var(--moss);
   outline-offset: 0;

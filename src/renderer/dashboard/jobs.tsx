@@ -297,7 +297,7 @@ export function Jobs() {
         </div>
       </div>
 
-      <div className="db-split">
+      <div className={cx("db-split", empty && "is-empty")}>
         <aside
           className={cx("db-facets", filtersOpen && "is-open")}
           aria-label="Filters"
@@ -326,11 +326,7 @@ export function Jobs() {
                 key={place.name}
                 checked={placeFilter.includes(index)}
                 onClick={() => setPlaceFilter(toggle(placeFilter, index))}
-                dot={
-                  <b className={cx("db-rank", place.tone)}>
-                    {place.tone === "p-other" ? null : index + 1}
-                  </b>
-                }
+                dot={<b className={cx("db-rank", place.tone)}>{index + 1}</b>}
                 label={place.name}
                 count={count((job) => job.place === index)}
               />
@@ -398,21 +394,23 @@ export function Jobs() {
             </Empty>
           )}
         </div>
-        <div className="db-reader-wrap">
-          {current && original ? (
-            <Reader
-              key={current.id}
-              job={current}
-              original={original}
-              section={current.id === selected ? jobSection : undefined}
-            />
-          ) : (
-            <Empty
-              icon={<Sparkles size={18} />}
-              title="Pick a job to read it"
-            />
-          )}
-        </div>
+        {!empty && (
+          <div className="db-reader-wrap">
+            {current && original ? (
+              <Reader
+                key={current.id}
+                job={current}
+                original={original}
+                section={current.id === selected ? jobSection : undefined}
+              />
+            ) : (
+              <Empty
+                icon={<Sparkles size={18} />}
+                title="Pick a job to read it"
+              />
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

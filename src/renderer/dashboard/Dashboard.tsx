@@ -34,17 +34,17 @@ import { Activity, Sources } from "./system";
 import { SettingsScreen } from "./settings";
 
 const nav = [
-  { id: "today", label: "Today", icon: Sun, group: "Work" },
-  { id: "jobs", label: "Jobs", icon: Briefcase, group: "Work" },
+  { id: "today", label: "Today", icon: Sun, group: "WORK" },
+  { id: "jobs", label: "Jobs", icon: Briefcase, group: "WORK" },
   {
     id: "applications",
     label: "Applications",
     icon: ClipboardList,
-    group: "Work",
+    group: "WORK",
   },
-  { id: "sources", label: "Sources", icon: Radio, group: "Falcon" },
-  { id: "activity", label: "Activity", icon: ActivityIcon, group: "Falcon" },
-  { id: "settings", label: "Settings", icon: SettingsIcon, group: "Falcon" },
+  { id: "sources", label: "Sources", icon: Radio, group: "SYSTEM" },
+  { id: "activity", label: "Activity", icon: ActivityIcon, group: "SYSTEM" },
+  { id: "settings", label: "Settings", icon: SettingsIcon, group: "SYSTEM" },
 ] as const;
 
 const order = (screen: Screen) => nav.findIndex((item) => item.id === screen);
@@ -158,6 +158,7 @@ export function Dashboard({
     browseSource: (source) => navigate("jobs", null, source),
     sourceFilter,
     settingsTab,
+    error,
   };
 
   const badge: Partial<Record<Screen, string | number>> = {

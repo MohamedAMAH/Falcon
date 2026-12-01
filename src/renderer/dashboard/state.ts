@@ -6,7 +6,16 @@ export type Screen =
   "today" | "jobs" | "applications" | "sources" | "activity" | "settings";
 
 export type SettingsTab =
-  "search" | "answers" | "documents" | "connections" | "background";
+  | "search"
+  | "sources"
+  | "answers"
+  | "documents"
+  | "ai"
+  | "browser"
+  | "gmail"
+  | "jev"
+  | "sites"
+  | "background";
 
 export interface Dash extends ScreenProps, ReturnType<typeof fromSnapshot> {
   go: (screen: Screen, settingsTab?: SettingsTab) => void;
@@ -20,6 +29,7 @@ export interface Dash extends ScreenProps, ReturnType<typeof fromSnapshot> {
   browseSource: (source: string) => void;
   sourceFilter: string | null;
   settingsTab: SettingsTab;
+  error: string;
 }
 
 export const DashContext = createContext<Dash | null>(null);

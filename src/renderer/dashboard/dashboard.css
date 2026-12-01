@@ -10,6 +10,7 @@
   --p3: #3d7466;
   --p4: #4c6987;
   --p5: #7b5675;
+  --p6: #a67c2e;
   --shadow-1:
     0 0 0 1px var(--line), 0 1px 2px rgb(29 35 24 / 0.04),
     0 10px 28px -20px rgb(29 35 24 / 0.22);
@@ -575,6 +576,9 @@
 }
 .db-place.p5 b {
   background: var(--p5);
+}
+.db-place.p-other b {
+  background: var(--p6);
 }
 
 /* Today */
@@ -1630,6 +1634,9 @@
 .db-rank.p5 {
   background: var(--p5);
 }
+.db-rank.p-other {
+  background: var(--p6);
+}
 
 /* Source cards */
 .db-head-actions {
@@ -2466,4 +2473,310 @@
 .db-log .db-link {
   justify-self: start;
   text-align: left;
+}
+
+/* No postings at all: the list takes the width of the reader, message centred */
+.db-split.is-empty {
+  grid-template-columns: 200px minmax(0, 1fr);
+}
+.db-split.is-empty .db-list {
+  display: grid;
+  place-items: center;
+}
+.db-split.is-empty .db-list {
+  align-content: center;
+  justify-content: center;
+}
+.db-split.is-empty .db-list .db-empty {
+  padding-bottom: 0;
+}
+
+/* A tab with nothing in it: the message sits centred, with no card around it */
+.db-main:has(.db-page.is-blank) {
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+.db-page.is-blank {
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.db-blank {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+}
+
+/* Empty messages stay centred across, but sit at the top */
+.db-blank {
+  place-items: start center;
+}
+.db-split.is-empty .db-list {
+  place-items: start center;
+  align-content: start;
+}
+
+/* First-search card: narrower, left-aligned with the heading */
+.db-page > .db-firstrun {
+  max-width: 840px;
+  justify-self: start;
+  width: 100%;
+}
+
+/* Settings: grouped tabs on the left, one titled panel on the right */
+.db-settings {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+.db-subnav {
+  gap: 14px;
+  top: 4px;
+}
+.db-subnav-group {
+  display: grid;
+  gap: 2px;
+}
+.db-subnav-group h2 {
+  margin: 0 0 4px;
+  padding: 0 12px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.db-subnav button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+.db-subnav-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--rule);
+}
+.db-subnav-dot.is-ok {
+  background: #6f9a48;
+}
+.db-subnav-dot.is-problem {
+  background: var(--rust);
+}
+.db-settings-body {
+  display: grid;
+  gap: 20px;
+  padding: 24px 28px 28px;
+}
+.db-settings-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.db-settings-head h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+}
+.db-settings-head p {
+  margin: 4px 0 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+.db-settings-content {
+  max-width: 820px;
+  animation: db-enter 260ms var(--out) both;
+}
+.db-settings-content > .sp-stack > .sp-section:first-child,
+.db-settings-content > form > .sp-section:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.db-key-row {
+  background: var(--well);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.db-key-row .sp-credential-input {
+  flex: 1;
+}
+.db-key-saved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.db-doc-name {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+}
+.db-doc-name > svg {
+  flex: none;
+  color: var(--moss);
+}
+.db-doc-name > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.db-doc-upload {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.db-doc-upload .sp-field {
+  flex: 0 1 280px;
+}
+@media (max-width: 900px) {
+  .db-settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .db-subnav {
+    position: static;
+  }
+}
+.db-settings-content .sp-pair {
+  align-items: start;
+}
+.db-settings-content .sp-token-row.db-key-row {
+  background: var(--well);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* Activity: searches on the left, the log on the right (as in the old app) */
+.db-activity-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--gap);
+  align-items: start;
+}
+.db-history {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 190px);
+  min-height: 0;
+}
+.db-history .db-rows {
+  flex: 1 1 auto;
+}
+.db-log-title {
+  margin: 0 0 10px;
+  font-size: 0.98rem;
+  font-weight: 620;
+}
+@media (max-width: 1100px) {
+  .db-activity-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .db-history {
+    position: static;
+    max-height: none;
+  }
+}
+
+/* Activity fills the window; each card scrolls on its own (as in the old app) */
+.db-main:has(.db-activity-page) {
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+.db-activity-page {
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.db-activity-page .db-activity-grid {
+  min-height: 0;
+  height: 100%;
+  align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
+}
+.db-activity-page .db-history,
+.db-activity-page .db-log-panel {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: none;
+  overflow: hidden;
+}
+.db-activity-page .db-history .db-rows,
+.db-activity-page .db-log-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.db-activity-page .db-panel-seg {
+  flex: none;
+}
+@media (max-width: 1100px) {
+  .db-main:has(.db-activity-page) {
+    overflow: auto;
+  }
+  .db-activity-page {
+    height: auto;
+  }
+  .db-activity-page .db-history,
+  .db-activity-page .db-log-panel {
+    max-height: 70vh;
+  }
+}
+
+/* Source cards: every card in a row the same height, footer on the bottom */
+.db-source-grid {
+  grid-auto-rows: 1fr;
+}
+.db-source-card {
+  height: 100%;
+}
+.db-head p {
+  max-width: 72ch;
+}
+
+/* Small number fields (results per run, weekly goal) in the dashboard style */
+.db-inline-form label {
+  grid-template-columns: auto 64px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 550;
+}
+.db-inline-form input:not([type="radio"], [type="checkbox"]) {
+  box-sizing: border-box;
+  width: 64px;
+  height: 32px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--paper-hi);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: 0;
+  transition: box-shadow 160ms var(--out);
+}
+.db-inline-form input:not([type="radio"], [type="checkbox"]):hover {
+  box-shadow: inset 0 0 0 1px var(--moss);
+}
+.db-inline-form input:not([type="radio"], [type="checkbox"]):focus {
+  box-shadow:
+    inset 0 0 0 1px var(--forest),
+    0 0 0 3px var(--lime-soft, #e9f0c4);
+}
+.db-inline-form small {
+  font-size: 0.78rem;
+}
+.db-source-card .db-inline-form {
+  align-items: center;
 }
