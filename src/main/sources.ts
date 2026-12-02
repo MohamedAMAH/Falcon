@@ -23,6 +23,16 @@ import {
 } from "../shared/opportunities.js";
 import { canonicalRoute } from "./store.js";
 import {
+  continueStellenwerk,
+  readStellenwerkPage,
+  stellenwerkDirectory,
+  stellenwerkPage,
+  stellenwerkPortals,
+  stellenwerkRefreshInterval,
+  stellenwerkWork,
+  type StellenwerkProgress,
+} from "./stellenwerk.js";
+import {
   readXingDescription,
   readXingSearch,
   xingHeaders,
@@ -292,7 +302,12 @@ export function parseApify(source: string, raw: unknown) {
     postedAt:
       iso(item.postingDateParsed) ??
       iso(
-        first(item.datePosted, item.postedAt, item.publishedAt, item.postedDate),
+        first(
+          item.datePosted,
+          item.postedAt,
+          item.publishedAt,
+          item.postedDate,
+        ),
       ) ??
       iso(
         typeof item.postedAtTimestamp === "number"
@@ -698,6 +713,7 @@ export async function collectSource(
     fetch?: Transport;
     apify?: string | null;
     allowPaid?: boolean;
+    stellenwerkProgress?: StellenwerkProgress;
   } = {},
 ) {
   const transport = options.fetch ?? fetch;
@@ -715,7 +731,7 @@ export async function collectSource(
     if (
       !job ||
       seen.has(job.externalId) ||
-      (job.source === "xing" &&
+      ((job.source === "xing" || job.source === "stellenwerk") &&
         job.validThrough &&
         Date.parse(job.validThrough) < Date.now())
     )
@@ -726,7 +742,7 @@ export async function collectSource(
     onJob(full);
     result.count++;
   }
-  async function get(href: string, init?: RequestInit) {
+  async function get(href: string, init?: RequestInit, allowMissing = false) {
     const retryable = !source.paid && transport === fetch;
     const attempts = retryable ? 3 : 1;
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -743,6 +759,10 @@ export async function collectSource(
         continue;
       }
       if (response.ok) return response.json() as Promise<unknown>;
+      if (allowMissing && response.status === 404) {
+        await response.body?.cancel();
+        return null;
+      }
       if (response.status === 429 && attempt < attempts) {
         const retryAfter = response.headers.get("Retry-After");
         const seconds = !retryAfter
@@ -898,6 +918,99 @@ export async function collectSource(
       }
       if (pending.length && result.state === "running")
         capped("XING has more results than this search run collects.");
+    } else if (source.id === "stellenwerk") {
+      const { response } = await publicGet(stellenwerkDirectory, transport);
+      if (!response.ok)
+        throw new Error(`Source returned HTTP ${response.status}.`);
+      const portals = stellenwerkPortals(
+        await response.text(),
+        criteria.places,
+      );
+      const pageBudget = 96;
+      let requested = 0;
+      const progress = options.stellenwerkProgress;
+      const started = Date.now();
+      let pending = portals.flatMap((portal) =>
+        stellenwerkWork(portal, progress, started),
+      );
+      while (pending.length && requested < pageBudget) {
+        const available = pageBudget - requested;
+        const next = pending.slice(available);
+        for (const work of pending.slice(0, available)) {
+          const { portal, start, signature } = work;
+          if (requested && transport === fetch) await delay(500);
+          requested++;
+          const payload = await get(
+            stellenwerkPage(portal.slug, start, portal.remoteOnly),
+            undefined,
+            start === 0,
+          );
+          // The directory also links to city guides without a listings feed.
+          if (payload === null && start === 0) {
+            progress?.write(work.key, {
+              unavailableUntil: started + stellenwerkRefreshInterval,
+            });
+            continue;
+          }
+          const page = readStellenwerkPage(payload, portal.slug, start);
+          result.pages++;
+          if (
+            (signature && signature === page.signature) ||
+            (!page.signature && page.next !== null)
+          ) {
+            capped("Stellenwerk returned a repeated or incomplete page.");
+            continue;
+          }
+          for (const job of page.jobs) {
+            if (portal.remoteOnly && job.mode !== "remote") continue;
+            const sourceText = [job.description, job.qualifications]
+              .filter(Boolean)
+              .join("\n");
+            const description = plain(sourceText);
+            const advertisedPlace = description
+              .match(
+                /^(?:[-•][ \t]*)?(?:Standort|Arbeitsort|Dienstort|Work location|Job location)[ \t]*:\s*([^\n]+)/imu,
+              )?.[1]
+              ?.trim();
+            const deadlines = [iso(job.listingEnds), iso(job.deadline)]
+              .filter((date): date is string => date !== null)
+              .sort();
+            await save(
+              posting("stellenwerk", job.id, job.page, {
+                title: job.title,
+                company: job.company,
+                places: job.places.length
+                  ? job.places
+                  : advertisedPlace
+                    ? [advertisedPlace]
+                    : portal.cities,
+                mode: job.mode,
+                ...opportunityFields(job.title, job.employment),
+                description,
+                sourceText,
+                complete: Boolean(description),
+                postedAt: iso(job.postedAt),
+                validThrough: deadlines[0] ?? null,
+              }),
+              false,
+            );
+          }
+          const continuation = continueStellenwerk(
+            work,
+            page,
+            progress,
+            started,
+          );
+          if (continuation) next.push(continuation);
+          emit();
+        }
+        pending = next.sort((a, b) => Number(a.backfill) - Number(b.backfill));
+      }
+      if (!result.pages)
+        result.message =
+          "Stellenwerk has no job board for the selected places.";
+      if (pending.length && result.state === "running")
+        capped("Stellenwerk reached this run’s page limit.");
     } else if (Object.hasOwn(actorIds, source.id)) {
       if (!options.allowPaid || !options.apify || source.budget < 1) {
         result.state = "budget";

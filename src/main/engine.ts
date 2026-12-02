@@ -171,6 +171,14 @@ export class Engine {
               apify: source.paid ? this.options.credential() : null,
               allowPaid: this.options.paid,
               fetch: this.options.transport,
+              ...(source.id === "stellenwerk" && {
+                stellenwerkProgress: {
+                  read: (key) =>
+                    this.store.get(`stellenwerk-crawl/${key}`, null),
+                  write: (key, checkpoint) =>
+                    this.store.set(`stellenwerk-crawl/${key}`, checkpoint),
+                },
+              }),
             },
           );
         }),
