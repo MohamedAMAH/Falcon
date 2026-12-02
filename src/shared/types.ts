@@ -306,7 +306,14 @@ export interface QuotaWindow {
 
 export interface SourceResult {
   source: string;
-  state: "pending" | "running" | "complete" | "capped" | "budget" | "failed";
+  state:
+    | "pending"
+    | "running"
+    | "complete"
+    | "catching-up"
+    | "capped"
+    | "budget"
+    | "failed";
   count: number;
   pages: number;
   message: string;

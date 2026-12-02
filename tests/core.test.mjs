@@ -827,7 +827,7 @@ test("Stellenwerk searches only matching portals and keeps unique open postings 
   );
 });
 
-test("Stellenwerk filters nationwide remote boards and resumes capped scans from saved board coverage", async () => {
+test("Stellenwerk filters nationwide remote boards and resumes reading older listings from saved board coverage", async () => {
   const store = new Store(":memory:");
   const { sources, preferences } = store.settings();
   const source = sources.find(({ id }) => id === "stellenwerk");
@@ -900,7 +900,8 @@ test("Stellenwerk filters nationwide remote boards and resumes capped scans from
   };
 
   const first = await request();
-  assert.equal(first.result.state, "capped");
+  assert.equal(first.result.state, "catching-up");
+  assert.equal(first.result.message, "Still reading older listings");
   assert.deepEqual(first.requests.slice(0, 3), [
     ["dortmund", 0, null],
     ["berlin", 0, "100"],

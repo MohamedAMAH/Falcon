@@ -1009,8 +1009,12 @@ export async function collectSource(
       if (!result.pages)
         result.message =
           "Stellenwerk has no job board for the selected places.";
-      if (pending.length && result.state === "running")
-        capped("Stellenwerk reached this run’s page limit.");
+      if (pending.length && result.state === "running") {
+        if (progress && pending.some(({ backfill }) => backfill)) {
+          result.state = "catching-up";
+          result.message = "Still reading older listings";
+        } else capped("Stellenwerk reached this run’s page limit.");
+      }
     } else if (Object.hasOwn(actorIds, source.id)) {
       if (!options.allowPaid || !options.apify || source.budget < 1) {
         result.state = "budget";

@@ -112,8 +112,14 @@ function SearchHistory() {
                     <li key={result.source}>
                       {sources.find((source) => source.id === result.source)
                         ?.name ?? result.source}{" "}
-                      · {result.state} · {result.count} results
-                      {result.message && ` · ${result.message}`}
+                      ·{" "}
+                      {result.state === "catching-up"
+                        ? result.message
+                        : result.state}{" "}
+                      · {result.count} results
+                      {result.state !== "catching-up" &&
+                        result.message &&
+                        ` · ${result.message}`}
                     </li>
                   ))}
                 </ul>
