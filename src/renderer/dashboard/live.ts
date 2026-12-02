@@ -44,6 +44,17 @@ export const modes = {
   remote: "Remote",
 } as const;
 
+/* Work modes always read in the same order: On site, Hybrid, Remote. */
+export function modeList(
+  list: readonly (keyof typeof modes)[],
+  separator = " · ",
+) {
+  return (Object.keys(modes) as (keyof typeof modes)[])
+    .filter((mode) => list.includes(mode))
+    .map((mode) => modes[mode])
+    .join(separator);
+}
+
 export function matchesSource(job: DashboardJob, key: string) {
   return job.sourceIds.includes(key);
 }
@@ -114,7 +125,7 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   const choices = preparePlaces(data.settings.preferences.places);
   const places = choices.map(({ place }, index) => ({
     name: placeLabel(place),
-    hint: place.modes.map((mode) => modes[mode]).join(" · "),
+    hint: modeList(place.modes),
     tone: "p" + ((index % 5) + 1),
   }));
   const rankedPlaces = [

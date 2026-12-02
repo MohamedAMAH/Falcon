@@ -20,7 +20,7 @@ import { ApplicationDetails, PdfPreview } from "./details";
 import { Field, languageName, stamp } from "../ui";
 import { applicationLabels, isActive, matchesSource } from "./live";
 import { cx, useDash } from "./state";
-import { Empty, NewDot, PlaceTag, Tag, VerdictTag } from "./ui";
+import { Empty, NewDot, PlaceTag, Tag, VerdictTag, SegPill } from "./ui";
 
 type View = "new" | "matches" | "all" | "filtered";
 const views: { id: View; label: string }[] = [
@@ -246,6 +246,7 @@ export function Jobs() {
 
       <div className="db-toolbar">
         <div className="db-seg" role="tablist" aria-label="Show">
+          <SegPill />
           {views.map((item) => (
             <button
               key={item.id}
@@ -280,6 +281,7 @@ export function Jobs() {
           {activeFilters > 0 && <b className="db-badge">{activeFilters}</b>}
         </button>
         <div className="db-seg db-seg-quiet" aria-label="Sort">
+          <SegPill />
           <button
             type="button"
             aria-pressed={sort === "best"}

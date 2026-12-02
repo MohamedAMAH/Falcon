@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { verdictLabel, type DashboardJob, type Verdict } from "./data";
 import { cx, useDash } from "./state";
@@ -82,4 +83,49 @@ export function Empty({
       {children && <small>{children}</small>}
     </div>
   );
+}
+
+/* Sliding highlight for a .db-seg group: it moves to whichever button is
+   pressed or selected, and follows the group when it resizes. */
+export function SegPill() {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const pill = ref.current;
+    const group = pill?.parentElement;
+    if (!pill || !group) return;
+    const place = (animate: boolean) => {
+      const active = group.querySelector<HTMLElement>(
+        'button[aria-pressed="true"], button[aria-selected="true"]',
+      );
+      if (!active) {
+        pill.style.opacity = "0";
+        return;
+      }
+      if (!animate) pill.style.transition = "none";
+      pill.style.opacity = "1";
+      pill.style.width = `${active.offsetWidth}px`;
+      pill.style.height = `${active.offsetHeight}px`;
+      pill.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+      if (!animate) {
+        void pill.offsetWidth;
+        pill.style.transition = "";
+      }
+    };
+    place(false);
+    const changes = new MutationObserver(() => place(true));
+    changes.observe(group, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["aria-pressed", "aria-selected"],
+      childList: true,
+      characterData: true,
+    });
+    const size = new ResizeObserver(() => place(false));
+    size.observe(group);
+    return () => {
+      changes.disconnect();
+      size.disconnect();
+    };
+  }, []);
+  return <span ref={ref} className="db-seg-pill" aria-hidden="true" />;
 }

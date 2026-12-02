@@ -3,11 +3,11 @@ import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
-import { stamp } from "../ui";
+import { SaveActions, SaveButton, stamp } from "../ui";
 import type { ActivityItem, Source } from "./data";
-import { isActive, laneLabels, modes } from "./live";
+import { isActive, laneLabels, modeList } from "./live";
 import { cx, useDash } from "./state";
-import { Empty, Panel } from "./ui";
+import { Empty, Panel, SegPill } from "./ui";
 
 const healthWord: Record<Source["state"], string> = {
   running: "Searching now",
@@ -46,6 +46,7 @@ export function Sources() {
         </div>
         <div className="db-head-actions">
           <div className="db-seg" aria-label="Show sources">
+            <SegPill />
             {chips.map((chip) => (
               <button
                 key={chip.id}
@@ -102,7 +103,7 @@ function SearchHistory() {
                     {search.criteria.places
                       .map(
                         (place) =>
-                          `${placeLabel(place)} (${place.modes.map((mode) => modes[mode]).join(", ")})`,
+                          `${placeLabel(place)} (${modeList(place.modes, ", ")})`,
                       )
                       .join(" · ")}
                   </p>
@@ -196,17 +197,20 @@ function SourceCard({ source }: { source: Source }) {
               onChange={(event) => setBudget(event.target.value)}
             />
           </label>
-          {budget !== undefined && (
-            <button
-              type="submit"
-              className="db-button db-button-small"
-              disabled={busy}
-            >
-              Save
-            </button>
-          )}
           {recommended !== undefined && (
             <small>{recommended} recommended</small>
+          )}
+          {budget !== undefined && (
+            <SaveActions>
+              <SaveButton
+                type="submit"
+                className="db-button db-button-small"
+                disabled={busy}
+                saving={busy}
+              >
+                Save
+              </SaveButton>
+            </SaveActions>
           )}
         </form>
       )}
@@ -289,6 +293,7 @@ export function Activity() {
         <div className="db-panel db-log-panel">
           <h2 className="db-log-title">Log</h2>
           <div className="db-seg db-panel-seg" aria-label="Show activity">
+            <SegPill />
             {(["All", ...lanes] as const).map((item) => (
               <button
                 key={item}
