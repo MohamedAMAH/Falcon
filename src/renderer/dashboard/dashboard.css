@@ -2825,6 +2825,20 @@
 .db-source-card .db-inline-form {
   align-items: center;
 }
+.db-source-card .db-inline-form label {
+  grid-template-columns: auto 46px;
+}
+.db-source-card .db-inline-form input[type="text"] {
+  width: 46px;
+  height: 26px;
+  padding: 0 5px;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font: inherit;
+}
+.db-source-card .db-inline-form input[type="text"]:focus {
+  box-shadow: inset 0 0 0 1px var(--moss);
+}
 
 /* Segmented switches: the white highlight slides between options */
 .db-seg {
