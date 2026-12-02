@@ -16,7 +16,7 @@ import type {
   SetupDrafts,
   SourceResult,
 } from "../shared/types.js";
-import { defaultSettings, xingSource } from "./defaults.js";
+import { defaultSettings, stellenwerkSource, xingSource } from "./defaults.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
 import { preferredOpportunityTypes } from "../shared/opportunities.js";
 import { normalizeFields } from "../shared/occupations.js";
@@ -365,6 +365,27 @@ export class Store {
             "ALTER TABLE searches ADD COLUMN retry INTEGER NOT NULL DEFAULT 0",
           );
         this.db.exec("PRAGMA user_version=17");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 17) {
+      this.atomic(() => {
+        const addStellenwerk = (sources: Settings["sources"]) => [
+          ...sources.filter(({ paid }) => !paid),
+          stellenwerkSource,
+          ...sources.filter(({ paid }) => paid),
+        ];
+        const hasStellenwerk = (sources: Settings["sources"]) =>
+          sources.some(({ id }) => id === stellenwerkSource.id);
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings?.sources && !hasStellenwerk(settings.sources))
+          this.set("settings", {
+            ...settings,
+            sources: addStellenwerk(settings.sources),
+          });
+        const { sources } = this.setupDrafts();
+        if (sources && !hasStellenwerk(sources))
+          this.saveSetupDraft({ sources: addStellenwerk(sources) });
+        this.db.exec("PRAGMA user_version=18");
       });
     }
   }

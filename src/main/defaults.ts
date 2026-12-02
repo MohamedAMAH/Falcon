@@ -54,6 +54,14 @@ export const xingSource: SourceConfig = {
   budget: 0,
 };
 
+export const stellenwerkSource: SourceConfig = {
+  id: "stellenwerk",
+  label: "Stellenwerk",
+  paid: false,
+  enabled: true,
+  budget: 0,
+};
+
 export const defaultSettings: Settings = {
   step: 0,
   setupStarted: false,
@@ -83,6 +91,7 @@ export const defaultSettings: Settings = {
       budget: 0,
     },
     xingSource,
+    stellenwerkSource,
     {
       id: "linkedin",
       label: "LinkedIn through Apify",

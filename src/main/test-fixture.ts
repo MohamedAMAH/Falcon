@@ -76,6 +76,27 @@ export async function loadTestFixture(path: string) {
         });
       return new Response("", { status: 404 });
     }
+    if (href.hostname === "www.stellenwerk.de") {
+      if (href.pathname === "/standorte")
+        return new Response(
+          '<div class="grid"><a data-button-root href="/dortmund">Dortmund</a></div>',
+        );
+      if (href.pathname === "/dortmund/__data.json")
+        return Response.json({
+          nodes: [
+            {
+              data: [
+                { portal: 1, jobs: 2, pagination: 3 },
+                "dortmund",
+                [],
+                { start: 4, limit: 5, total: 4 },
+                0,
+                10,
+              ],
+            },
+          ],
+        });
+    }
     if (href.hostname === "jobs.example.com" && href.pathname === "/apply")
       return new Response(
         '<form action="/apply"><label for="pay">Expected gross earnings per year</label><input id="pay" required></form>',

@@ -683,6 +683,313 @@ test("the agency searches preferred locations and nationwide, deduplicating resu
   assert.equal(store.jobs()[0].description, full);
 });
 
+function flattenStellenwerk(root) {
+  const table = [];
+  const add = (value) => {
+    const index = table.length;
+    table.push(null);
+    table[index] = Array.isArray(value)
+      ? value.map(add)
+      : value && typeof value === "object"
+        ? Object.fromEntries(
+            Object.entries(value).map(([key, item]) => [key, add(item)]),
+          )
+        : value;
+    return index;
+  };
+  add(root);
+  return table;
+}
+
+test("Stellenwerk searches only matching portals and keeps unique open postings with work modes and locations", async () => {
+  const store = new Store(":memory:");
+  const { sources, preferences } = store.settings();
+  const source = sources.find(({ id }) => id === "stellenwerk");
+  assert.deepEqual(
+    [source.enabled, source.paid, source.budget],
+    [true, false, 0],
+  );
+  const listing = (id, attributes = {}) => ({
+    id,
+    attributes: {
+      slug: `werkstudent-software-${id}`,
+      title: "Werkstudent Softwareentwicklung",
+      companyProfile: { data: { attributes: { name: "Example Engineering" } } },
+      description: "<p>Build accessible software.</p>",
+      qualification: "<p>Know TypeScript.</p>",
+      placeOfEmployment: {
+        Bochum: { city: "Essen", label: "Essen, Deutschland" },
+      },
+      remoteRate: 100,
+      endsAt: "2099-12-01T10:00:00Z",
+      ...attributes,
+    },
+  });
+  const requests = [];
+  const jobs = [];
+  const result = await collectSource(
+    source,
+    {
+      ...preferences,
+      places: [
+        { name: "Ruhrgebiet", kind: "region", modes: ["hybrid"] },
+        { name: "Celle", kind: "municipality", modes: ["hybrid"] },
+      ],
+    },
+    (job) => {
+      jobs.push(job);
+      store.ingest(job);
+    },
+    noop,
+    {
+      fetch: async (href) => {
+        const request = new URL(href);
+        const [, portal, resource] = request.pathname.split("/");
+        if (portal === "standorte")
+          return new Response(`<div class="grid">
+            <a data-button-root href="/berlin">Berlin</a>
+            <a data-button-root href="/celle">Celle</a>
+            <a data-button-root href="/bochum">Bochum</a>
+            <a data-button-root href="/duisburg-essen">Duisburg</a>
+            <a data-button-root href="/duisburg-essen">Essen</a>
+            <a data-button-root href="https://example.com/demo">Demo</a>
+          </div>`);
+        assert.equal(resource, "__data.json");
+        const start = Number(request.searchParams.get("pagination[start]"));
+        requests.push([portal, start]);
+        if (portal === "celle") return new Response("", { status: 404 });
+        const jobs =
+          start === 2
+            ? [listing(3, { placeOfEmployment: null, remoteRate: 0 })]
+            : [listing(1), listing(2, { endsAt: "2020-12-01T10:00:00Z" })];
+        return Response.json({
+          nodes: [
+            null,
+            {
+              data: flattenStellenwerk({
+                portal,
+                jobs,
+                premiumPlusJobs: start
+                  ? []
+                  : [
+                      listing(4, {
+                        description: "<p><strong>Standort:</strong>Köln</p>",
+                        placeOfEmployment: null,
+                        remoteRate: 50,
+                      }),
+                    ],
+                pagination: {
+                  start,
+                  limit: 2,
+                  total: portal === "bochum" ? 3 : 2,
+                },
+              }),
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.deepEqual(requests, [
+    ["bochum", 0],
+    ["duisburg-essen", 0],
+    ["celle", 0],
+    ["bochum", 2],
+  ]);
+  assert.deepEqual(
+    [result.state, result.count, result.pages],
+    ["complete", 3, 3],
+  );
+  assert.deepEqual(
+    jobs.map((job) => job.externalId),
+    ["1", "4", "3"],
+  );
+  const [first, withPlaceInDescription, withoutPlace] = jobs;
+  assert.equal(
+    first.url,
+    "https://www.stellenwerk.de/bochum/werkstudent-software-1",
+  );
+  assert.equal(first.company, "Example Engineering");
+  assert.equal(
+    first.description,
+    "Build accessible software.\nKnow TypeScript.",
+  );
+  assert.equal(first.opportunity, "Werkstudent");
+  assert.equal(first.complete, true);
+  assert.deepEqual([first.places, first.mode], [["Essen"], "remote"]);
+  assert.deepEqual(
+    [withPlaceInDescription.places, withPlaceInDescription.mode],
+    [["Köln"], "hybrid"],
+  );
+  assert.deepEqual(
+    [withoutPlace.places, withoutPlace.mode],
+    [["Bochum"], "on-site"],
+  );
+});
+
+test("Stellenwerk filters nationwide remote boards and resumes capped scans from saved board coverage", async () => {
+  const store = new Store(":memory:");
+  const { sources, preferences } = store.settings();
+  const source = sources.find(({ id }) => id === "stellenwerk");
+  const criteria = {
+    ...preferences,
+    places: [
+      { name: "Dortmund", kind: "municipality", modes: ["on-site", "remote"] },
+      { name: "Deutschland", kind: "region", modes: ["remote"] },
+    ],
+  };
+  let dortmund = Array.from({ length: 100 }, (_, index) => 100 - index);
+  const listing = (id, remoteRate) => ({
+    id,
+    attributes: {
+      title: `Werkstudent ${id}`,
+      slug: `werkstudent-${id}`,
+      description: "<p>Example listing.</p>",
+      remoteRate,
+    },
+  });
+  const request = async ({ places = criteria.places } = {}) => {
+    const requests = [];
+    const jobs = [];
+    const result = await collectSource(
+      source,
+      { ...criteria, places },
+      (job) => {
+        jobs.push(job.externalId);
+        store.ingest(job);
+      },
+      noop,
+      {
+        stellenwerkProgress: {
+          read: (key) => store.get(key, null),
+          write: (key, checkpoint) => store.set(key, checkpoint),
+        },
+        fetch: async (href) => {
+          const url = new URL(href);
+          if (url.pathname === "/standorte")
+            return new Response(`<div class="grid">
+              <a data-button-root href="/berlin">Berlin</a>
+              <a data-button-root href="/celle">Celle</a>
+              <a data-button-root href="/dortmund">Dortmund</a>
+            </div>`);
+          const [, portal] = url.pathname.split("/");
+          const start = Number(url.searchParams.get("pagination[start]"));
+          const remote = url.searchParams.get("filters[remoteRate][$in][0]");
+          requests.push([portal, start, remote]);
+          if (portal === "celle") return new Response("", { status: 404 });
+          const ids =
+            portal === "dortmund" ? dortmund : remote ? [201] : [201, 202];
+          return Response.json({
+            nodes: [
+              {
+                data: flattenStellenwerk({
+                  portal,
+                  jobs: ids
+                    .slice(start, start + 1)
+                    .map((id) => listing(id, id === 201 ? 100 : 0)),
+                  premiumPlusJobs: portal === "berlin" ? [listing(202, 0)] : [],
+                  pagination: { start, limit: 1, total: ids.length },
+                }),
+              },
+            ],
+          });
+        },
+      },
+    );
+    return { result, requests, jobs };
+  };
+
+  const first = await request();
+  assert.equal(first.result.state, "capped");
+  assert.deepEqual(first.requests.slice(0, 3), [
+    ["dortmund", 0, null],
+    ["berlin", 0, "100"],
+    ["celle", 0, "100"],
+  ]);
+  assert.ok(first.jobs.includes("201"));
+  assert.ok(!first.jobs.includes("202"));
+  assert.equal(store.get("dortmund/all", null).nextOlder, 94);
+
+  const second = await request();
+  assert.equal(second.result.state, "complete");
+  assert.deepEqual(second.requests.slice(0, 3), [
+    ["dortmund", 0, null],
+    ["berlin", 0, "100"],
+    ["dortmund", 93, null],
+  ]);
+  assert.ok(second.jobs.includes("1"));
+  assert.equal(store.get("dortmund/all", null).nextOlder, null);
+
+  dortmund = [301, 302, ...dortmund];
+  const third = await request();
+  assert.equal(third.result.state, "complete");
+  assert.deepEqual(third.requests, [
+    ["dortmund", 0, null],
+    ["berlin", 0, "100"],
+    ["dortmund", 1, null],
+    ["dortmund", 2, null],
+  ]);
+  assert.ok(third.jobs.includes("301") && third.jobs.includes("302"));
+
+  const expanded = await request({
+    places: [
+      criteria.places[0],
+      { name: "Deutschland", kind: "region", modes: ["remote", "hybrid"] },
+    ],
+  });
+  assert.ok(
+    expanded.requests.some(
+      ([portal, start, remote]) =>
+        portal === "berlin" && start === 1 && remote === null,
+    ),
+  );
+  assert.ok(expanded.jobs.includes("202"));
+  store.db.close();
+});
+
+test("Stellenwerk is added to saved source settings and setup drafts without resetting other sources", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "falcon-stellenwerk-"));
+  const file = join(dir, "test.sqlite");
+  const store = new Store(file);
+  const settings = store.settings();
+  const sources = settings.sources
+    .filter(({ id }) => id !== "stellenwerk")
+    .map((source) =>
+      source.id === "xing" ? { ...source, enabled: false } : source,
+    );
+  store.set("settings", { ...settings, sources });
+  store.saveSetupDraft({
+    sources: sources.map((source) =>
+      source.id === "indeed" ? { ...source, budget: 19 } : source,
+    ),
+  });
+  store.db.exec("PRAGMA user_version=17");
+  store.db.close();
+
+  const reopened = new Store(file);
+  const saved = reopened.settings().sources;
+  const draft = reopened.setupDrafts().sources;
+  assert.equal(saved.find(({ id }) => id === "xing").enabled, false);
+  assert.equal(draft.find(({ id }) => id === "indeed").budget, 19);
+  assert.deepEqual(
+    saved.filter(({ id }) => id === "stellenwerk"),
+    [
+      {
+        id: "stellenwerk",
+        label: "Stellenwerk",
+        paid: false,
+        enabled: true,
+        budget: 0,
+      },
+    ],
+  );
+  assert.deepEqual(
+    draft.map(({ id }) => id),
+    saved.map(({ id }) => id),
+  );
+  reopened.db.close();
+});
+
 test("XING searches nationwide, cities, areas and states and hydrates unique jobs", async () => {
   const store = new Store(":memory:");
   const settings = store.settings();
