@@ -2,7 +2,6 @@ import { useState } from "react";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
-import { recommendedSourceBudgets } from "../../shared/source-budgets";
 import { SaveActions, SaveButton, stamp } from "../ui";
 import type { ActivityItem, Source } from "./data";
 import { isActive, laneLabels, modeList } from "./live";
@@ -137,7 +136,6 @@ function SourceCard({ source }: { source: Source }) {
   const [busy, setBusy] = useState(false);
   const on = source.state !== "off";
   const current = source.state;
-  const recommended = recommendedSourceBudgets[source.id];
   return (
     <article className={cx("db-source-card", `is-${current}`)}>
       <header>
@@ -197,9 +195,6 @@ function SourceCard({ source }: { source: Source }) {
               onChange={(event) => setBudget(event.target.value)}
             />
           </label>
-          {recommended !== undefined && (
-            <small>{recommended} recommended</small>
-          )}
           {budget !== undefined && (
             <SaveActions>
               <SaveButton
