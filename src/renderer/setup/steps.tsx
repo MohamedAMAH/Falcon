@@ -87,17 +87,22 @@ export function Group({
 export function Section({
   title,
   note,
+  action,
   children,
 }: {
   title: string;
   note?: ReactNode;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="sp-section" aria-label={title}>
-      <header>
-        <h2>{title}</h2>
-        {note && <p>{note}</p>}
+      <header className={action ? "sp-section-head" : undefined}>
+        <div>
+          <h2>{title}</h2>
+          {note && <p>{note}</p>}
+        </div>
+        {action}
       </header>
       {children}
     </section>

@@ -3,9 +3,16 @@ import {
   createContext,
   isValidElement,
   useId,
+  type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
-import { CircleAlert, Inbox, LoaderCircle } from "lucide-react";
+import {
+  CircleAlert,
+  FileText,
+  Inbox,
+  LoaderCircle,
+  RefreshCw,
+} from "lucide-react";
 import type { Command, Snapshot } from "../shared/types";
 
 declare global {
@@ -36,6 +43,28 @@ export const FieldContext = createContext<{
   labelId: string;
   noteId?: string;
 } | null>(null);
+
+export function SaveActions({ children }: { children: ReactNode }) {
+  return <div className="save-actions">{children}</div>;
+}
+
+export function SaveButton({
+  children,
+  className = "",
+  saving = false,
+  ...props
+}: ComponentPropsWithoutRef<"button"> & { saving?: boolean }) {
+  return (
+    <button className={`save-button ${className}`} {...props}>
+      {saving ? (
+        <RefreshCw size={15} className="sp-spin" aria-hidden="true" />
+      ) : (
+        <FileText size={15} aria-hidden="true" />
+      )}
+      {children}
+    </button>
+  );
+}
 
 export function Panel({
   title,

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ExternalLink, RefreshCw, Save, Upload } from "lucide-react";
+import { Check, ExternalLink, RefreshCw, Upload } from "lucide-react";
 import { DOCUMENT_KINDS, kindLabel } from "../shared/documents";
 import { entryTextRuns } from "../shared/resume";
 import { BROWSEROS_DOWNLOAD_URL } from "../shared/types";
@@ -13,7 +13,15 @@ import type {
 } from "../shared/types";
 import { Dropdown } from "./dropdown";
 import { modelChoices, selectedModels } from "./model-choices";
-import { date, Field, languageName, Panel, type ScreenProps } from "./ui";
+import {
+  date,
+  Field,
+  languageName,
+  Panel,
+  SaveActions,
+  SaveButton,
+  type ScreenProps,
+} from "./ui";
 
 export function ProviderSettings({ data, run }: ScreenProps) {
   const [form, setForm] = useState(data.settings);
@@ -656,27 +664,27 @@ export function MasterEditor({
         />
         {reviewTitle ? (
           <div className="cv-review-actions">
-            <button
+            <SaveButton
               type="submit"
               className="sp-primary sp-small"
               disabled={disabled}
             >
-              <Save size={15} aria-hidden="true" /> Save
-            </button>
+              Save
+            </SaveButton>
           </div>
         ) : (
-          <div className="actions">
-            <button
+          <SaveActions>
+            <SaveButton
               type="button"
               disabled={disabled}
               onClick={() => void onSave(clean(form), false)}
             >
               Save for review
-            </button>
-            <button type="submit" className="primary" disabled={disabled}>
+            </SaveButton>
+            <SaveButton type="submit" className="primary" disabled={disabled}>
               Confirm {language} CV details
-            </button>
-          </div>
+            </SaveButton>
+          </SaveActions>
         )}
       </form>
     </section>

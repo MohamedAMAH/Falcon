@@ -21,7 +21,7 @@ import { normalizeFields } from "../../shared/occupations";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
 import { FieldPicker } from "../occupation-picker";
 import { useSetupDraft, useSetupSecret } from "../setup-draft";
-import type { Run } from "../ui";
+import { SaveActions, SaveButton, type Run } from "../ui";
 import {
   CredentialInput,
   CvLanguage,
@@ -436,10 +436,12 @@ export function LiveSources({
   data,
   run,
   onSave,
+  onManageApify,
 }: {
   data: Snapshot;
   run: Run;
   onSave: Save;
+  onManageApify?: () => void;
 }) {
   const [sources, setSources] = useSetupDraft(
     "sources",
@@ -519,38 +521,56 @@ export function LiveSources({
         <ul className="sp-list sp-sources">
           {sources.filter((source) => source.paid).map(row)}
         </ul>
-        {paidOn && !hasToken && (
-          <div className="sp-token-row" data-own-enter>
-            <KeyRound size={16} aria-hidden="true" />
-            <CredentialInput
-              label="Apify token"
-              placeholder="Apify token"
-              value={token}
-              onChange={setToken}
-              preventEnter
-            />
-            <button
-              type="button"
-              className="sp-primary sp-small"
-              disabled={!token.trim() || savingToken}
-              onClick={async () => {
-                setSavingToken(true);
-                const saved = await run({
-                  type: "connection",
-                  kind: "apify",
-                  label: "Apify",
-                  secret: token.trim(),
-                });
-                if (saved) setToken("");
-                setSavingToken(false);
-              }}
-            >
-              {savingToken && <RefreshCw size={14} className="sp-spin" />}
-              Save token
-            </button>
+        {onManageApify && (
+          <button
+            type="button"
+            className="sp-ghost sp-compact-action"
+            onClick={onManageApify}
+          >
+            Manage Apify token
+          </button>
+        )}
+        {!onManageApify && paidOn && !hasToken && (
+          <div className="sp-stack" data-own-enter>
+            <div className="sp-token-row">
+              <KeyRound size={16} aria-hidden="true" />
+              <CredentialInput
+                label="Apify token"
+                placeholder="Apify token"
+                value={token}
+                onChange={setToken}
+                preventEnter
+              />
+            </div>
+            <SaveActions>
+              <SaveButton
+                type="button"
+                className="sp-primary sp-small"
+                disabled={!token.trim() || savingToken}
+                saving={savingToken}
+                onClick={async () => {
+                  setSavingToken(true);
+                  try {
+                    if (
+                      await run({
+                        type: "connection",
+                        kind: "apify",
+                        label: "Apify",
+                        secret: token.trim(),
+                      })
+                    )
+                      setToken("");
+                  } finally {
+                    setSavingToken(false);
+                  }
+                }}
+              >
+                Save token
+              </SaveButton>
+            </SaveActions>
           </div>
         )}
-        {paidOn && hasToken && (
+        {paidOn && hasToken && !onManageApify && (
           <p className="sp-legend">
             <Check size={13} /> Apify token saved in your system’s secret store.
           </p>
@@ -677,7 +697,7 @@ export function LiveInbox({
                   <small>
                     {inbox.gmailReconnectReason
                       ? "Reconnect needed"
-                      : "Read-only Gmail · checked every hour"}
+                      : "Read only Gmail. Checked every hour."}
                   </small>
                   {inbox.gmailReconnectReason && (
                     <small className="sp-inbox-error">

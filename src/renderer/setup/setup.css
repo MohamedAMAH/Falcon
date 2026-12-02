@@ -880,6 +880,16 @@ input::placeholder {
   justify-content: center;
   gap: 8px;
 }
+.save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+button.save-button:hover:not(:disabled) svg {
+  transform: none;
+}
 .sp-spin {
   animation: sp-spin 900ms linear infinite;
 }
@@ -1492,6 +1502,13 @@ code {
   color: var(--muted);
   font-size: 0.84rem;
   line-height: 1.5;
+}
+.sp-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .sp-empty {
   display: grid;
