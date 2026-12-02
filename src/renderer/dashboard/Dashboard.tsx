@@ -126,6 +126,14 @@ export function Dashboard({
         Math.ceil((Date.parse(data.nextSearchAt) - Date.now()) / 60_000),
       )
     : null;
+  const interval = data.settings.preferences.intervalMinutes * 60_000;
+  const untilNext = data.nextSearchAt
+    ? Date.parse(data.nextSearchAt) - Date.now()
+    : null;
+  const waited =
+    untilNext === null || interval <= 0
+      ? null
+      : Math.min(1, Math.max(0, 1 - untilNext / interval));
   const searchStatus = searching
     ? `${completed} of ${latest.results.length} sources complete`
     : data.paused.sorting
@@ -257,7 +265,7 @@ export function Dashboard({
               </span>
               <small>{searchStatus}</small>
             </p>
-            {searching && (
+            {searching ? (
               <span className="db-progress">
                 <span
                   style={{
@@ -265,6 +273,20 @@ export function Dashboard({
                   }}
                 />
               </span>
+            ) : (
+              waited !== null &&
+              !data.paused.sorting && (
+                <span
+                  className="db-progress is-countdown"
+                  role="progressbar"
+                  aria-label="Time until the next search"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(waited * 100)}
+                >
+                  <span style={{ width: `${waited * 100}%` }} />
+                </span>
+              )
             )}
             <button
               type="button"

@@ -3147,3 +3147,13 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Search card: the bar fills while the next automatic search comes closer */
+.db-progress.is-countdown {
+  height: 5px;
+  background: #e2e6d6;
+}
+.db-progress.is-countdown span {
+  background: var(--sage);
+  transition: width 900ms var(--out);
+}
