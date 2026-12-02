@@ -13,7 +13,7 @@ import {
 } from "electron";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -26,6 +26,7 @@ import type {
 } from "../shared/types.js";
 import {
   BROWSEROS_DOWNLOAD_URL,
+  MAX_CONCURRENT_JOBS,
   modelKeys,
   ONBOARDING_COMPLETE,
   PROVIDER_INSTALL_URLS,
@@ -37,6 +38,7 @@ import { Engine } from "./engine.js";
 import { codexQuota, detectProvider } from "./subscription.js";
 import { detectBrowser, openApplicationInNeo } from "./browser.js";
 import { resumeApplication, runApplication } from "./portal.js";
+import { loginForPortal } from "./portal-logins.js";
 import {
   extractResume,
   importDocuments,
@@ -156,24 +158,10 @@ function setupSecretKey(kind: SetupSecretKind) {
 }
 
 function careerSiteLogin(url: URL) {
-  if (url.protocol !== "https:") return null;
-  const accounts = store.connections().filter((connection) => {
-    if (connection.kind !== "site" || !connection.identity) return false;
-    try {
-      const site = new URL(
-        connection.label.includes("://")
-          ? connection.label
-          : `https://${connection.label}`,
-      );
-      return site.origin === url.origin && !site.username && !site.password;
-    } catch {
-      return false;
-    }
-  });
-  if (accounts.length !== 1) return null;
-  const [{ id, identity }] = accounts;
-  const password = decrypt(id);
-  return identity && password ? { identity, password } : null;
+  const login = loginForPortal(store.connections(), url);
+  if (!login?.identity) return null;
+  const password = decrypt(login.id);
+  return password ? { identity: login.identity, password } : null;
 }
 function connect(
   kind: Connection["kind"],
@@ -343,9 +331,14 @@ function settingsPatch(patch: Partial<Settings>) {
     !Number.isInteger(updated.step) ||
     updated.step < 0 ||
     updated.step > ONBOARDING_COMPLETE ||
-    !Number.isInteger(updated.concurrency) ||
-    updated.concurrency < 1 ||
-    updated.concurrency > 8 ||
+    [
+      updated.concurrency,
+      updated.tailoringConcurrency,
+      updated.applyingConcurrency,
+    ].some(
+      (limit) =>
+        !Number.isInteger(limit) || limit < 1 || limit > MAX_CONCURRENT_JOBS,
+    ) ||
     !Number.isInteger(updated.contextChars) ||
     updated.contextChars < 1000 ||
     updated.contextChars > 2_000_000 ||
@@ -718,6 +711,11 @@ async function run(command: Command) {
       engine.tick();
       return;
     }
+    case "use-portal-login": {
+      resumeApplication(store, command.id, command.connectionId);
+      engine.tick();
+      return;
+    }
     case "application-uncertain": {
       const item = store.application(command.id);
       if (item?.state !== "entry-point" || item.autoSubmit)
@@ -794,6 +792,24 @@ async function run(command: Command) {
       if (command.kind === "apify")
         store.run("DELETE FROM kv WHERE key=?", setupSecretKey("apify"));
       return;
+    case "save-portal-login": {
+      const identity = command.identity.trim();
+      if (!identity || !command.secret.trim())
+        throw new Error("Enter a username and password.");
+      if (!encryptionAvailable())
+        throw new Error("Your operating-system secret store is unavailable.");
+      store.saveConnection(
+        {
+          id: `site-${randomUUID()}`,
+          kind: "site",
+          label: command.label.trim() || identity,
+          identity,
+          portalOrigins: [],
+        },
+        safeStorage.encryptString(command.secret),
+      );
+      return;
+    }
     case "open-gmail-personal-setup":
       return shell.openExternal(
         "https://console.cloud.google.com/auth/overview/personal?clientType=desktop",

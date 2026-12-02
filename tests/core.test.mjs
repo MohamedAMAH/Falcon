@@ -6,6 +6,8 @@ import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
+import { resumeApplication } from "../dist/desktop/main/portal.js";
+import { loginForPortal } from "../dist/desktop/main/portal-logins.js";
 import {
   collectSource,
   inspectHtml,
@@ -1030,6 +1032,140 @@ test("crash recovery, manual pause, quota reset and concurrent lane progress", a
   await until(() => store.queues().every((item) => item.state === "done"));
   assert.equal(store.job(id).decision.verdict, "Strong match");
   store.db.close();
+});
+
+test("queue settings preserve legacy limits and schedule each lane independently", async () => {
+  const store = new Store(":memory:");
+  const legacy = { ...store.settings(), concurrency: 2 };
+  delete legacy.tailoringConcurrency;
+  delete legacy.applyingConcurrency;
+  store.set("settings", legacy);
+  assert.equal(store.settings().concurrency, 2);
+  assert.equal(store.settings().tailoringConcurrency, 1);
+  assert.equal(store.settings().applyingConcurrency, 1);
+  store.set("settings", { ...store.settings(), tailoringConcurrency: 3 });
+
+  const lanes = ["sorting", "tailoring", "applying"];
+  for (let index = 0; index < 4; index++) {
+    const url = `https://jobs.example.com/parallel-${index}`;
+    const id = seed(store, {
+      externalId: String(index),
+      title: `Engineer ${index}`,
+      url,
+      route: url,
+    });
+    for (const lane of lanes) store.enqueue(lane, id);
+  }
+  let release;
+  const blocked = new Promise((resolve) => {
+    release = resolve;
+  });
+  const wait = async () => {
+    await blocked;
+  };
+  const engine = new Engine(
+    store,
+    { tailoring: wait, applying: wait },
+    {
+      credential: () => null,
+      paid: false,
+      runner: async () => {
+        await blocked;
+        return model({
+          verdict: "Strong match",
+          reason: "Good fit",
+          evidence: ["Python"],
+        });
+      },
+    },
+  );
+  const running = () =>
+    lanes.map(
+      (lane) =>
+        store
+          .queues()
+          .filter((task) => task.lane === lane && task.state === "running")
+          .length,
+    );
+  try {
+    engine.tick();
+    assert.deepEqual(running(), [2, 3, 1]);
+    store.set("settings", { ...store.settings(), applyingConcurrency: 2 });
+    engine.tick();
+    assert.deepEqual(running(), [2, 3, 2]);
+  } finally {
+    release();
+    await until(() => store.queues().every((task) => task.state === "done"));
+    store.db.close();
+  }
+});
+
+test("a reusable login is used only for portals selected by the user", () => {
+  const store = new Store(":memory:");
+  try {
+    const port = "https://careers.example.com";
+    const second = "https://applications.example.org";
+    const legacy = {
+      id: "legacy",
+      label: "careers.example.com",
+      identity: "old",
+      kind: "site",
+    };
+    const reusable = {
+      id: "reusable",
+      label: "Test account",
+      identity: "new",
+      kind: "site",
+      portalOrigins: [],
+    };
+    store.saveConnection(legacy, Buffer.from("fixture"));
+    store.saveConnection(reusable, Buffer.from("fixture"));
+    const choose = (url) =>
+      loginForPortal(store.connections(), new URL(url))?.id;
+    assert.equal(choose(port), "legacy");
+    assert.equal(choose(second), undefined);
+
+    function waiting(origin, loginOrigin = origin) {
+      const route = origin + "/apply";
+      const job = seed(store, {
+        externalId: origin,
+        title: origin,
+        route,
+        url: route,
+      });
+      store.saveApplication({
+        ...newApplication(job, route, 1),
+        state: "needs-input",
+        autoSubmit: true,
+        loginOrigin,
+      });
+      return job;
+    }
+    const job = waiting(port);
+    resumeApplication(store, job, reusable.id);
+    assert.equal(store.application(job).state, "entry-point");
+    assert.equal(store.application(job).loginOrigin, undefined);
+    assert.ok(store.active("applying", job));
+    assert.equal(choose(port), "reusable");
+    assert.equal(choose(second), undefined);
+    resumeApplication(store, waiting(second), reusable.id);
+    assert.equal(choose(second), "reusable");
+    assert.equal(choose(port), "reusable");
+    assert.equal(choose("https://example.net"), undefined);
+    assert.equal(choose("http://careers.example.com"), undefined);
+    assert.throws(
+      () =>
+        resumeApplication(
+          store,
+          waiting("https://example.net", port),
+          reusable.id,
+        ),
+      /no longer waiting for a portal login/,
+    );
+    assert.equal(choose("https://example.net"), undefined);
+  } finally {
+    store.db.close();
+  }
 });
 
 test("search holds one run and saves the exact criteria used for each", async () => {

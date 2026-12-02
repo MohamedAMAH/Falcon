@@ -198,11 +198,15 @@ export class Engine {
   tick() {
     const settings = this.store.settings();
     const paused = this.store.paused();
+    const capacity: Record<Lane, number> = {
+      sorting: settings.concurrency,
+      tailoring: settings.tailoringConcurrency,
+      applying: settings.applyingConcurrency,
+    };
     for (const lane of lanes) {
       if (paused[lane] || (lane !== "applying" && this.providerPause()))
         continue;
-      const capacity = lane === "sorting" ? settings.concurrency : 1;
-      while ((this.running.get(lane) ?? 0) < capacity) {
+      while ((this.running.get(lane) ?? 0) < capacity[lane]) {
         const task = this.store.claim(lane);
         if (!task) break;
         this.running.set(lane, (this.running.get(lane) ?? 0) + 1);

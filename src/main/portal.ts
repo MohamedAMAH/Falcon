@@ -22,6 +22,7 @@ import {
   type PortalSnapshot,
   type PortalTab,
 } from "./portal-browser.js";
+import { linkPortalLogin } from "./portal-logins.js";
 import { folderName, now, type Store } from "./store.js";
 import type { SessionRunner } from "./subscription.js";
 import type { Transport } from "./sources.js";
@@ -212,39 +213,37 @@ function fingerprint(snapshot: PortalSnapshot) {
   ]);
 }
 
+function credentialForm(page: PortalSnapshot) {
+  const fields = controls(page);
+  const passwords = fields.filter(({ type }) => type === "password");
+  const password = passwords.length === 1 ? passwords[0] : null;
+  const identity = fields.find(
+    ({ type, label, autocomplete }) =>
+      type === "email" ||
+      /username|e.?mail|benutzername/i.test(label + " " + autocomplete),
+  );
+  const action = button(page, /^(?:sign in|log in|login|anmelden|einloggen)$/i);
+  if (
+    !action ||
+    !identity?.ref ||
+    !password?.ref ||
+    identity.form !== password.form ||
+    /new-password/i.test(password.autocomplete)
+  )
+    return null;
+  return {
+    password: password.ref,
+    identity: identity.ref,
+    action: action.ref,
+  };
+}
+
 async function signIn(
   browser: ApplicationBrowser,
   tab: PortalTab,
   snapshot: PortalSnapshot,
   login: SiteLogin,
 ) {
-  const credentialForm = (page: PortalSnapshot) => {
-    const fields = controls(page);
-    const passwords = fields.filter(({ type }) => type === "password");
-    const password = passwords.length === 1 ? passwords[0] : null;
-    const identity = fields.find(
-      ({ type, label, autocomplete }) =>
-        type === "email" ||
-        /username|e.?mail|benutzername/i.test(label + " " + autocomplete),
-    );
-    const action = button(
-      page,
-      /^(?:sign in|log in|login|anmelden|einloggen)$/i,
-    );
-    if (
-      !action ||
-      !identity?.ref ||
-      !password?.ref ||
-      identity.form !== password.form ||
-      /new-password/i.test(password.autocomplete)
-    )
-      return null;
-    return {
-      password: password.ref,
-      identity: identity.ref,
-      action: action.ref,
-    };
-  };
   const initial = credentialForm(snapshot);
   if (!initial) return null;
   const origin = new URL(snapshot.url).origin;
@@ -262,7 +261,11 @@ async function signIn(
   return browser.snapshot(tab);
 }
 
-export function resumeApplication(store: Store, id: number) {
+export function resumeApplication(
+  store: Store,
+  id: number,
+  connectionId?: string,
+) {
   const item = store.application(id);
   if (
     !item?.autoSubmit ||
@@ -272,10 +275,12 @@ export function resumeApplication(store: Store, id: number) {
     throw new Error("This application is not waiting to resume.");
   if (store.active("applying", id)) return;
   store.atomic(() => {
+    if (connectionId !== undefined) linkPortalLogin(store, item, connectionId);
     store.saveApplication({
       ...item,
       state: "entry-point",
       questions: [],
+      loginOrigin: undefined,
       details: "Continuing in BrowserOS Neo.",
     });
     store.enqueue("applying", id, { draftId: item.draftId! });
@@ -361,7 +366,11 @@ async function fillAndSubmit(
     knownAnswer(field, prepared, contact) ||
     applicantAnswer(field.label, facts);
   const current = () => store.application(item.jobId);
-  const pause = (details: string, questions: ApplicationQuestion[] = []) => {
+  const pause = (
+    details: string,
+    questions: ApplicationQuestion[] = [],
+    loginOrigin?: string,
+  ) => {
     const application = current();
     if (application?.state === "entry-point")
       store.saveApplication({
@@ -369,6 +378,7 @@ async function fillAndSubmit(
         state: "needs-input",
         details,
         questions,
+        loginOrigin,
         preparedAnswers: prepared,
       });
   };
@@ -420,6 +430,12 @@ async function fillAndSubmit(
         }
         pause(
           "Sign in to the employer’s portal in BrowserOS Neo, then resume.",
+          [],
+          !progress.loginAttempted &&
+            origin.startsWith("https://") &&
+            credentialForm(snapshot)
+            ? origin
+            : undefined,
         );
         return;
       }

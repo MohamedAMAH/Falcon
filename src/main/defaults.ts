@@ -65,6 +65,8 @@ export const defaultSettings: Settings = {
   jev: { sorting: false, inbox: false },
   contextChars: 160_000,
   concurrency: 2,
+  tailoringConcurrency: 1,
+  applyingConcurrency: 1,
   sources: [
     {
       id: "arbeitnow",

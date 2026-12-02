@@ -400,7 +400,14 @@ export class Store {
     );
   }
   settings() {
-    return this.get<Settings>("settings", defaultSettings);
+    const saved = this.get<Settings>("settings", defaultSettings);
+    return {
+      ...saved,
+      tailoringConcurrency:
+        saved.tailoringConcurrency ?? defaultSettings.tailoringConcurrency,
+      applyingConcurrency:
+        saved.applyingConcurrency ?? defaultSettings.applyingConcurrency,
+    };
   }
   setupDrafts() {
     return this.get<SetupDrafts>("setup-drafts", {});

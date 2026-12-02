@@ -3,6 +3,7 @@ import type { Opportunity } from "./opportunities.js";
 export type { Opportunity } from "./opportunities.js";
 
 export const ONBOARDING_COMPLETE = 7;
+export const MAX_CONCURRENT_JOBS = 8;
 export const modelKeys = [
   "models",
   "tailoringModels",
@@ -141,6 +142,8 @@ export interface Settings {
   jev?: { sorting: boolean; inbox: boolean };
   contextChars: number;
   concurrency: number;
+  tailoringConcurrency: number;
+  applyingConcurrency: number;
   sources: SourceConfig[];
   preferences: Preferences;
   profile: Profile;
@@ -243,6 +246,7 @@ export interface Application {
   questions?: ApplicationQuestion[];
   preparedAnswers?: Record<string, string>;
   autoSubmit?: boolean;
+  loginOrigin?: string;
 }
 
 export interface QueueItem {
@@ -347,6 +351,7 @@ export interface Connection {
   label: string;
   identity?: string;
   gmailReconnectReason?: string;
+  portalOrigins?: string[];
 }
 
 export interface Snapshot {
@@ -424,6 +429,7 @@ export type Command =
     }
   | { type: "application-answers"; id: number; answers: Record<string, string> }
   | { type: "resume-application"; id: number }
+  | { type: "use-portal-login"; id: number; connectionId: string }
   | { type: "application-uncertain"; id: number }
   | { type: "application-receipt"; id: number }
   | { type: "open-posting"; id: number }
@@ -443,6 +449,12 @@ export type Command =
       secret: string;
     }
   | { type: "gmail-connect"; clientId: string; clientSecret: string }
+  | {
+      type: "save-portal-login";
+      label: string;
+      identity: string;
+      secret: string;
+    }
   | { type: "gmail-reconnect"; id: string }
   | { type: "open-gmail-personal-setup" }
   | { type: "disconnect"; id: string }
