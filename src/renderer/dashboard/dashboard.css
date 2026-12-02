@@ -3157,3 +3157,16 @@
   background: var(--sage);
   transition: width 900ms var(--out);
 }
+
+/* Saved token field next to its remove button */
+.db-key-saved:has(.db-saved-token) {
+  align-items: flex-end;
+}
+.db-saved-token {
+  flex: 1;
+  min-width: 0;
+}
+.db-saved-token .sp-input {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}

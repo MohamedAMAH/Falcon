@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
   KeyRound,
   RefreshCw,
@@ -582,6 +584,62 @@ function BrowserSettings() {
   );
 }
 
+/* A saved token shown as dots; the eye reads it from the secret store on demand. */
+function SavedToken({ id, label }: { id: string; label: string }) {
+  const [token, setToken] = useState<string | null>(null);
+  const [visible, setVisible] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const action = `${visible ? "Hide" : "Show"} ${label}`;
+  return (
+    <div className="sp-field db-saved-token">
+      <span className="sp-field-label">{label}</span>
+      <div className="sp-credential-input">
+        <input
+          className="sp-input"
+          type={visible ? "text" : "password"}
+          value={visible && token !== null ? token : "••••••••••••••••••••"}
+          readOnly
+          aria-label={label}
+          spellCheck={false}
+        />
+        <button
+          type="button"
+          className="sp-icon sp-credential-visibility"
+          aria-label={action}
+          title={action}
+          onClick={async () => {
+            if (visible) {
+              setVisible(false);
+              return;
+            }
+            if (token === null) {
+              try {
+                setToken(await window.falcon.connectionSecret(id));
+                setFailed(false);
+              } catch {
+                setFailed(true);
+                return;
+              }
+            }
+            setVisible(true);
+          }}
+        >
+          {visible ? (
+            <EyeOff size={17} aria-hidden="true" />
+          ) : (
+            <Eye size={17} aria-hidden="true" />
+          )}
+        </button>
+      </div>
+      <small>
+        {failed
+          ? "The token could not be read from the system’s secret store."
+          : "Saved in your system’s secret store."}
+      </small>
+    </div>
+  );
+}
+
 function ApifySettings() {
   const { data, go, run } = useDash();
   const [token, setToken] = useState("");
@@ -592,10 +650,7 @@ function ApifySettings() {
       <Section title="API token">
         {connection ? (
           <div className="db-key-saved">
-            <span className="sp-legend">
-              <Check size={13} aria-hidden="true" /> Apify token saved in your
-              system’s secret store.
-            </span>
+            <SavedToken id={connection.id} label="Apify token" />
             <button
               type="button"
               className="sp-ghost sp-compact-action"

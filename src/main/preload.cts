@@ -5,6 +5,7 @@ const bridge: DesktopApi = {
   snapshot: () => ipcRenderer.invoke("falcon:snapshot"),
   run: (command) => ipcRenderer.invoke("falcon:run", command),
   setupSecret: (kind) => ipcRenderer.invoke("falcon:setup-secret", kind),
+  connectionSecret: (id) => ipcRenderer.invoke("falcon:connection-secret", id),
   onCvSelected: (listener) => {
     const selected = () => listener();
     ipcRenderer.on("falcon:cv-selected", selected);

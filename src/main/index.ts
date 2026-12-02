@@ -970,6 +970,14 @@ async function initialize() {
     if (!cipher) return "";
     return safeStorage.decryptString(Buffer.from(cipher, "base64"));
   });
+  // Only the Apify token can be shown again; other secrets never leave the store.
+  ipcMain.handle("falcon:connection-secret", (event, id: string) => {
+    requireMainFrame(event);
+    const account = store.connections().find((item) => item.id === id);
+    if (account?.kind !== "apify")
+      throw new Error("This credential cannot be shown.");
+    return decrypt(id) ?? "";
+  });
   ipcMain.handle("falcon:drop-cv", async (event, path: string) => {
     requireMainFrame(event);
     if (!path || store.settings().step !== 2)
