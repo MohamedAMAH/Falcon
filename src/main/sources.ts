@@ -21,6 +21,13 @@ import {
   primaryOpportunity,
   type Opportunity,
 } from "../shared/opportunities.js";
+import { isGermanCity } from "../shared/places.js";
+import {
+  agencyLocationKey,
+  agencyLocations,
+  agencyQueries,
+  type AgencyLocation,
+} from "./agency.js";
 import { canonicalRoute } from "./store.js";
 import {
   continueStellenwerk,
@@ -33,16 +40,23 @@ import {
   type StellenwerkProgress,
 } from "./stellenwerk.js";
 import {
-  readXingDescription,
+  isGermanCountry,
+  readXingDetails,
   readXingSearch,
   xingHeaders,
+  xingLocations,
+  xingMatchesPlaces,
   xingSearches,
   xingSearchUrl,
+  xingWorkMode,
+  type XingLocation,
 } from "./xing.js";
 
 const board = "https://www.arbeitnow.com/api/job-board-api";
 const agency = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service";
 const agencyHeaders = { "X-API-Key": "jobboerse-jobsuche" };
+const dayMs = 86_400_000;
+const maxSearchAge = 30 * dayMs;
 export const actorIds = {
   linkedin: "curious_coder~linkedin-jobs-scraper",
   indeed: "misceres~indeed-scraper",
@@ -163,18 +177,17 @@ function parseArbeitnow(raw: unknown) {
   const item = object(raw);
   const sourceText = text(item.description);
   const description = plain(sourceText);
+  const place = text(item.location).split(",")[0].trim();
+  const homeOffice = /^(?:home[ -]?office|remote|work from home)$/i.test(place);
   return posting("arbeitnow", text(item.slug), text(item.url), {
     title: text(item.title),
     company: text(item.company_name),
-    places: text(item.location)
-      .split(/[,/]/)
-      .map((value) => value.trim())
-      .filter(Boolean),
+    places: place && !homeOffice && !/^\d+$/.test(place) ? [place] : [],
     description,
     sourceText,
     complete: Boolean(description),
     postedAt: iso(item.created_at),
-    mode: item.remote === true ? "remote" : null,
+    mode: item.remote === true || homeOffice ? "remote" : null,
     ...opportunityFields(item.title, item.job_types),
   });
 }
@@ -205,8 +218,14 @@ function parseAgency(raw: unknown) {
           item.aktuelleVeroeffentlichungsdatum,
         ),
       ),
+      sourceUpdatedAt: text(item.aenderungsdatum) || undefined,
       route,
-      mode: item.homeofficemoeglich === true ? "hybrid" : null,
+      mode:
+        item.homeofficeprozent === 100
+          ? "remote"
+          : item.homeofficemoeglich === true
+            ? "hybrid"
+            : null,
       ...opportunityFields(
         item.stellenangebotsTitel,
         item.titel,
@@ -224,26 +243,16 @@ function parseAgency(raw: unknown) {
   );
 }
 
-function parseXing(item: Json, remote: boolean) {
+function parseXing(item: Json) {
   const page = url(item.url);
   const id = /^\d+/.exec(text(item.id))?.[0];
   if (!page || new URL(page).hostname !== "www.xing.com" || !id) return null;
   const company = object(item.companyInfo);
-  const locations = list(item.locations).length
-    ? list(item.locations)
-    : [item.location];
   return posting("xing", id, page, {
     title: text(item.title),
     company: first(company.companyNameOverride, company.name),
-    places: [
-      ...new Set(
-        locations
-          .map((location) => text(object(location).city))
-          .filter(Boolean),
-      ),
-    ],
     route: url(object(item.application).applyUrl),
-    mode: remote ? "remote" : null,
+    mode: xingWorkMode(item.remoteOptions),
     postedAt: iso(item.refreshedAt),
     validThrough: iso(item.activeUntil),
     ...opportunityFields(
@@ -556,10 +565,35 @@ export function inspectHtml(html: string, href: string): Captured {
   };
 }
 
+function germanXingPosting(
+  post: Posting,
+  locations: XingLocation[],
+  countries: string[] = [],
+) {
+  const germanCountry =
+    countries.length > 0 && countries.every(isGermanCountry);
+  if (countries.length && !countries.some(isGermanCountry)) return null;
+  const germanLocations = locations.filter(({ city, country }) =>
+    country ? isGermanCountry(country) : germanCountry || isGermanCity(city),
+  );
+  if (!germanLocations.length && (locations.length || !germanCountry))
+    return null;
+  return {
+    post: {
+      ...post,
+      places: [
+        ...new Set(germanLocations.map(({ city }) => city).filter(Boolean)),
+      ],
+    },
+    locations: germanLocations,
+  };
+}
+
 async function hydrateXing(
   post: Posting,
+  locations: XingLocation[],
   transport: Transport,
-): Promise<Posting | null> {
+) {
   if (transport === fetch) await delay(500);
   const page = await publicGet(post.url, transport, xingHeaders).catch(
     () => null,
@@ -568,49 +602,45 @@ async function hydrateXing(
     throw new Error(
       "The source rate-limited the XING search (HTTP 429). Collected postings are preserved.",
     );
-  if (!page) return post;
+  if (!page) return germanXingPosting(post, locations);
   const { response, href } = page;
   try {
     if ([404, 410].includes(response.status)) return null;
     if (response.ok) {
       const html = await response.text();
       const detail = inspectHtml(html, href);
-      if (
-        detail.closed ||
-        (detail.countries.length &&
-          !detail.countries.some((country) =>
-            /^(?:DE|DEU|Germany|Deutschland)$/i.test(country),
-          ))
-      )
-        return null;
-      const sourceText =
-        readXingDescription(html, post.externalId) || detail.description;
+      if (detail.closed) return null;
+      const listing = readXingDetails(html, post.externalId);
+      const sourceText = listing?.description || detail.description;
       const description = plain(sourceText);
-      return withOpportunityTypes(
-        {
-          ...post,
-          route:
-            detail.route ?? post.route ?? (href !== post.url ? href : null),
-          description,
-          sourceText,
-          complete: Boolean(description),
-          validThrough: detail.validThrough ?? post.validThrough,
-          mode: detail.remote ? "remote" : post.mode,
-        },
-        detail.opportunityTypes,
+      return germanXingPosting(
+        withOpportunityTypes(
+          {
+            ...post,
+            route:
+              detail.route ?? post.route ?? (href !== post.url ? href : null),
+            description,
+            sourceText,
+            complete: Boolean(description),
+            validThrough: detail.validThrough ?? post.validThrough,
+            mode: listing?.mode ?? (detail.remote ? "remote" : post.mode),
+          },
+          detail.opportunityTypes,
+        ),
+        listing?.locations.length ? listing.locations : locations,
+        detail.countries,
       );
     }
   } catch {
     /* Keep the visible listing when a detail page cannot be fetched. */
   }
-  return post;
+  return germanXingPosting(post, locations);
 }
 
 async function hydrate(
   post: Posting,
   transport: Transport,
 ): Promise<Posting | null> {
-  if (post.source === "xing") return hydrateXing(post, transport);
   let result = post;
   if (post.source === "ba") {
     try {
@@ -713,6 +743,9 @@ export async function collectSource(
     fetch?: Transport;
     apify?: string | null;
     allowPaid?: boolean;
+    searchStartedAt?: string;
+    previousSuccessfulSearchAt?: string;
+    previousPosting?: (id: string) => Posting | undefined;
     stellenwerkProgress?: StellenwerkProgress;
   } = {},
 ) {
@@ -795,6 +828,16 @@ export async function collectSource(
   }
   emit();
   try {
+    const started = Date.parse(options.searchStartedAt ?? "");
+    const previous = Date.parse(options.previousSuccessfulSearchAt ?? "");
+    const searchStart = Number.isFinite(started) ? started : Date.now();
+    const defaultAge = source.id === "ba" ? maxSearchAge : dayMs;
+    const since = Math.max(
+      searchStart - maxSearchAge,
+      Number.isFinite(previous) && previous <= searchStart
+        ? previous
+        : searchStart - defaultAge,
+    );
     if (source.id === "arbeitnow") {
       let next = board;
       const visited = new Set<string>();
@@ -807,11 +850,23 @@ export async function collectSource(
         const page = object(await get(next));
         if (!Array.isArray(page.data))
           throw new Error("The source returned an unexpected page format.");
-        for (const item of page.data) await save(parseArbeitnow(item));
+        let allOlder = Boolean(page.data.length);
+        for (const item of page.data) {
+          const published = Date.parse(iso(object(item).created_at) ?? "");
+          if (published < since) continue;
+          allOlder = false;
+          await save(parseArbeitnow(item));
+        }
         result.pages++;
         emit();
         const link = text(object(page.links).next);
-        if (!link) break;
+        if (!link || allOlder || !page.data.length) break;
+        if (result.pages >= 12) {
+          capped(
+            "Arbeitnow reached the page limit before covering the search window.",
+          );
+          break;
+        }
         const candidate = new URL(link, next);
         if (
           candidate.origin !== new URL(board).origin ||
@@ -822,58 +877,91 @@ export async function collectSource(
         if (transport === fetch) await delay(1050);
       }
     } else if (source.id === "ba") {
-      const terms = jobSearchTerms(criteria.occupations, typeTerms, "");
-      const regions = new Set([
-        "",
-        ...criteria.places
-          .map(({ name }) => name)
-          .filter((name) => name !== "Deutschland"),
-      ]);
-      for (const term of terms)
-        for (const place of regions) {
-          const size = 100;
-          const pages = new Set<string>();
-          for (let page = 1; ; page++) {
-            const params = new URLSearchParams({
-              size: String(size),
-              page: String(page),
-            });
-            if (term) params.set("was", term);
-            else params.set("berufsfeld", "Informatik");
-            if (place) params.set("wo", place);
-            const data = object(
-              await get(`${agency}/pc/v6/jobs?${params}`, {
-                headers: agencyHeaders,
-              }),
-            );
-            if (!Array.isArray(data.ergebnisliste) && data.maxErgebnisse !== 0)
-              throw new Error("The source returned an unexpected page format.");
-            const items = list(data.ergebnisliste);
-            const signature = items
-              .map((item) => text(object(item).referenznummer))
-              .join("|");
-            if (items.length && pages.has(signature)) {
-              capped("The source repeated a page.");
-              break;
-            }
-            pages.add(signature);
-            for (const item of items) await save(parseAgency(item));
-            result.pages++;
-            emit();
-            const total = Number(data.maxErgebnisse);
+      const queries = agencyQueries(criteria.occupations);
+      const locations = agencyLocations(criteria.places);
+      if (!locations.length)
+        result.message = "BA skips nationwide searches for fully remote jobs.";
+      const publishedWithin = String(
+        Math.max(1, Math.ceil((searchStart - since) / dayMs)),
+      );
+      async function searchAgency(
+        [parameter, value]: (typeof queries)[number],
+        { location, radius }: AgencyLocation,
+      ) {
+        const size = 100;
+        const pages = new Set<string>();
+        for (let page = 1; ; page++) {
+          if (result.pages && transport === fetch) await delay(150);
+          const params = new URLSearchParams({
+            size: String(size),
+            page: String(page),
+            veroeffentlichtseit: publishedWithin,
+            [parameter]: value,
+          });
+          if (location) params.set("wo", location);
+          if (radius) params.set("umkreis", String(radius));
+          const data = object(
+            await get(`${agency}/pc/v6/jobs?${params}`, {
+              headers: agencyHeaders,
+            }),
+          );
+          if (!Array.isArray(data.ergebnisliste) && data.maxErgebnisse !== 0)
+            throw new Error("The source returned an unexpected page format.");
+          const items = list(data.ergebnisliste);
+          const signature = items
+            .map((item) => text(object(item).referenznummer))
+            .join("|");
+          if (items.length && pages.has(signature))
+            return "The source repeated a page.";
+          pages.add(signature);
+          for (const item of items) {
+            const post = parseAgency(item);
+            if (!post || seen.has(post.externalId)) continue;
+            const prior = options.previousPosting?.(post.externalId);
             if (
-              !items.length ||
-              items.length < size ||
-              (total > 0 && page * size >= total)
-            ) {
-              if (total > (page - 1) * size + items.length || total >= 10_000)
-                capped(
-                  "The agency reports a result cap or returned fewer rows than advertised.",
-                );
-              break;
+              prior?.complete &&
+              post.sourceUpdatedAt &&
+              post.sourceUpdatedAt === prior.sourceUpdatedAt
+            )
+              await save(prior, false);
+            else await save(post);
+          }
+          result.pages++;
+          emit();
+          const total = Number(data.maxErgebnisse);
+          if (items.length !== size || (total > 0 && page * size >= total)) {
+            if (total > (page - 1) * size + items.length || total >= 10_000) {
+              return "The agency reports a result cap or returned fewer rows than advertised.";
             }
+            return null;
           }
         }
+      }
+      let unresolved: string | null = null;
+      for (const query of queries) {
+        const outcomes = new Map<string, string | null>();
+        async function searchOnce(location: AgencyLocation) {
+          const key = agencyLocationKey(location);
+          const previous = outcomes.get(key);
+          if (previous !== undefined) return previous;
+          const outcome = await searchAgency(query, location);
+          outcomes.set(key, outcome);
+          return outcome;
+        }
+        for (const scope of locations) {
+          const issue = await searchOnce(scope);
+          if (!issue) continue;
+          if (!scope.fallback.length) {
+            unresolved ??= issue;
+            continue;
+          }
+          for (const fallback of scope.fallback) {
+            const fallbackIssue = await searchOnce(fallback);
+            unresolved ??= fallbackIssue;
+          }
+        }
+      }
+      if (unresolved) capped(unresolved);
     } else if (source.id === "xing") {
       const search = xingSearches(
         jobSearchTerms(criteria.occupations, typeTerms, "Softwareentwicklung"),
@@ -882,6 +970,10 @@ export async function collectSource(
       );
       const pageBudget = 30;
       const perQuery = 3;
+      const details = new Map<
+        string,
+        Awaited<ReturnType<typeof hydrateXing>>
+      >();
       let pending = search.map((query) => ({ query, signature: "" }));
       for (
         let page = 1;
@@ -909,8 +1001,30 @@ export async function collectSource(
             capped("XING repeated a search page.");
             continue;
           }
-          for (const row of rows)
-            await save(parseXing(row, Boolean(query.remote)));
+          for (const row of rows) {
+            const post = parseXing(row);
+            if (
+              !post ||
+              seen.has(post.externalId) ||
+              Date.parse(post.validThrough ?? "") < Date.now()
+            )
+              continue;
+            const locations = xingLocations(row);
+            if (locations.length && !xingMatchesPlaces(locations, query.places))
+              continue;
+            if (!details.has(post.externalId))
+              details.set(
+                post.externalId,
+                await hydrateXing(post, locations, transport),
+              );
+            const detail = details.get(post.externalId);
+            if (
+              detail &&
+              (!query.remote || detail.post.mode === "remote") &&
+              xingMatchesPlaces(detail.locations, query.places)
+            )
+              await save(detail.post, false);
+          }
           if (more) next.push({ query, signature: current });
           emit();
         }

@@ -756,6 +756,33 @@ export class Store {
     );
     return row ? this.readSearch(row) : null;
   }
+  lastSuccessfulSourceSearch(source: string, criteria?: Preferences) {
+    const filters = criteria
+      ? `AND json_extract(criteria,'$.occupations')=json(?)
+         AND json_extract(criteria,'$.places')=json(?)`
+      : "";
+    const args = criteria
+      ? [criteria.occupations, criteria.places].map((value) => encode(value))
+      : [];
+    const result = this.row(
+      `SELECT started FROM searches
+       WHERE finished IS NOT NULL AND EXISTS (
+         SELECT 1 FROM json_each(results) WHERE json_extract(value,'$.source')=?
+           AND json_extract(value,'$.state')='complete'
+       ) ${filters} ORDER BY id DESC LIMIT 1`,
+      source,
+      ...args,
+    );
+    return result ? String(result.started) : undefined;
+  }
+  sourcePosting(source: string, externalId: string) {
+    const row = this.row(
+      "SELECT data FROM origins WHERE source=? AND external_id=?",
+      source,
+      externalId,
+    );
+    return row ? decode<Posting>(row.data) : undefined;
+  }
   search(id: number) {
     const row = this.row("SELECT * FROM searches WHERE id=?", id);
     return row ? this.readSearch(row) : null;

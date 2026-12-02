@@ -183,6 +183,7 @@ export interface Posting {
   opportunityTypes?: Opportunity[];
   hours: number | null;
   postedAt: string | null;
+  sourceUpdatedAt?: string;
   description: string;
   sourceText: string;
   complete: boolean;

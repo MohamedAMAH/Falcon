@@ -145,6 +145,10 @@ export function stateCityNames({ name, kind }: PlaceIdentity): readonly string[]
   return kind === "region" ? (stateCityLists.get(name) ?? []) : [];
 }
 
+export function isGermanCity(name: string) {
+  return statesByCity.has(foldPlace(name));
+}
+
 function option(identity: PlaceIdentity, hint: string): PlaceOption {
   const label = placeLabel(identity);
   return {

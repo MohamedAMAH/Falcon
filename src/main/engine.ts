@@ -171,6 +171,18 @@ export class Engine {
               apify: source.paid ? this.options.credential() : null,
               allowPaid: this.options.paid,
               fetch: this.options.transport,
+              ...((source.id === "arbeitnow" || source.id === "ba") && {
+                searchStartedAt: current.started,
+                previousSuccessfulSearchAt:
+                  this.store.lastSuccessfulSourceSearch(
+                    source.id,
+                    source.id === "ba" ? current.criteria : undefined,
+                  ),
+              }),
+              ...(source.id === "ba" && {
+                previousPosting: (id) =>
+                  this.store.sourcePosting(source.id, id),
+              }),
               ...(source.id === "stellenwerk" && {
                 stellenwerkProgress: {
                   read: (key) =>

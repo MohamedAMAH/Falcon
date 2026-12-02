@@ -61,12 +61,13 @@ await writeFile(
       externalId: "older",
       url: "https://jobs.example.com/older",
       title: "Earlier Software Engineer",
+      postedAt: new Date(Date.now() - 3_600_000).toISOString(),
     }),
     posting({
       externalId: "new",
       url: "https://jobs.example.com/new",
       title: "Newest Data Engineer",
-      postedAt: "2026-11-20T08:00:00.000Z",
+      postedAt: new Date().toISOString(),
     }),
   ]),
 );

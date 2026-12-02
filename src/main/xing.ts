@@ -1,6 +1,11 @@
 import { load } from "cheerio";
-import { placeSearchCities } from "../shared/places.js";
-import type { Place } from "../shared/types.js";
+import {
+  coveringPreference,
+  foldPlace,
+  nationwidePlace,
+  placeSearchCities,
+} from "../shared/places.js";
+import type { Place, WorkMode } from "../shared/types.js";
 
 const searchPage = "https://www.xing.com/jobs/search/ki";
 const fullyRemote = "FULL_REMOTE.050e26";
@@ -10,43 +15,62 @@ export const xingHeaders = {
   "Accept-Language": "de-DE,de;q=0.9,en;q=0.8",
 };
 
-type Scope = { location: string; radius?: number; remote?: boolean };
+type Scope = {
+  places: Place[];
+  location: string;
+  radius?: number;
+  remote: boolean;
+};
 
 export function xingSearches(
   terms: string[],
   places: Place[],
   fieldCount: number,
 ) {
-  const scopes: Scope[] = [{ location: "Deutschland" }];
-  for (const place of places) {
+  const scopes: Scope[] = [];
+  const selections: Place[] = places.length
+    ? places
+    : [{ ...nationwidePlace, modes: [] }];
+  for (const place of selections) {
     const remote = place.modes.length === 1 && place.modes[0] === "remote";
-    if (place.name === "Deutschland") {
-      if (remote) scopes.push({ location: place.name, remote });
+    if (isNationwide(place)) {
+      scopes.push({ places: [place], location: place.name, remote });
       continue;
     }
     for (const location of placeSearchCities(place))
       scopes.push({
+        places: [place],
         location,
         radius: place.kind === "municipality" ? 1 : 50,
         remote,
       });
   }
-  const distinct = [
-    ...new Map(scopes.map((scope) => [JSON.stringify(scope), scope])).values(),
-  ];
+  const distinct = new Map<string, Scope>();
+  for (const scope of scopes) {
+    const key = JSON.stringify([scope.location, scope.radius, scope.remote]);
+    const existing = distinct.get(key);
+    if (existing) existing.places.push(...scope.places);
+    else distinct.set(key, scope);
+  }
   return terms
     .flatMap((keywords, termIndex) =>
-      distinct.map((scope, placeIndex) => ({
+      [...distinct.values()].map((scope, placeIndex) => ({
         search: { ...scope, keywords },
         // Cover each selected field before spending the page budget on expansions.
         priority:
-          placeIndex === 0 && termIndex < fieldCount
+          termIndex === 0 || (placeIndex === 0 && termIndex < fieldCount)
             ? 0
             : 1 + termIndex + placeIndex,
       })),
     )
     .sort((a, b) => a.priority - b.priority)
     .map(({ search }) => search);
+}
+
+function isNationwide(place: Place) {
+  return (
+    place.kind === nationwidePlace.kind && place.name === nationwidePlace.name
+  );
 }
 
 export function xingSearchUrl(
@@ -65,6 +89,70 @@ export function xingSearchUrl(
 type Json = Record<string, unknown>;
 const record = (value: unknown): Json =>
   value && typeof value === "object" ? (value as Json) : {};
+const text = (value: unknown) =>
+  typeof value === "string" ? value.trim() : "";
+
+export interface XingLocation {
+  city: string;
+  region: string;
+  country: string;
+}
+
+export const isGermanCountry = (country: string) =>
+  /^(?:DE|DEU|Germany|Deutschland)$/i.test(country);
+
+export function xingLocations(job: Json): XingLocation[] {
+  const locations =
+    Array.isArray(job.locations) && job.locations.length
+      ? job.locations
+      : [job.location];
+  return locations
+    .map((value) => {
+      const location = record(value);
+      const country = record(location.country);
+      return {
+        city: text(location.city),
+        region: text(location.region),
+        country:
+          text(country.countryCode) ||
+          text(country.localizationValue) ||
+          text(location.country),
+      };
+    })
+    .filter(({ city, country }) => city || country);
+}
+
+function matchesPlace(locations: XingLocation[], place: Place) {
+  if (isNationwide(place)) return true;
+  return locations.some(({ city, country, region }) => {
+    if (!city || (country && !isGermanCountry(country))) return false;
+    const name = city.split(",")[0].trim();
+    return (
+      (foldPlace(name) === foldPlace(place.name) &&
+        (!place.state ||
+          !region ||
+          foldPlace(place.state) === foldPlace(region))) ||
+      Boolean(
+        coveringPreference(
+          { name, kind: "municipality", state: region || undefined, modes: [] },
+          [place],
+        ),
+      )
+    );
+  });
+}
+
+export function xingMatchesPlaces(locations: XingLocation[], places: Place[]) {
+  return places.some((place) => matchesPlace(locations, place));
+}
+
+export function xingWorkMode(choices: unknown): WorkMode | null {
+  if (!Array.isArray(choices)) return null;
+  if (choices.includes("FULL_REMOTE")) return "remote";
+  if (choices.includes("PARTLY_REMOTE")) return "hybrid";
+  if (choices.includes("NON_REMOTE")) return "on-site";
+  return null;
+}
 
 function apolloState(html: string) {
   const $ = load(html);
@@ -90,8 +178,7 @@ function apolloState(html: string) {
 
 export function readXingSearch(html: string, page: number) {
   const state = apolloState(html);
-  // XING may also embed a wider-radius suggestion. The first query is the
-  // requested search. The nationwide search supplies broader results separately.
+  // XING may also embed a wider-radius suggestion after the requested search.
   const find = Object.entries(record(state.ROOT_QUERY)).find(([key]) =>
     key.startsWith("jobSearchByQuery"),
   );
@@ -119,12 +206,11 @@ export function readXingSearch(html: string, page: number) {
   };
 }
 
-export function readXingDescription(html: string, id: string) {
+export function readXingDetails(html: string, id: string) {
   for (const [key, item] of Object.entries(apolloState(html))) {
     if (!key.startsWith(`VisibleJob:${id}.`)) continue;
-    const description = record(record(item).description);
-    if (typeof description.content === "string" && description.content.trim())
-      return description.content;
+    const job = record(item);
+    const description = record(job.description);
     const sections = Object.entries(description)
       .filter(
         ([name, value]) =>
@@ -133,7 +219,11 @@ export function readXingDescription(html: string, id: string) {
       )
       .map(([, value]) => String(value).trim())
       .filter(Boolean);
-    if (sections.length) return sections.join("\n");
+    return {
+      description: text(description.content) || sections.join("\n"),
+      mode: xingWorkMode(job.remoteOptions),
+      locations: xingLocations(job),
+    };
   }
-  return "";
+  return null;
 }

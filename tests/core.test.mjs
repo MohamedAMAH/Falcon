@@ -6,6 +6,11 @@ import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
+import { agencyQueries } from "../dist/desktop/main/agency.js";
+import {
+  fields,
+  occupationSearchTerms,
+} from "../dist/desktop/shared/occupations.js";
 import { resumeApplication } from "../dist/desktop/main/portal.js";
 import { loginForPortal } from "../dist/desktop/main/portal-logins.js";
 import {
@@ -250,7 +255,7 @@ test("employment type preferences keep otherwise strong postings as possible mat
   store.db.close();
 });
 
-test("job source queries add English and German type terms and retain the broad search", async () => {
+test("paid source queries retain bilingual type terms while BA searches the occupation", async () => {
   const store = new Store(":memory:");
   const { preferences, sources } = store.settings();
   const criteria = {
@@ -265,11 +270,8 @@ test("job source queries add English and German type terms and retain the broad 
       return responses({ maxErgebnisse: 0, ergebnisliste: [] });
     },
   });
-  assert.deepEqual(terms, [
-    "Python",
-    "Python Working student",
-    "Python Werkstudent",
-  ]);
+  assert.deepEqual(terms, ["Python"]);
+  const paidTerms = ["Python", "Python Working student", "Python Werkstudent"];
   const limits = [];
   await collectSource(
     { ...sources.find(({ id }) => id === "indeed"), budget: 7 },
@@ -292,7 +294,7 @@ test("job source queries add English and German type terms and retain the broad 
   );
   assert.deepEqual(
     limits,
-    terms.map((term, index) => [term, index === 0 ? 3 : 2]),
+    paidTerms.map((term, index) => [term, index === 0 ? 3 : 2]),
   );
   const result = parseApify("indeed", {
     id: "data-1",
@@ -318,13 +320,7 @@ test("fields expand to related roles in both languages and share the first queri
     "data-and-analytics",
     "Custom title",
   ];
-  const terms = [];
-  await collectSource(sources[1], { ...preferences, occupations }, noop, noop, {
-    fetch: async (href) => {
-      terms.push(new URL(href).searchParams.get("was"));
-      return responses({ maxErgebnisse: 0, ergebnisliste: [] });
-    },
-  });
+  const terms = occupationSearchTerms(occupations);
   assert.deepEqual(terms.slice(0, 3), [
     "Software engineering",
     "Data engineering",
@@ -598,50 +594,103 @@ test("overlapping job routes preserve full postings and newest comes first", () 
   assert.equal(store.jobs()[0].title, "Newer");
 });
 
-test("Arbeitnow follows all next links without age filtering and reports repeated pages", async () => {
+test("Arbeitnow stops at older pages and keeps usable locations and remote modes", async () => {
   const store = new Store(":memory:");
   const calls = [];
+  const jobs = [];
+  const since = "2026-12-01T10:00:00Z";
+  const row = (id, offset, location) => ({
+    slug: id,
+    title: id,
+    company_name: "Board company",
+    url: "https://jobs.example.com/" + id,
+    description: "<p>Full description</p>",
+    created_at: Date.parse(since) / 1000 + offset,
+    location,
+  });
   const result = await collectSource(
     store.settings().sources[0],
     store.settings().preferences,
-    (job) => store.ingest(job),
+    (job) => jobs.push(job),
     noop,
     {
+      searchStartedAt: "2026-12-01T11:00:00Z",
+      previousSuccessfulSearchAt: since,
       fetch: async (href) => {
         calls.push(href);
-        const key = calls.length === 1 ? "early" : "old";
         return responses({
-          data: [
-            {
-              slug: key,
-              title: key,
-              company_name: "Board company",
-              url: "https://jobs.example.com/" + key,
-              description: "<p>Full description</p>",
-              created_at: key === "early" ? 1700000000 : 1400000000,
-            },
-          ],
-          links: { next: "?page=2" },
+          data:
+            calls.length === 1
+              ? [
+                  row("older-first", -600, "Köln"),
+                  row("new-city", 30, "Frankfurt am Main, Hessen, Deutschland"),
+                  row("boundary-homeoffice", 0, "Homeoffice"),
+                  row(
+                    "new-postal",
+                    60,
+                    "33100, Nordrhein-Westfalen, Deutschland",
+                  ),
+                ]
+              : [row("older-page", -90, "Berlin")],
+          links: { next: `?page=${calls.length + 1}` },
         });
       },
     },
   );
   assert.deepEqual(
-    store.jobs().map((item) => item.title),
-    ["early", "old"],
-  );
-  assert.deepEqual(
     [result.pages, result.count, result.state],
-    [2, 2, "capped"],
+    [2, 3, "complete"],
   );
-  assert.ok(
-    calls.every((href) =>
-      [...new URL(href).searchParams.keys()].every((key) => key === "page"),
-    ),
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    jobs.map((job) => [job.externalId, job.places, job.mode]),
+    [
+      ["new-city", ["Frankfurt am Main"], null],
+      ["boundary-homeoffice", [], "remote"],
+      ["new-postal", [], null],
+    ],
   );
+  store.db.close();
 });
 
-test("the agency searches preferred locations and nationwide, deduplicating results", async () => {
+test("Arbeitnow limits catch-up to the most recent 30 days", async () => {
+  const store = new Store(":memory:");
+  const { sources, preferences } = store.settings();
+  const jobs = [];
+  const row = (id, published) => ({
+    slug: id,
+    title: id,
+    url: `https://jobs.example.com/${id}`,
+    description: "<p>Example listing.</p>",
+    created_at: Date.parse(published) / 1000,
+  });
+  const result = await collectSource(
+    sources[0],
+    preferences,
+    (job) => jobs.push(job),
+    noop,
+    {
+      searchStartedAt: "2026-12-01T10:00:00Z",
+      previousSuccessfulSearchAt: "2026-09-01T10:00:00Z",
+      fetch: async () =>
+        responses({
+          data: [
+            row("before-window", "2026-11-01T09:59:59Z"),
+            row("at-boundary", "2026-11-01T10:00:00Z"),
+          ],
+          links: {},
+        }),
+    },
+  );
+  assert.equal(result.state, "complete");
+  assert.deepEqual(
+    jobs.map((job) => job.externalId),
+    ["at-boundary"],
+  );
+  store.db.close();
+});
+
+test("the agency searches only selected cities with a 30-day first window and unique details", async () => {
   const store = new Store(":memory:");
   const full = "Earlier content. ".repeat(400) + "Approbation is mandatory.";
   const locations = [];
@@ -661,7 +710,9 @@ test("the agency searches preferred locations and nationwide, deduplicating resu
             stellenangebotsBeschreibung: full,
             externeURL: "https://employer.example.com/job/example",
           });
-        locations.push(new URL(href).searchParams.get("wo"));
+        const params = new URL(href).searchParams;
+        assert.equal(params.get("veroeffentlichtseit"), "30");
+        locations.push(params.get("wo"));
         return responses({
           maxErgebnisse: 1,
           ergebnisliste: [
@@ -678,9 +729,239 @@ test("the agency searches preferred locations and nationwide, deduplicating resu
       },
     },
   );
-  assert.deepEqual([result.count, result.pages], [1, 4]);
-  assert.deepEqual(locations, [null, "Dortmund", null, "Dortmund"]);
+  assert.deepEqual([result.count, result.pages], [1, 2]);
+  assert.deepEqual(locations, ["Dortmund", "Dortmund"]);
   assert.equal(store.jobs()[0].description, full);
+  store.db.close();
+});
+
+test("the agency expands metropolitan areas, skips remote-only nationwide queries, and reuses unchanged details", async () => {
+  const store = new Store(":memory:");
+  const { sources, preferences } = store.settings();
+  const criteria = {
+    ...preferences,
+    occupations: ["Rust"],
+    places: [
+      { name: "Ruhrgebiet", kind: "region", modes: ["on-site", "hybrid"] },
+      { name: "Nordrhein-Westfalen", kind: "region", modes: ["hybrid"] },
+      { name: "Deutschland", kind: "region", modes: ["remote"] },
+    ],
+  };
+  const since = "2026-11-29T10:00:00Z";
+  const started = "2026-12-02T09:00:00Z";
+  const completed = store.startSearch(criteria, [
+    { source: "ba", state: "complete", count: 2, pages: 1, message: "" },
+  ]);
+  const failed = store.startSearch(criteria, [
+    { source: "ba", state: "failed", count: 0, pages: 0, message: "" },
+  ]);
+  store.run(
+    "UPDATE searches SET started=?,finished=? WHERE id=?",
+    since,
+    since,
+    completed,
+  );
+  store.run(
+    "UPDATE searches SET started=?,finished=? WHERE id=?",
+    started,
+    started,
+    failed,
+  );
+  assert.equal(store.lastSuccessfulSourceSearch("ba", criteria), since);
+  assert.equal(
+    store.lastSuccessfulSourceSearch("ba", {
+      ...criteria,
+      opportunities: ["Werkstudent"],
+    }),
+    since,
+  );
+  assert.equal(
+    store.lastSuccessfulSourceSearch("ba", { ...criteria, places: [] }),
+    undefined,
+  );
+  assert.equal(store.lastSuccessfulSourceSearch("arbeitnow"), undefined);
+
+  const row = (id, homeOffice, city, change = since, percentage) => ({
+    referenznummer: id,
+    stellenangebotsTitel: `Softwareentwickler ${id}`,
+    stellenlokationen: [{ adresse: { ort: city, land: "DEUTSCHLAND" } }],
+    homeofficemoeglich: homeOffice,
+    homeofficeprozent: percentage,
+    aenderungsdatum: change,
+  });
+  const queries = [];
+  const details = [];
+  let changed = false;
+  let window = "3";
+  const options = {
+    searchStartedAt: started,
+    previousSuccessfulSearchAt: since,
+    previousPosting: (id) => store.sourcePosting("ba", id),
+    fetch: async (href) => {
+      const request = new URL(href);
+      if (request.pathname.includes("/jobdetails/")) {
+        const id = Buffer.from(
+          decodeURIComponent(request.pathname.split("/").at(-1)),
+          "base64",
+        ).toString();
+        details.push(id);
+        return responses({
+          stellenangebotsBeschreibung: "Employer description",
+          externeURL: `https://employer.example.com/job/${id}`,
+        });
+      }
+      const p = request.searchParams;
+      assert.equal(p.get("veroeffentlichtseit"), window);
+      assert.equal(p.has("arbeitszeit"), false);
+      const place = p.get("wo");
+      assert.ok(place);
+      queries.push([place, p.get("umkreis")]);
+      const ergebnisliste = [
+        row("local", false, "Bochum", changed ? started : since),
+        row("home-office", true, "Essen", since, 60),
+        row("fully-remote", true, "Köln", since, 100),
+      ];
+      return responses({ maxErgebnisse: ergebnisliste.length, ergebnisliste });
+    },
+  };
+  const collect = () =>
+    collectSource(
+      sources[1],
+      criteria,
+      (job) => store.ingest(job),
+      noop,
+      options,
+    );
+  const first = await collect();
+  assert.equal(first.count, 3);
+  assert.deepEqual(queries, [
+    ["Bochum", "25"],
+    ["Dortmund", "25"],
+    ["Duisburg", "25"],
+    ["Essen", "25"],
+    ["Nordrhein-Westfalen", null],
+  ]);
+  assert.deepEqual(details, ["local", "home-office", "fully-remote"]);
+  assert.equal(store.sourcePosting("ba", "home-office").mode, "hybrid");
+  assert.equal(store.sourcePosting("ba", "fully-remote").mode, "remote");
+  changed = true;
+  options.previousSuccessfulSearchAt = "2026-09-01T10:00:00Z";
+  window = "30";
+  assert.equal((await collect()).count, 3);
+  assert.deepEqual(details, ["local", "home-office", "fully-remote", "local"]);
+  const remoteOnly = await collectSource(
+    sources[1],
+    { ...criteria, places: [criteria.places.at(-1)] },
+    noop,
+    noop,
+    {
+      fetch: async () => {
+        throw new Error("Unexpected nationwide request.");
+      },
+    },
+  );
+  assert.deepEqual(
+    [remoteOnly.state, remoteOnly.pages, remoteOnly.count],
+    ["complete", 0, 0],
+  );
+  store.db.close();
+});
+
+test("the agency uses a short, deduplicated query list for all six fields", () => {
+  const selected = [
+    "software-engineering",
+    "data-and-analytics",
+    "ai-and-perception",
+  ];
+  const plan = agencyQueries(selected);
+  assert.equal(plan.length, 21);
+  assert.equal(
+    plan.filter(([parameter]) => parameter === "berufsfeld").length,
+    5,
+  );
+  assert.deepEqual(
+    plan.filter(([, value]) => value === "Informatik"),
+    [["berufsfeld", "Informatik"]],
+  );
+  assert.ok(
+    plan.some(
+      ([parameter, value]) =>
+        parameter === "was" && value === "Perception Engineer",
+    ),
+  );
+  assert.ok(
+    plan.some(
+      ([parameter, value]) => parameter === "was" && value === "Programmierer",
+    ),
+  );
+  assert.ok(
+    plan.some(
+      ([parameter, value]) =>
+        parameter === "was" && value === "Backend Developer",
+    ),
+  );
+  for (const { id } of fields) {
+    const queries = agencyQueries([id]);
+    assert.ok(
+      queries.some(([parameter]) => parameter === "berufsfeld"),
+      id,
+    );
+    assert.ok(
+      queries.some(([parameter]) => parameter === "was"),
+      id,
+    );
+    assert.ok(queries.length < 10, id);
+  }
+});
+
+test("the agency completes a capped NRW search when every selected fallback succeeds", async () => {
+  const store = new Store(":memory:");
+  const { sources, preferences } = store.settings();
+  const criteria = {
+    ...preferences,
+    occupations: ["Rust"],
+    places: [
+      { name: "Dortmund", kind: "municipality", modes: ["on-site", "hybrid"] },
+      { name: "Ruhrgebiet", kind: "region", modes: ["on-site"] },
+      {
+        name: "Nordrhein-Westfalen",
+        kind: "region",
+        modes: ["on-site", "hybrid"],
+      },
+      { name: "Deutschland", kind: "region", modes: ["remote"] },
+    ],
+  };
+  const requests = [];
+  const limited = new Set();
+  const collect = () =>
+    collectSource(sources[1], criteria, noop, noop, {
+      fetch: async (href) => {
+        const { searchParams } = new URL(href);
+        const place = searchParams.get("wo");
+        requests.push([place, searchParams.get("umkreis")]);
+        return responses({
+          ergebnisliste: [],
+          maxErgebnisse: limited.has(place) ? 1 : 0,
+        });
+      },
+    });
+  assert.equal((await collect()).state, "complete");
+  assert.deepEqual(requests.splice(0), [["Nordrhein-Westfalen", null]]);
+  limited.add("Nordrhein-Westfalen");
+  const recovered = await collect();
+  assert.equal(recovered.state, "complete");
+  assert.equal(recovered.message, "");
+  assert.deepEqual(requests.splice(0), [
+    ["Nordrhein-Westfalen", null],
+    ["Dortmund", null],
+    ["Bochum", "25"],
+    ["Dortmund", "25"],
+    ["Duisburg", "25"],
+    ["Essen", "25"],
+  ]);
+  limited.add("Bochum");
+  assert.equal((await collect()).state, "capped");
+  store.db.close();
 });
 
 function flattenStellenwerk(root) {
@@ -991,30 +1272,44 @@ test("Stellenwerk is added to saved source settings and setup drafts without res
   reopened.db.close();
 });
 
-test("XING searches nationwide, cities, areas and states and hydrates unique jobs", async () => {
+test("XING prioritizes selected places and verifies German workplaces and remote modes from the ad", async () => {
   const store = new Store(":memory:");
-  const settings = store.settings();
-  const source = settings.sources.find(({ id }) => id === "xing");
+  const { sources, preferences } = store.settings();
+  const source = sources.find(({ id }) => id === "xing");
   const route = "https://employer.example.com/apply";
   const xingHtml = (state) =>
     `<script>window.crate=${JSON.stringify({ serverData: { APOLLO_STATE: state } })}</script>`;
+  const jobsById = {
+    101: {
+      cities: ["Köln", "Dortmund", "Essen"],
+      country: "DE",
+      options: ["PARTLY_REMOTE"],
+    },
+    102: { cities: ["Steyr"], country: "AT", options: ["FULL_REMOTE"] },
+    103: { cities: ["Gummersbach"], country: "DE", options: ["FULL_REMOTE"] },
+    104: { cities: ["Köln"], country: "DE", options: [] },
+    105: { cities: ["Essen"], country: "DE", options: ["PARTLY_REMOTE"] },
+    106: { cities: ["Halle (Saale)"], country: "DE", options: ["FULL_REMOTE"] },
+    107: { cities: ["Dortmund"], country: "DE", options: ["NON_REMOTE"] },
+  };
   const searches = [];
   const details = [];
   const jobs = [];
   const result = await collectSource(
     source,
     {
-      ...settings.preferences,
+      ...preferences,
       occupations: ["Rust"],
       places: [
         {
-          name: "Lichtenau",
+          name: "Dortmund",
           state: "Nordrhein-Westfalen",
           kind: "municipality",
           modes: ["hybrid"],
         },
         { name: "Ruhrgebiet", kind: "region", modes: ["on-site"] },
         { name: "Bremen", kind: "region", modes: ["remote"] },
+        { name: "Deutschland", kind: "region", modes: ["remote"] },
       ],
     },
     (job) => jobs.push(job),
@@ -1023,39 +1318,56 @@ test("XING searches nationwide, cities, areas and states and hydrates unique job
       fetch: async (href) => {
         const request = new URL(href);
         if (request.pathname === "/jobs/search/ki") {
-          searches.push(request.searchParams);
-          const page = request.searchParams.get("page");
-          const nationwide =
-            request.searchParams.get("location") === "Deutschland";
-          const id = page === "2" ? "102" : "101";
-          const ref = `VisibleJob:${id}.a1b2`;
-          const count = nationwide && page === "1" ? 20 : 1;
+          const p = request.searchParams;
+          searches.push(p);
+          const country = p.get("location") === "Deutschland";
+          const city = p.get("location") === "Dortmund, Nordrhein-Westfalen";
+          const ids = country
+            ? p.get("page") === "1"
+              ? [...Array(16).fill(102), 101, 103, 105, 103]
+              : [106]
+            : city
+              ? [101, 104, 107]
+              : [];
+          const records = ids.map((id) => {
+            const ref = `VisibleJob:${id}.a1b2`;
+            return [
+              ref,
+              {
+                id: `${id}.a1b2`,
+                url: `https://www.xing.com/jobs/rust-engineer-${id}`,
+                title: `Rust Engineer ${id}`,
+                locations: jobsById[id].cities.map((city) => ({ city })),
+                employmentType: { localizationValue: "Full-time" },
+                application: { applyUrl: route },
+              },
+            ];
+          });
           return new Response(
             xingHtml({
               ROOT_QUERY: {
                 "jobSearchByQuery({})": {
-                  total: nationwide ? 21 : 1,
-                  collection: Array.from({ length: count }, () => ({
+                  total: country ? 21 : ids.length,
+                  collection: records.map(([ref]) => ({
                     jobDetail: { __ref: ref },
                   })),
                 },
               },
-              [ref]: {
-                id: `${id}.a1b2`,
-                url: `https://www.xing.com/jobs/dortmund-rust-engineer-${id}`,
-                title: "Rust Engineer",
-                locations: [{ city: "Dortmund" }, { city: "Essen" }],
-                employmentType: { localizationValue: "Full-time" },
-                application: { applyUrl: route },
-              },
+              ...Object.fromEntries(records),
             }),
           );
         }
         const id = request.pathname.split("-").at(-1);
         details.push(id);
+        const job = jobsById[id];
         return new Response(
           xingHtml({
             [`VisibleJob:${id}.a1b2`]: {
+              locations: job.cities.map((city) => ({
+                city,
+                country: { countryCode: job.country },
+              })),
+              remoteOptions: job.options,
               description: {
                 tasksTitle: "Responsibilities",
                 tasksContent: "<p>Build Rust tooling.</p>",
@@ -1067,33 +1379,37 @@ test("XING searches nationwide, cities, areas and states and hydrates unique job
     },
   );
   assert.equal(result.state, "complete");
-  assert.equal(result.count, 2);
-  assert.deepEqual(details, ["101", "102"]);
-  assert.equal(searches[0].get("location"), "Deutschland");
+  assert.deepEqual(
+    searches[0].get("location"),
+    "Dortmund, Nordrhein-Westfalen",
+  );
+  assert.equal(searches[0].get("radius"), "1");
+  const national = searches.filter((p) => p.get("location") === "Deutschland");
+  assert.ok(national.some((p) => p.get("page") === "2"));
+  assert.ok(
+    national.every((p) => p.get("remoteOption") === "FULL_REMOTE.050e26"),
+  );
   assert.ok(
     searches.some(
-      (p) => p.get("location") === "Deutschland" && p.get("page") === "2",
+      (p) => p.get("location") === "Bochum" && p.get("radius") === "50",
     ),
   );
   assert.ok(
     searches.some(
-      (p) =>
-        p.get("location") === "Lichtenau, Nordrhein-Westfalen" &&
-        p.get("radius") === "1",
+      (p) => p.get("location") === "Bremerhaven" && p.has("remoteOption"),
     ),
   );
-  assert.ok(
-    searches.some(
-      (p) => p.get("location") === "Dortmund" && p.get("radius") === "50",
-    ),
+  assert.deepEqual(details, ["101", "107", "102", "103", "105", "106"]);
+  assert.deepEqual(
+    jobs.map((job) => [job.externalId, job.mode]),
+    [
+      ["101", "hybrid"],
+      ["107", "on-site"],
+      ["103", "remote"],
+      ["106", "remote"],
+    ],
   );
-  assert.ok(
-    searches.some(
-      (p) =>
-        p.get("location") === "Bremerhaven" &&
-        p.get("remoteOption") === "FULL_REMOTE.050e26",
-    ),
-  );
+  assert.deepEqual(jobs[0].places, ["Köln", "Dortmund", "Essen"]);
   assert.ok(
     jobs.every(
       (job) =>
@@ -1102,7 +1418,6 @@ test("XING searches nationwide, cities, areas and states and hydrates unique job
         job.description === "Responsibilities\nBuild Rust tooling.",
     ),
   );
-  assert.deepEqual(jobs[0].places, ["Dortmund", "Essen"]);
   store.db.close();
 });
 
