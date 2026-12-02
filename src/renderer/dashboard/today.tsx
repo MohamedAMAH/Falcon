@@ -7,7 +7,7 @@ import {
   Mail,
   MousePointerClick,
   Radio,
-  Search,
+  RefreshCw,
 } from "lucide-react";
 import { ago, stages, type Attention, type DashboardJob } from "./data";
 import { cx, useDash } from "./state";
@@ -74,7 +74,7 @@ function NeedsYou({ items }: { items: Attention[] }) {
                     )
                   : item.kind === "source"
                     ? go("sources")
-                    : go("settings", "gmail")
+                    : go("connections", "gmail")
               }
             >
               {item.action}
@@ -433,7 +433,10 @@ export function Today() {
               onClick={search}
               disabled={searching || data.paused.sorting}
             >
-              <Search size={15} />
+              <RefreshCw
+                size={15}
+                className={searching ? "db-spin" : undefined}
+              />
               {searching ? "Searching…" : "Search now"}
             </button>
           </div>

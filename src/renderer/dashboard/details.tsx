@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import type { Application, Draft, Job } from "../../shared/types";
-import { date, ErrorMessage, Field, Loading, type ScreenProps } from "../ui";
+import { Dropdown } from "../dropdown";
+import {
+  date,
+  ErrorMessage,
+  Field,
+  Loading,
+  SaveActions,
+  SaveButton,
+  type ScreenProps,
+} from "../ui";
+import { useDash } from "./state";
 export function PdfPreview({
   draft,
   file,
@@ -177,23 +187,15 @@ export function ApplicationDetails({
             Mark outcome uncertain
           </button>
         )}
-        {["submitted", "uncertain", "interview", "rejected", "offer"].includes(
-          item?.state ?? "",
-        ) && (
-          <button
-            onClick={() =>
-              void run({ type: "application-receipt", id: job.id })
-            }
-          >
-            Save receipt
-          </button>
-        )}
         {mayRecord && !running && (
           <button aria-expanded={record} onClick={() => setRecord(!record)}>
             Record a submission
           </button>
         )}
       </div>
+      {item?.state === "needs-input" && item.loginOrigin && !running && (
+        <PortalLogin jobId={job.id} origin={item.loginOrigin} />
+      )}
       {item?.state === "needs-input" && !!item?.questions?.length && (
         <form
           className="stack"
@@ -218,11 +220,11 @@ export function ApplicationDetails({
               />
             </Field>
           ))}
-          <div>
-            <button className="primary" type="submit">
+          <SaveActions>
+            <SaveButton className="primary" type="submit">
               Save answers and continue
-            </button>
-          </div>
+            </SaveButton>
+          </SaveActions>
         </form>
       )}
       {record && (
@@ -268,11 +270,11 @@ export function ApplicationDetails({
               onChange={(event) => setActualAnswers(event.target.value)}
             />
           </Field>
-          <div>
-            <button type="submit" className="primary">
+          <SaveActions>
+            <SaveButton type="submit" className="primary">
               Save submission record
-            </button>
-          </div>
+            </SaveButton>
+          </SaveActions>
         </form>
       )}
       {data.reminders.includes(job.id) && (
@@ -298,6 +300,80 @@ export function ApplicationDetails({
           </div>
         </div>
       )}
+      {["submitted", "uncertain", "interview", "rejected", "offer"].includes(
+        item?.state ?? "",
+      ) && (
+        <SaveActions>
+          <SaveButton
+            type="button"
+            onClick={() =>
+              void run({ type: "application-receipt", id: job.id })
+            }
+          >
+            Save receipt
+          </SaveButton>
+        </SaveActions>
+      )}
     </div>
+  );
+}
+
+function PortalLogin({ jobId, origin }: { jobId: number; origin: string }) {
+  const { data, go, run } = useDash();
+  const [selected, setSelected] = useState("");
+  const [busy, setBusy] = useState(false);
+  const options = data.connections
+    .filter((login) => login.kind === "site" && login.identity)
+    .map(({ id, label, identity }) => ({
+      value: id,
+      label: label === identity ? label : `${label} · ${identity}`,
+    }));
+  const login = options.find((option) => option.value === selected);
+  if (!options.length)
+    return (
+      <button type="button" onClick={() => go("connections", "sites")}>
+        Add a saved login
+      </button>
+    );
+  return (
+    <form
+      className="stack"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!login || busy) return;
+        setBusy(true);
+        try {
+          await run({
+            type: "use-portal-login",
+            id: jobId,
+            connectionId: login.value,
+          });
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Field
+        label={`Saved login for ${new URL(origin).host}`}
+        note="Falcon remembers this choice for future applications on this portal."
+      >
+        <Dropdown
+          value={login?.value ?? ""}
+          options={options}
+          placeholder="Choose a saved login"
+          onChange={setSelected}
+        />
+      </Field>
+      <SaveActions>
+        <SaveButton
+          type="submit"
+          className="primary"
+          disabled={!login || busy}
+          saving={busy}
+        >
+          Use login and continue
+        </SaveButton>
+      </SaveActions>
+    </form>
   );
 }

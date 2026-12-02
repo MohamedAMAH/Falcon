@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowRight, Gauge } from "lucide-react";
-import { stamp } from "../ui";
+import { SaveActions, SaveButton, stamp } from "../ui";
 import { cx, useDash } from "./state";
 import { Panel } from "./ui";
 
@@ -15,7 +15,7 @@ export function SubscriptionUse() {
         <button
           type="button"
           className="db-link"
-          onClick={() => go("settings", "ai")}
+          onClick={() => go("connections", "ai")}
         >
           Models <ArrowRight size={14} />
         </button>
@@ -116,9 +116,11 @@ export function WeeklyPace() {
               onChange={(event) => setValue(event.target.value)}
             />
           </label>
-          <button type="submit" className="db-button db-button-small">
-            Save goal
-          </button>
+          <SaveActions>
+            <SaveButton type="submit" className="db-button db-button-small">
+              Save goal
+            </SaveButton>
+          </SaveActions>
         </form>
       )}
       <p className="db-pace-line">

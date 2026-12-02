@@ -3,7 +3,16 @@ import type { ScreenProps } from "../ui";
 import type { fromSnapshot } from "./live";
 
 export type Screen =
-  "today" | "jobs" | "applications" | "sources" | "activity" | "settings";
+  | "today"
+  | "jobs"
+  | "applications"
+  | "profile"
+  | "tailoring"
+  | "preferences"
+  | "sources"
+  | "connections"
+  | "activity"
+  | "settings";
 
 export type SettingsTab =
   | "search"
@@ -13,6 +22,7 @@ export type SettingsTab =
   | "ai"
   | "browser"
   | "gmail"
+  | "apify"
   | "jev"
   | "sites"
   | "background";

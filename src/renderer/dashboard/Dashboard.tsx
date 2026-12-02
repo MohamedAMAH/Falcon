@@ -9,13 +9,16 @@ import {
   Activity as ActivityIcon,
   Briefcase,
   ClipboardList,
+  FileUser,
   Pause,
   Play,
+  Plug,
   Radio,
   RefreshCw,
-  Search,
   Settings as SettingsIcon,
+  SlidersHorizontal,
   Sun,
+  WandSparkles,
 } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
 import { ErrorMessage, stamp, type ScreenProps } from "../ui";
@@ -32,6 +35,7 @@ import { Jobs } from "./jobs";
 import { Applications } from "./applications";
 import { Activity, Sources } from "./system";
 import { SettingsScreen } from "./settings";
+import { PreferencesScreen, ProfileScreen, TailoringScreen } from "./you";
 
 const nav = [
   { id: "today", label: "Today", icon: Sun, group: "WORK" },
@@ -42,7 +46,21 @@ const nav = [
     icon: ClipboardList,
     group: "WORK",
   },
+  { id: "profile", label: "Profile and CV", icon: FileUser, group: "YOU" },
+  {
+    id: "tailoring",
+    label: "Tailoring rules",
+    icon: WandSparkles,
+    group: "YOU",
+  },
+  {
+    id: "preferences",
+    label: "Preferences",
+    icon: SlidersHorizontal,
+    group: "YOU",
+  },
   { id: "sources", label: "Sources", icon: Radio, group: "SYSTEM" },
+  { id: "connections", label: "Connections", icon: Plug, group: "SYSTEM" },
   { id: "activity", label: "Activity", icon: ActivityIcon, group: "SYSTEM" },
   { id: "settings", label: "Settings", icon: SettingsIcon, group: "SYSTEM" },
 ] as const;
@@ -129,7 +147,7 @@ export function Dashboard({
     job: number | null = null,
     source: string | null = null,
     section?: Dash["jobSection"],
-    tab: SettingsTab = "search",
+    tab: SettingsTab = nextScreen === "connections" ? "ai" : "search",
   ) {
     setDirection(order(nextScreen) >= order(screen) ? 1 : -1);
     setScreen(nextScreen);
@@ -257,7 +275,7 @@ export function Dashboard({
               {searching ? (
                 <RefreshCw size={15} className="db-spin" />
               ) : (
-                <Search size={15} />
+                <RefreshCw size={15} />
               )}
               <span>{searching ? "Searching…" : "Search now"}</span>
             </button>
@@ -281,7 +299,11 @@ export function Dashboard({
           {screen === "jobs" && <Jobs />}
           {screen === "applications" && <Applications />}
           {screen === "sources" && <Sources />}
+          {screen === "connections" && <SettingsScreen connections />}
           {screen === "activity" && <Activity />}
+          {screen === "profile" && <ProfileScreen />}
+          {screen === "tailoring" && <TailoringScreen />}
+          {screen === "preferences" && <PreferencesScreen />}
           {screen === "settings" && <SettingsScreen />}
         </main>
         <footer className="db-statusbar">
