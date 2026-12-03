@@ -1269,7 +1269,7 @@
 }
 .db-log li {
   display: grid;
-  grid-template-columns: 64px 86px minmax(0, 1fr);
+  grid-template-columns: max-content max-content minmax(0, 1fr);
   align-items: baseline;
   gap: 12px;
   padding: var(--row) 4px;
@@ -2488,6 +2488,7 @@
   display: block;
   justify-self: start;
   max-width: 100%;
+  padding-inline: 0;
   text-align: left;
 }
 
