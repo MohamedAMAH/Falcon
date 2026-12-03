@@ -72,6 +72,18 @@ export class Store {
       CREATE TABLE IF NOT EXISTS applications (job_id INTEGER PRIMARY KEY REFERENCES jobs(id), route TEXT NOT NULL UNIQUE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS connections (id TEXT PRIMARY KEY, data TEXT NOT NULL, secret BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS portal_login_history (
+        portal TEXT NOT NULL,
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        verified_at INTEGER,
+        retry_after INTEGER NOT NULL,
+        PRIMARY KEY (portal, connection_id)
+      );
+      CREATE TABLE IF NOT EXISTS portal_accounts (
+        portal TEXT PRIMARY KEY,
+        connection_id TEXT REFERENCES connections(id) ON DELETE SET NULL,
+        state TEXT NOT NULL CHECK (state IN ('registering', 'sign-in', 'verified'))
+      );
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at TEXT NOT NULL, message TEXT NOT NULL, error INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS searches (id INTEGER PRIMARY KEY, started TEXT NOT NULL, finished TEXT, criteria TEXT NOT NULL, results TEXT NOT NULL);

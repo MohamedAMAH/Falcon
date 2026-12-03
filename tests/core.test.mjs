@@ -12,7 +12,12 @@ import {
   fields,
   occupationSearchTerms,
 } from "../dist/desktop/shared/occupations.js";
-import { loginsForPortal } from "../dist/desktop/main/portal-logins.js";
+import {
+  availablePortalLogins,
+  loginsForPortal,
+  portalLoginScope,
+  rememberPortalLogin,
+} from "../dist/desktop/main/portal-logins.js";
 import {
   collectSource,
   inspectHtml,
@@ -2022,6 +2027,31 @@ test("saved portal logins are returned in order for employer HTTPS pages", () =>
     assert.deepEqual(choose(second), ["legacy", "reusable"]);
     assert.deepEqual(choose("http://careers.example.com"), []);
     assert.deepEqual(choose("https://user@careers.example.com"), []);
+
+    const company = portalLoginScope(new URL(port), "Example Company");
+    const otherCompany = portalLoginScope(new URL(port), "Another Company");
+    const otherHost = portalLoginScope(new URL(second), "Example Company");
+    const time = Date.now();
+    const ranked = (key, clock = time) =>
+      availablePortalLogins(
+        store,
+        key,
+        loginsForPortal(store.connections(), new URL(port)),
+        clock,
+      ).map(({ id }) => id);
+    rememberPortalLogin(store, company, reusable.id, "accepted", time);
+    assert.deepEqual(ranked(company), ["reusable", "legacy"]);
+    assert.deepEqual(ranked(otherCompany), ["legacy", "reusable"]);
+    assert.deepEqual(ranked(otherHost), ["legacy", "reusable"]);
+
+    rememberPortalLogin(store, company, reusable.id, "rejected", time);
+    assert.deepEqual(ranked(company), ["legacy"]);
+    assert.deepEqual(ranked(company, time + 31 * 60_000), [
+      "legacy",
+      "reusable",
+    ]);
+    store.run("DELETE FROM connections WHERE id=?", reusable.id);
+    assert.equal(store.rows("SELECT * FROM portal_login_history").length, 0);
   } finally {
     store.db.close();
   }
