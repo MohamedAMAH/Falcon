@@ -137,10 +137,21 @@ export const newApplication = (
   dismissed: false,
 });
 
+export function applicationVersion(
+  app: Pick<Application, "draftId" | "originalCvId">,
+) {
+  if (app.originalCvId) return `original-${app.originalCvId}`;
+  return app.draftId ? `draft-${app.draftId}` : null;
+}
+
+export function hasPreparedApplicationFiles(app: Application) {
+  return app.originalCvId ? app.preparedAnswers !== undefined : !!app.draftId;
+}
+
 export function queueApplication(
   store: Store,
   jobId: number,
-  selected?: number,
+  selected?: number | { originalCvId: string },
   autoSubmit = false,
 ) {
   const job = store.job(jobId);
@@ -162,21 +173,31 @@ export function queueApplication(
       existing.state,
     ) ||
       (existing.autoSubmit &&
-        existing.draftId &&
+        hasPreparedApplicationFiles(existing) &&
         ["entry-point", "needs-input"].includes(existing.state)))
   )
     throw new Error(
       "Review the existing application before starting another attempt.",
     );
   if (store.active("applying", jobId)) return;
-  const draft = selected === undefined ? null : store.draft(selected);
-  if (selected !== undefined && (!draft || draft.jobId !== jobId))
+  const originalCvId =
+    typeof selected === "object" ? selected.originalCvId : undefined;
+  if (
+    originalCvId &&
+    !store
+      .documents()
+      .some(({ id, kind }) => id === originalCvId && kind === "cv")
+  )
+    throw new Error("Choose an original CV in Profile and CV before applying.");
+  const draft = typeof selected === "number" ? store.draft(selected) : null;
+  if (typeof selected === "number" && (!draft || draft.jobId !== jobId))
     throw new Error("Choose a draft belonging to this job.");
-  let revision = store.activeTask("tailoring", jobId);
+  let revision = originalCvId ? null : store.activeTask("tailoring", jobId);
   store.atomic(() => {
     store.run("DELETE FROM kv WHERE key=?", `application-browser:${jobId}`);
     if (
       !draft &&
+      !originalCvId &&
       !revision &&
       !store.drafts().some((item) => item.jobId === jobId)
     ) {
@@ -185,7 +206,12 @@ export function queueApplication(
     }
     store.saveApplication({
       ...newApplication(jobId, route, revision ? null : (draft?.id ?? null)),
-      details: revision ? "Waiting for this job’s tailoring." : "",
+      ...(originalCvId && { originalCvId }),
+      details: originalCvId
+        ? "Preparing the application with your original CV."
+        : revision
+          ? "Waiting for this job’s tailoring."
+          : "",
       autoSubmit,
     });
     store.enqueue("applying", jobId, {
@@ -206,16 +232,25 @@ export async function prepareApplication(
   const job = store.job(task.jobId);
   const app = store.application(job.id);
   if (!app || app.state !== "queued") return;
-  if (store.active("tailoring", job.id))
+  if (!app.originalCvId && store.active("tailoring", job.id))
     return { wait: "Waiting for this job’s tailoring to finish." };
-  const draft = task.payload.tailoringTaskId
-    ? store.draftForTask(task.payload.tailoringTaskId)
-    : task.payload.draftId
-      ? store.draft(task.payload.draftId)
-      : store.drafts().find((item) => item.jobId === job.id);
+  const draft = app.originalCvId
+    ? null
+    : task.payload.tailoringTaskId
+      ? store.draftForTask(task.payload.tailoringTaskId)
+      : task.payload.draftId
+        ? store.draft(task.payload.draftId)
+        : store.drafts().find((item) => item.jobId === job.id);
   const block = (details: string) =>
     store.saveApplication({ ...app, state: "needs-input", details });
-  if (!draft || draft.status !== "ready")
+  const originalCv = app.originalCvId
+    ? store
+        .documents()
+        .find(({ id, kind }) => id === app.originalCvId && kind === "cv")
+    : undefined;
+  if (app.originalCvId && !originalCv)
+    return block("Falcon could not find the original CV for this application.");
+  if (!originalCv && (!draft || draft.status !== "ready"))
     return block(
       task.payload.tailoringTaskId
         ? "The requested tailoring did not produce a ready draft. Review the result and choose a version before continuing."
@@ -235,21 +270,36 @@ export async function prepareApplication(
   )
     return block("Another job already uses this application route.");
   const folder = join(root, "applications", folderName(job));
-  const version = join(folder, `draft-${draft.id}`);
+  const selection = { ...app, draftId: draft?.id ?? null };
+  const version = join(folder, applicationVersion(selection)!);
   await mkdir(version, { recursive: true });
-  const files = draft.files;
-  await Promise.all(
-    files.map((file) =>
-      copyFile(join(draft.folder, file), join(version, file)),
-    ),
-  );
+  if (originalCv) {
+    try {
+      await copyFile(
+        join(root, "originals", originalCv.id, originalCv.filename),
+        join(version, "cv.pdf"),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return block(
+        "Falcon could not find the original CV for this application.",
+      );
+    }
+  } else if (draft) {
+    await Promise.all(
+      draft.files.map((file) =>
+        copyFile(join(draft.folder, file), join(version, file)),
+      ),
+    );
+  }
   if (
+    draft &&
     /combined pdf|single pdf|ein(?:e[rm]?)? pdf|einer datei/i.test(
       job.description,
     )
   ) {
     const combined = await PDFDocument.create();
-    for (const file of files) {
+    for (const file of draft.files) {
       const pdf = await PDFDocument.load(await readFile(join(version, file)));
       for (const page of await combined.copyPages(pdf, pdf.getPageIndices()))
         combined.addPage(page);
@@ -277,7 +327,10 @@ export async function prepareApplication(
     savedAnswers,
   );
   const documents = store.documents();
-  const selectedAttachments = chooseAttachments(attachments, documents);
+  const selectedAttachments = chooseAttachments(
+    originalCv ? attachments.filter(({ kind }) => kind !== "cv") : attachments,
+    documents,
+  );
   const required = selectedAttachments.filter((item) => item.blocked);
   if (required.length)
     return block(
@@ -353,9 +406,8 @@ export async function prepareApplication(
     writeFile(join(folder, "application-entry.txt"), route),
   ]);
   store.saveApplication({
-    ...app,
+    ...selection,
     route,
-    draftId: draft.id,
     questions: missing,
     preparedAnswers: answers,
     state: missing.length ? "needs-input" : "entry-point",

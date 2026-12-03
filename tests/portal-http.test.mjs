@@ -567,27 +567,54 @@ test("new portals register once with the first saved login", async (t) => {
   }
 });
 
-test("applying carries a pinned draft through the form, resumes missing answers, and submits once", async (t) => {
-  for (const disconnected of [false, true]) {
-    await t.test(disconnected ? "lost confirmation" : "confirmed", async () => {
+test("applying carries the chosen CV through the form, resumes missing answers, and submits once", async (t) => {
+  for (const mode of ["confirmed", "lost confirmation", "original CV"]) {
+    await t.test(mode, async () => {
       const root = await mkdtemp(join(tmpdir(), "falcon-submit-"));
       const store = new Store(":memory:");
       const settings = { ...store.settings(), profile: sampleProfile() };
       store.set("settings", settings);
       const id = store.ingest(posting()).jobId;
-      const draftId = store.saveDraft(1, {
-        jobId: id,
-        createdAt: "",
-        profileUpdatedAt: "",
-        language: "en",
-        files: ["cv.pdf"],
-        folder: root,
-        status: "ready",
-        pages: 1,
-        notes: "",
-      }).id;
-      await writeFile(join(root, "cv.pdf"), "pinned CV");
-      queueApplication(store, id, draftId, true);
+      const disconnected = mode === "lost confirmation";
+      let cv = Buffer.from("pinned CV");
+      let originalCvId;
+      let draftId = null;
+      if (mode === "original CV") {
+        const pdf = await PDFDocument.create();
+        pdf.addPage();
+        cv = Buffer.from(await pdf.save());
+        const file = join(root, "uploaded.pdf");
+        await writeFile(file, cv);
+        const [original] = await importDocuments(store, root, [file], "cv");
+        originalCvId = original.id;
+        queueApplication(store, id, { originalCvId }, true);
+        assert.deepEqual(
+          store.queues().map(({ lane }) => lane),
+          ["applying"],
+        );
+        pdf.addPage();
+        await writeFile(file, await pdf.save());
+        const [replacement] = await importDocuments(store, root, [file], "cv");
+        store.set("settings", {
+          ...settings,
+          profile: { ...settings.profile, source: replacement.id },
+        });
+        store.enqueue("tailoring", id);
+      } else {
+        draftId = store.saveDraft(1, {
+          jobId: id,
+          createdAt: "",
+          profileUpdatedAt: "",
+          language: "en",
+          files: ["cv.pdf"],
+          folder: root,
+          status: "ready",
+          pages: 1,
+          notes: "",
+        }).id;
+        await writeFile(join(root, "cv.pdf"), cv);
+        queueApplication(store, id, draftId, true);
+      }
       const tab = { page: 42 };
       const answers = new Map();
       let opens = 0;
@@ -654,7 +681,7 @@ test("applying carries a pinned draft through the form, resumes missing answers,
         },
         async upload(_tab, ref, file) {
           assert.equal(ref, "cv");
-          assert.equal(await readFile(file, "utf8"), "pinned CV");
+          assert.deepEqual(await readFile(file), cv);
           uploads++;
           answers.set(ref, true);
         },
@@ -680,6 +707,7 @@ test("applying carries a pinned draft through the form, resumes missing answers,
       store.settle(first.id, "done");
       const pending = store.application(id);
       assert.equal(pending.state, "needs-input");
+      assert.equal(pending.originalCvId, originalCvId);
       assert.deepEqual(pending.questions, [
         { key: "portal:summary", label: "Why this role?" },
       ]);
@@ -722,6 +750,7 @@ test("applying carries a pinned draft through the form, resumes missing answers,
           ),
         );
         assert.equal(record.draftId, draftId);
+        assert.equal(record.originalCvId, originalCvId);
         assert.deepEqual(record.uploadedFiles, ["cv.pdf"]);
         assert.equal(record.actualAnswers["Why this role?"], "Relevant work");
       }

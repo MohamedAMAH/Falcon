@@ -507,10 +507,24 @@ function Reader({
   const { run, data } = useDash();
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const [startingOriginal, setStartingOriginal] = useState(false);
   const [showApplication, setShowApplication] = useState(
     section === "application",
   );
   const application = data.applications.find((item) => item.jobId === job.id);
+  const originalCv = data.documents.find(
+    ({ id, kind }) => kind === "cv" && id === data.settings.profile.source,
+  );
+  const canApplyWithOriginal =
+    !!originalCv &&
+    job.verdict !== "filtered" &&
+    (!application ||
+      (!application.autoSubmit &&
+        ["entry-point", "needs-input"].includes(application.state)) ||
+      (application.state === "needs-input" &&
+        application.originalCvId &&
+        application.originalCvId !== originalCv.id &&
+        !application.preparedAnswers));
   const related = data.applications.find(
     (item) =>
       item.jobId !== job.id &&
@@ -647,9 +661,33 @@ function Reader({
             </button>
           )}
         </header>
+        {canApplyWithOriginal && (
+          <div className="db-tailor">
+            <span>
+              <strong>Original CV</strong>
+              <small>{originalCv.filename}</small>
+            </span>
+            <button
+              type="button"
+              className="db-button"
+              disabled={startingOriginal}
+              onClick={async () => {
+                setStartingOriginal(true);
+                try {
+                  await run({ type: "apply-original", id: job.id });
+                } finally {
+                  setStartingOriginal(false);
+                }
+              }}
+            >
+              <Send size={15} /> Apply with original CV
+            </button>
+          </div>
+        )}
         {application && (
           <p className="db-stage-note">
             {applicationLabels[application.state]}
+            {application.originalCvId && " · Original CV"}
           </p>
         )}
         {(application || showApplication) && (

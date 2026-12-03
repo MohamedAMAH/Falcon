@@ -245,6 +245,7 @@ export interface Application {
   jobId: number;
   route: string;
   draftId: number | null;
+  originalCvId?: string;
   state: ApplicationStatus;
   details: string;
   reference: string | null;
@@ -437,6 +438,7 @@ export type Command =
   | { type: "tailor"; id: number; comments: string }
   | { type: "approve-draft"; id: number }
   | { type: "apply"; id: number; draftId?: number; reviewed?: true }
+  | { type: "apply-original"; id: number }
   | {
       type: "application-outcome";
       id: number;

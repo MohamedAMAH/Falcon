@@ -56,6 +56,7 @@ import {
   dateInBerlin,
   dueReminders,
   newApplication,
+  hasPreparedApplicationFiles,
   prepareApplication,
   queueApplication,
 } from "./applications.js";
@@ -588,6 +589,14 @@ async function run(command: Command) {
       queueApplication(store, command.id, command.draftId, !fixture);
       engine.tick();
       return;
+    case "apply-original": {
+      const { source } = store.settings().profile;
+      if (!source)
+        throw new Error("Choose an original CV in Profile and CV before applying.");
+      queueApplication(store, command.id, { originalCvId: source }, !fixture);
+      engine.tick();
+      return;
+    }
     case "application-outcome": {
       const item = store.application(command.id);
       if (
@@ -645,6 +654,7 @@ async function run(command: Command) {
             reference,
             route: existing.route,
             draftId: existing.draftId,
+            originalCvId: existing.originalCvId,
             recordedAt: now(),
             actualAnswers,
           },
@@ -668,7 +678,7 @@ async function run(command: Command) {
         !item ||
         item.state !== "needs-input" ||
         !item.questions?.length ||
-        !item.draftId
+        !hasPreparedApplicationFiles(item)
       )
         throw new Error("No application questions are waiting on this job.");
       const answers = { ...item.preparedAnswers };
@@ -877,13 +887,15 @@ async function run(command: Command) {
       if (!task) throw new Error("Only failed tasks can be retried.");
       if (task.lane === "applying") {
         const item = store.application(task.jobId);
-        if (item?.autoSubmit && item.draftId)
+        if (item?.autoSubmit && (item.draftId || item.originalCvId))
           resumeApplication(store, task.jobId);
         else
           queueApplication(
             store,
             task.jobId,
-            task.payload.draftId,
+            item?.originalCvId
+              ? { originalCvId: item.originalCvId }
+              : task.payload.draftId,
             item?.autoSubmit,
           );
       } else store.enqueue(task.lane, task.jobId, task.payload);

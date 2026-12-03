@@ -10,8 +10,10 @@ import type {
 } from "../shared/types.js";
 import {
   chooseAttachments,
+  applicationVersion,
   dateInBerlin,
   formAnswers,
+  hasPreparedApplicationFiles,
   matchApplicationAnswers,
   prepareApplication,
 } from "./applications.js";
@@ -178,12 +180,22 @@ async function attachment(
   root: string,
   version: string,
   label: string,
+  originalCv: boolean,
 ) {
+  const cvRequested = /resume|résumé|lebenslauf|\bcv\b/i.test(label);
   if (
     /single pdf|combined pdf|zusammengefasst|einer datei|complete application|vollständige bewerbung/i.test(
       label,
     )
   ) {
+    if (originalCv) {
+      return cvRequested &&
+        !/cover letter|anschreiben|certificat|zeugnis|complete application|vollständige bewerbung/i.test(
+          label,
+        )
+        ? fileAt(join(version, "cv.pdf"))
+        : null;
+    }
     const path = join(version, "application.pdf");
     if (!(await fileAt(path))) {
       const combined = await PDFDocument.create();
@@ -198,14 +210,15 @@ async function attachment(
     }
     return path;
   }
-  if (/resume|résumé|lebenslauf|\bcv\b/i.test(label))
-    return fileAt(join(version, "cv.pdf"));
+  if (cvRequested) return fileAt(join(version, "cv.pdf"));
   if (
     /cover letter|anschreiben|motivation letter|motivationsschreiben/i.test(
       label,
     )
-  )
-    return fileAt(join(version, "cover-letter.pdf"));
+  ) {
+    const coverLetter = await fileAt(join(version, "cover-letter.pdf"));
+    if (coverLetter || !originalCv) return coverLetter;
+  }
   const kind = documentKindFor(label);
   if (kind === "other") return null;
   const documents = store.documents();
@@ -444,19 +457,22 @@ export function resumeApplication(store: Store, id: number) {
   const item = store.application(id);
   if (
     !item?.autoSubmit ||
-    !item.draftId ||
+    (!item.draftId && !item.originalCvId) ||
     !["entry-point", "needs-input"].includes(item.state)
   )
     throw new Error("This application is not waiting to resume.");
   if (store.active("applying", id)) return;
+  const prepared = hasPreparedApplicationFiles(item);
   store.atomic(() => {
     store.saveApplication({
       ...item,
-      state: "entry-point",
+      state: prepared ? "entry-point" : "queued",
       questions: [],
-      details: "Continuing in BrowserOS Neo.",
+      details: prepared
+        ? "Continuing in BrowserOS Neo."
+        : "Preparing the application with your original CV.",
     });
-    store.enqueue("applying", id, { draftId: item.draftId! });
+    store.enqueue("applying", id, { draftId: item.draftId ?? undefined });
   });
 }
 
@@ -484,7 +500,11 @@ export async function runApplication(
     if (waiting && "wait" in waiting) return waiting;
   }
   const item = store.application(task.jobId);
-  if (item?.autoSubmit && item.state === "entry-point" && item.draftId)
+  if (
+    item?.autoSubmit &&
+    item.state === "entry-point" &&
+    hasPreparedApplicationFiles(item)
+  )
     return fillAndSubmit(
       store,
       root,
@@ -507,7 +527,7 @@ async function fillAndSubmit(
 ) {
   const job = store.job(item.jobId);
   const folder = join(root, "applications", folderName(job));
-  const version = join(folder, `draft-${item.draftId}`);
+  const version = join(folder, applicationVersion(item)!);
   const browserKey = `application-browser:${item.jobId}`;
   const route = new URL(item.route);
   const origin = route.origin;
@@ -864,7 +884,13 @@ async function fillAndSubmit(
       );
       if (upload?.ref) {
         attempted.add(fingerprintBefore + upload.questionKey);
-        const file = await attachment(store, root, version, upload.label);
+        const file = await attachment(
+          store,
+          root,
+          version,
+          upload.label,
+          !!item.originalCvId,
+        );
         if (file) {
           await browser.upload(tab, upload.ref, file);
           const updated = await browser.snapshot(tab);
@@ -1063,6 +1089,7 @@ async function fillAndSubmit(
                 reference,
                 route: snapshot.url,
                 draftId: item.draftId,
+                originalCvId: item.originalCvId,
                 actualAnswers: progress.answers,
                 uploadedFiles: progress.uploads,
               },
