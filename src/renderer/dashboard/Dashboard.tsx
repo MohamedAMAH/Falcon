@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -68,6 +69,58 @@ const nav = [
 const order = (screen: Screen) => nav.findIndex((item) => item.id === screen);
 const groups = [...new Set(nav.map((item) => item.group))];
 
+function useVisibleClock(interval: number | null) {
+  const [time, setTime] = useState(Date.now);
+  useEffect(() => {
+    if (interval === null) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const update = () => setTime(Date.now());
+    const resume = () => {
+      clearInterval(timer);
+      if (document.hidden) return;
+      update();
+      timer = setInterval(update, interval);
+    };
+    resume();
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [interval]);
+  return time;
+}
+
+function SearchCountdown({
+  at,
+  interval,
+}: {
+  at?: string | null;
+  interval?: number;
+}) {
+  const time = useVisibleClock(at ? 1000 : null);
+  if (!at) return interval === undefined ? "No search scheduled" : null;
+  const remaining = Date.parse(at) - time;
+  if (interval === undefined)
+    return remaining <= 0
+      ? "Next search due"
+      : `Next search in ${Math.ceil(remaining / 60_000)} min`;
+  if (interval <= 0) return null;
+  const waited = Math.min(1, Math.max(0, 1 - remaining / interval));
+  return (
+    <span
+      className="db-progress is-countdown"
+      role="progressbar"
+      aria-label="Time until the next search"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(waited * 100)}
+    >
+      <span style={{ width: `${waited * 100}%` }} />
+    </span>
+  );
+}
+
 export function Dashboard({
   data,
   run,
@@ -106,7 +159,8 @@ export function Dashboard({
     if (route) main.current?.focus({ preventScroll: true });
   }, [route]);
 
-  const view = useMemo(() => fromSnapshot(data), [data]);
+  const time = useVisibleClock(60_000);
+  const view = useMemo(() => fromSnapshot(data, time), [data, time]);
   const { jobs, sources, attention } = view;
   const latest = data.searches[0];
   const searching = latest?.finished === null;
@@ -120,29 +174,14 @@ export function Dashboard({
     latest?.results.filter(
       (result) => result.state !== "pending" && result.state !== "running",
     ).length ?? 0;
-  const next = data.nextSearchAt
-    ? Math.max(
-        0,
-        Math.ceil((Date.parse(data.nextSearchAt) - Date.now()) / 60_000),
-      )
-    : null;
   const interval = data.settings.preferences.intervalMinutes * 60_000;
-  const untilNext = data.nextSearchAt
-    ? Date.parse(data.nextSearchAt) - Date.now()
-    : null;
-  const waited =
-    untilNext === null || interval <= 0
-      ? null
-      : Math.min(1, Math.max(0, 1 - untilNext / interval));
-  const searchStatus = searching
-    ? `${completed} of ${latest.results.length} sources complete`
-    : data.paused.sorting
-      ? "Search paused"
-      : next === null
-        ? "No search scheduled"
-        : next === 0
-          ? "Next search due"
-          : `Next search in ${next} min`;
+  const searchStatus = searching ? (
+    `${completed} of ${latest.results.length} sources complete`
+  ) : data.paused.sorting ? (
+    "Search paused"
+  ) : (
+    <SearchCountdown at={data.nextSearchAt} />
+  );
   const search = () => void run({ type: "search" });
   const markSeen = () => {
     const through = jobs.reduce((last, job) => Math.max(last, job.id), 0);
@@ -274,18 +313,8 @@ export function Dashboard({
                 />
               </span>
             ) : (
-              waited !== null &&
               !data.paused.sorting && (
-                <span
-                  className="db-progress is-countdown"
-                  role="progressbar"
-                  aria-label="Time until the next search"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(waited * 100)}
-                >
-                  <span style={{ width: `${waited * 100}%` }} />
-                </span>
+                <SearchCountdown at={data.nextSearchAt} interval={interval} />
               )
             )}
             <button
