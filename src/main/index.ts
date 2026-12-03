@@ -250,6 +250,7 @@ async function maintain() {
           if (!secret)
             throw new GmailRequestError(
               "Falcon could not open the system’s secret store.",
+              "Gmail credentials could not be opened.",
             );
           await syncMailbox(
             store,
@@ -265,16 +266,13 @@ async function maintain() {
             if (
               store.markGmailReconnectNeeded(account, encrypted, error.message)
             )
-              store.event(
-                `Reconnect needed for ${account.label}. ${error.message}`,
-                true,
-              );
+              store.event(error.activityMessage, true);
             continue;
           }
           store.event(
             error instanceof GmailRequestError
-              ? `${account.label} could not be checked. ${error.message}`
-              : "A Gmail inbox could not be checked. Check Connections for the account.",
+              ? error.activityMessage
+              : "Gmail inbox check failed.",
             true,
           );
         }
@@ -439,12 +437,7 @@ async function run(command: Command) {
         throw new Error("Enable this source before retrying it.");
       void engine
         .search(command.type === "retry-source" ? command.id : undefined)
-        .catch((error) =>
-          store.event(
-            error instanceof Error ? error.message : "Search failed.",
-            true,
-          ),
-        );
+        .catch(() => store.event("Search failed. See Sources.", true));
       return;
     case "recheck":
       return engine.recheck();
@@ -614,7 +607,7 @@ async function run(command: Command) {
         lastMailAt: now(),
         dismissed: true,
       });
-      store.event(`${label} recorded for ${store.job(command.id).title}.`);
+      store.event(`Application outcome recorded as ${label.toLowerCase()}.`);
       return;
     }
     case "record-application": {
@@ -1021,7 +1014,7 @@ async function initialize() {
     tray.on("click", present);
     tray.on("double-click", present);
   } catch {
-    store.event("The desktop session does not provide a system tray.", true);
+    store.event("The system tray is unavailable.", true);
   }
   await window.loadFile(join(project, "dist", "renderer", "index.html"));
   engine.start();

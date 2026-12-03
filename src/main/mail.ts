@@ -30,8 +30,19 @@ const oauthToken = "https://oauth2.googleapis.com/token";
 const readonly = "https://www.googleapis.com/auth/gmail.readonly";
 const api = "https://gmail.googleapis.com/gmail/v1/users/me";
 
-export class GmailRequestError extends Error {}
-export class GmailReconnectError extends GmailRequestError {}
+export class GmailRequestError extends Error {
+  constructor(
+    message: string,
+    readonly activityMessage = "Gmail inbox check failed.",
+  ) {
+    super(message);
+  }
+}
+export class GmailReconnectError extends GmailRequestError {
+  constructor(message: string) {
+    super(message, "Reconnect Gmail in Connections.");
+  }
+}
 
 const rejectedClient =
   "Google rejected the OAuth client. Use the client ID and secret from the same Desktop app in Google Cloud.";
@@ -50,6 +61,7 @@ async function googleRequest(
   } catch {
     throw new GmailRequestError(
       "Falcon could not reach Google. Check your connection and try again.",
+      "Could not reach Gmail.",
     );
   }
 }
@@ -255,6 +267,7 @@ async function getGmail<T>(
       )
         throw new GmailRequestError(
           "Enable the Gmail API in the Google Cloud project that owns your OAuth client, then try again.",
+          "Enable the Gmail API in Google Cloud.",
         );
       if (
         reasons.includes("insufficientPermissions") ||
@@ -515,9 +528,7 @@ export async function matchMail(
       const match = await jevMailMatch(jev, message, plausible);
       if (match) return match;
     } catch {
-      store.event(
-        "Jev could not match an email. Falcon fell back to the inbox model.",
-      );
+      store.event("Inbox matching switched from Jev to AI.");
     }
   }
   const schema = {

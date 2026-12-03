@@ -169,9 +169,7 @@ export async function sortJob(
     try {
       reason = await jevSkip(jev, job, settings, preferences);
     } catch {
-      store.event(
-        "Jev could not check the posting. Falcon fell back to the sorting model.",
-      );
+      store.event("Sorting switched from Jev to AI.");
     }
     if (store.job(id).decision?.method === "user") return;
     if (reason) {

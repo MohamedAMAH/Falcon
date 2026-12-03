@@ -48,7 +48,7 @@ export class Engine {
       ) {
         void this.search().catch(() =>
           this.store.event(
-            "The scheduled search stopped. See Sources and try again.",
+            "Scheduled search failed. See Sources.",
             true,
           ),
         );
@@ -223,8 +223,9 @@ export class Engine {
       );
       current.finished = now();
       this.store.updateSearch(current);
+      const count = current.results.reduce((sum, source) => sum + source.count, 0);
       this.store.event(
-        `Search finished. ${current.results.reduce((sum, source) => sum + source.count, 0)} open source results.`,
+        `Search finished with ${count} ${count === 1 ? "result" : "results"}.`,
       );
     } finally {
       this.searchRunning = false;
@@ -237,7 +238,9 @@ export class Engine {
       .jobs()
       .filter((job) => job.decision?.method !== "user");
     for (const job of jobs) this.store.enqueue("sorting", job.id);
-    this.store.event(`Queued ${jobs.length} existing postings for review.`);
+    this.store.event(
+      `Queued ${jobs.length} ${jobs.length === 1 ? "posting" : "postings"} for sorting.`,
+    );
     this.tick();
   }
 
@@ -295,6 +298,7 @@ export class Engine {
         this.providerPause()
       ) {
         this.store.settle(task.id, "waiting", message, this.providerPause()!);
+        this.store.event("The subscription limit paused work.", true);
       } else {
         if (task.lane === "sorting") {
           const job = this.store.job(task.jobId);
@@ -310,8 +314,15 @@ export class Engine {
             });
         }
         this.store.settle(task.id, "failed", message);
+        this.store.event(
+          {
+            sorting: "The posting could not be sorted.",
+            tailoring: "The application draft could not be tailored.",
+            applying: "The application could not continue.",
+          }[task.lane],
+          true,
+        );
       }
-      this.store.event(message, true);
     } finally {
       this.running.set(task.lane, (this.running.get(task.lane) ?? 1) - 1);
       this.tick();
