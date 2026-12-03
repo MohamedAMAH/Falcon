@@ -7,6 +7,7 @@ import test from "node:test";
 import { PDFDocument } from "pdf-lib";
 import {
   exercisePortal,
+  newApplication,
   prepareApplication,
   queueApplication,
 } from "../dist/desktop/main/applications.js";
@@ -162,6 +163,98 @@ test("application preparation asks for required answers and keeps selected attac
       join(folder, `attachment-${store.documents()[0].id.slice(0, 8)}.pdf`),
     ),
   );
+});
+
+test("applying tries saved logins in order and pauses for verification", async (t) => {
+  for (const outcome of ["accepted", "verification", "rejected"]) {
+    await t.test(outcome, async (t) => {
+      const store = new Store(":memory:");
+      t.after(() => store.db.close());
+      const id = store.ingest(posting()).jobId;
+      const route = "https://careers.example.com/apply";
+      store.saveApplication({
+        ...newApplication(id, route, 1),
+        state: "entry-point",
+        autoSubmit: true,
+      });
+      store.enqueue("applying", id, { draftId: 1 });
+      const task = store.claim("applying");
+      const logins = ["first", "second", "third"].map((id) => ({
+        id,
+        identity: id + "@example.test",
+        password: "fixture-password-" + id,
+      }));
+      const attempts = [];
+      const values = new Map();
+      let step = "sign-in";
+      let text = "Sign in";
+      const loginFields = [
+        { key: "email", label: "Email", type: "email" },
+        { key: "password", label: "Password", type: "password" },
+      ].map((field) => ({
+        ...field,
+        form: 0,
+        autocomplete: "",
+        required: true,
+        filled: false,
+        invalid: false,
+        options: [],
+      }));
+      const browser = {
+        async open() {
+          return { page: 1 };
+        },
+        async snapshot() {
+          const fields = step === "sign-in" ? loginFields : [];
+          const refs = fields.map(({ key, label }) => ({
+            ref: key,
+            role: "textbox",
+            name: label,
+          }));
+          if (step === "sign-in")
+            refs.push({ ref: "sign-in", role: "button", name: "Sign in" });
+          return { url: route, text, fields, refs, formActions: [route] };
+        },
+        async fill(_tab, ref, value) {
+          values.set(ref, value);
+        },
+        async click(_tab, ref) {
+          assert.equal(ref, "sign-in");
+          const login = logins[attempts.length];
+          assert.equal(values.get("email"), login.identity);
+          assert.equal(values.get("password"), login.password);
+          attempts.push(login.id);
+          if (login.id === "first" || outcome === "rejected") {
+            text = "Invalid credentials for attempt " + attempts.length;
+          } else {
+            step = outcome;
+            text =
+              outcome === "verification" ? "Verification code" : "Application";
+          }
+        },
+      };
+      await runApplication(store, tmpdir(), task, store.settings(), {
+        browser: async () => browser,
+        logins: () => logins,
+      });
+      assert.deepEqual(
+        attempts,
+        outcome === "rejected"
+          ? ["first", "second", "third"]
+          : ["first", "second"],
+      );
+      const application = store.application(id);
+      assert.equal(application.state, "needs-input");
+      assert.match(
+        application.details,
+        {
+          accepted: /another application step/,
+          verification: /verification/,
+          rejected: /rejected your saved logins/,
+        }[outcome],
+      );
+    });
+  }
 });
 
 test("applying carries a pinned draft through the form, resumes missing answers, and submits once", async (t) => {

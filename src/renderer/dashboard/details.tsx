@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import type { Application, Draft, Job } from "../../shared/types";
-import { Dropdown } from "../dropdown";
 import {
   date,
   ErrorMessage,
@@ -193,9 +192,6 @@ export function ApplicationDetails({
           </button>
         )}
       </div>
-      {item?.state === "needs-input" && item.loginOrigin && !running && (
-        <PortalLogin jobId={job.id} origin={item.loginOrigin} />
-      )}
       {item?.state === "needs-input" && !!item?.questions?.length && (
         <form
           className="stack"
@@ -315,65 +311,5 @@ export function ApplicationDetails({
         </SaveActions>
       )}
     </div>
-  );
-}
-
-function PortalLogin({ jobId, origin }: { jobId: number; origin: string }) {
-  const { data, go, run } = useDash();
-  const [selected, setSelected] = useState("");
-  const [busy, setBusy] = useState(false);
-  const options = data.connections
-    .filter((login) => login.kind === "site" && login.identity)
-    .map(({ id, label, identity }) => ({
-      value: id,
-      label: label === identity ? label : `${label} · ${identity}`,
-    }));
-  const login = options.find((option) => option.value === selected);
-  if (!options.length)
-    return (
-      <button type="button" onClick={() => go("connections", "sites")}>
-        Add a saved login
-      </button>
-    );
-  return (
-    <form
-      className="stack"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (!login || busy) return;
-        setBusy(true);
-        try {
-          await run({
-            type: "use-portal-login",
-            id: jobId,
-            connectionId: login.value,
-          });
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <Field
-        label={`Saved login for ${new URL(origin).host}`}
-        note="Falcon remembers this choice for future applications on this portal."
-      >
-        <Dropdown
-          value={login?.value ?? ""}
-          options={options}
-          placeholder="Choose a saved login"
-          onChange={setSelected}
-        />
-      </Field>
-      <SaveActions>
-        <SaveButton
-          type="submit"
-          className="primary"
-          disabled={!login || busy}
-          saving={busy}
-        >
-          Use login and continue
-        </SaveButton>
-      </SaveActions>
-    </form>
   );
 }

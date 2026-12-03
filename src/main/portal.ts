@@ -1,5 +1,6 @@
 import { access, copyFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { PDFDocument } from "pdf-lib";
 import { documentKindFor } from "../shared/documents.js";
 import type {
@@ -22,7 +23,6 @@ import {
   type PortalSnapshot,
   type PortalTab,
 } from "./portal-browser.js";
-import { linkPortalLogin } from "./portal-logins.js";
 import { folderName, now, type Store } from "./store.js";
 import type { SessionRunner } from "./subscription.js";
 import type { Transport } from "./sources.js";
@@ -32,9 +32,10 @@ type Checkpoint = {
   answers: Record<string, string>;
   uploads: string[];
   started?: boolean;
-  loginAttempted?: boolean;
+  attemptedLogins?: string[];
+  loginStatus?: "pending" | "signed-in";
 };
-type SiteLogin = { identity: string; password: string };
+type SiteLogin = { id: string; identity: string; password: string };
 
 const uncertain =
   "Falcon could not verify the submission. Check the employer portal or wait for a receipt before trying again.";
@@ -42,6 +43,10 @@ const confirmation =
   /thank you for (?:applying|submitting your application)|(?:we(?: have|'ve) received|we received|successfully submitted) your application|your application (?:has been |was )?(?:successfully )?(?:submitted|received)|application (?:submitted|received) successfully|vielen dank für (?:ihre|deine) bewerbung|bewerbung (?:wurde )?erfolgreich (?:eingereicht|übermittelt|gesendet)|bewerbung ist (?:bei uns )?eingegangen/i;
 const blocked =
   /\b(?:one[- ]time (?:code|password)|verification code|verify (?:that )?you are human|security code|bestätigungscode|sicherheitscode)\b/i;
+const loginBlocked =
+  /(?:complete|solve) (?:the )?(?:re)?captcha|captcha required|too many (?:login |sign[- ]in )?attempts|account (?:is )?locked|zu viele (?:anmelde)?versuche|konto (?:ist )?gesperrt/i;
+const loginRejected =
+  /(?:incorrect|invalid|wrong) (?:login|credentials|username|e-?mail|password)|(?:username|e-?mail|password|credentials) (?:is |are )?(?:incorrect|invalid|wrong)|account (?:was )?not found|(?:falsch|ungültig)(?:e[rns]?)? (?:anmeldedaten|benutzername|e-mail|passwort)|(?:anmeldedaten|benutzername|e-mail|passwort)[^.\n]{0,40}(?:falsch|ungültig)/i;
 const submit =
   /^(?:(?:submit|send) (?:(?:my|your|the|this) )?application|(?:meine |ihre |deine )?bewerbung (?:abschicken|absenden|einreichen|senden)|absenden|absenden der bewerbung)$/i;
 const next =
@@ -243,29 +248,44 @@ async function signIn(
   tab: PortalTab,
   snapshot: PortalSnapshot,
   login: SiteLogin,
+  recordAttempt: () => void,
 ) {
   const initial = credentialForm(snapshot);
-  if (!initial) return null;
+  if (!initial) return snapshot;
   const origin = new URL(snapshot.url).origin;
-  const samePortal = (page: PortalSnapshot) =>
-    new URL(page.url).origin === origin &&
-    page.formActions.every((action) => new URL(action).origin === origin);
+  const formAtPortal = (page: PortalSnapshot) => {
+    const url = new URL(page.url);
+    return url.origin === origin &&
+      !url.username &&
+      !url.password &&
+      !page.partial &&
+      !blocked.test(page.text) &&
+      !loginBlocked.test(page.text) &&
+      page.formActions.every((action) => new URL(action).origin === origin)
+      ? credentialForm(page)
+      : null;
+  };
   await browser.fill(tab, initial.identity, login.identity, false);
   const next = await browser.snapshot(tab);
-  const form = samePortal(next) && credentialForm(next);
+  const form = formAtPortal(next);
   if (!form) return next;
   await browser.fill(tab, form.password, login.password, false);
   const filled = await browser.snapshot(tab);
-  const ready = samePortal(filled) && credentialForm(filled);
-  if (ready) await browser.click(tab, ready.action);
-  return browser.snapshot(tab);
+  const ready = formAtPortal(filled);
+  if (!ready) return filled;
+  recordAttempt();
+  await browser.click(tab, ready.action);
+  let result = await browser.snapshot(tab);
+  for (let check = 0; check < 5; check++) {
+    if (!formAtPortal(result)) break;
+    if (loginRejected.test(result.text) && result.text !== filled.text) break;
+    await delay(500);
+    result = await browser.snapshot(tab);
+  }
+  return result;
 }
 
-export function resumeApplication(
-  store: Store,
-  id: number,
-  connectionId?: string,
-) {
+export function resumeApplication(store: Store, id: number) {
   const item = store.application(id);
   if (
     !item?.autoSubmit ||
@@ -275,12 +295,10 @@ export function resumeApplication(
     throw new Error("This application is not waiting to resume.");
   if (store.active("applying", id)) return;
   store.atomic(() => {
-    if (connectionId !== undefined) linkPortalLogin(store, item, connectionId);
     store.saveApplication({
       ...item,
       state: "entry-point",
       questions: [],
-      loginOrigin: undefined,
       details: "Continuing in BrowserOS Neo.",
     });
     store.enqueue("applying", id, { draftId: item.draftId! });
@@ -296,7 +314,7 @@ export async function runApplication(
     transport?: Transport;
     runner?: SessionRunner;
     browser?: (resume?: PortalTab) => Promise<ApplicationBrowser>;
-    login?: (url: URL) => SiteLogin | null;
+    logins?: (url: URL) => SiteLogin[];
   } = {},
 ) {
   if (store.application(task.jobId)?.state === "queued") {
@@ -319,7 +337,7 @@ export async function runApplication(
       settings,
       options.browser ?? neoApplicationBrowser,
       options.runner,
-      options.login,
+      options.logins,
     );
 }
 
@@ -330,7 +348,7 @@ async function fillAndSubmit(
   settings: Settings,
   open: (resume?: PortalTab) => Promise<ApplicationBrowser>,
   runner?: SessionRunner,
-  savedLogin?: (url: URL) => SiteLogin | null,
+  savedLogins?: (url: URL) => SiteLogin[],
 ) {
   const job = store.job(item.jobId);
   const folder = join(root, "applications", folderName(job));
@@ -366,11 +384,7 @@ async function fillAndSubmit(
     knownAnswer(field, prepared, contact) ||
     applicantAnswer(field.label, facts);
   const current = () => store.application(item.jobId);
-  const pause = (
-    details: string,
-    questions: ApplicationQuestion[] = [],
-    loginOrigin?: string,
-  ) => {
+  const pause = (details: string, questions: ApplicationQuestion[] = []) => {
     const application = current();
     if (application?.state === "entry-point")
       store.saveApplication({
@@ -378,7 +392,6 @@ async function fillAndSubmit(
         state: "needs-input",
         details,
         questions,
-        loginOrigin,
         preparedAnswers: prepared,
       });
   };
@@ -417,27 +430,49 @@ async function fillAndSubmit(
         return;
       }
       if (snapshot.fields.some((field) => field.type === "password")) {
+        const url = new URL(snapshot.url);
+        if (loginBlocked.test(snapshot.text)) {
+          pause(
+            "Complete the portal’s sign-in or verification in BrowserOS Neo, then resume.",
+          );
+          return;
+        }
+        if (
+          progress.loginStatus === "pending" &&
+          !loginRejected.test(snapshot.text)
+        ) {
+          pause(
+            "Falcon could not confirm the sign-in. Check the portal in BrowserOS Neo, then resume.",
+          );
+          return;
+        }
         const login =
-          !progress.loginAttempted && savedLogin?.(new URL(snapshot.url));
+          progress.loginStatus !== "signed-in" &&
+          url.protocol === "https:" &&
+          !url.username &&
+          !url.password &&
+          credentialForm(snapshot) &&
+          savedLogins?.(url).find(
+            ({ id }) => !progress.attemptedLogins?.includes(id),
+          );
         if (login) {
-          progress.loginAttempted = true;
-          store.set(browserKey, progress);
-          const signedIn = await signIn(browser, tab, snapshot, login);
-          if (signedIn) {
-            snapshot = signedIn;
-            continue;
-          }
+          snapshot = await signIn(browser, tab, snapshot, login, () => {
+            (progress.attemptedLogins ??= []).push(login.id);
+            progress.loginStatus = "pending";
+            store.set(browserKey, progress);
+          });
+          continue;
         }
         pause(
-          "Sign in to the employer’s portal in BrowserOS Neo, then resume.",
-          [],
-          !progress.loginAttempted &&
-            origin.startsWith("https://") &&
-            credentialForm(snapshot)
-            ? origin
-            : undefined,
+          progress.attemptedLogins?.length && loginRejected.test(snapshot.text)
+            ? "The portal rejected your saved logins. Sign in in BrowserOS Neo or add another login in Connections and resume."
+            : "Sign in to the employer’s portal in BrowserOS Neo, then resume.",
         );
         return;
+      }
+      if (progress.loginStatus === "pending") {
+        progress.loginStatus = "signed-in";
+        store.set(browserKey, progress);
       }
       const fingerprintBefore = fingerprint(snapshot);
       const fields = controls(snapshot);

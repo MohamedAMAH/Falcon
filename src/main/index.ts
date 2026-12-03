@@ -38,7 +38,7 @@ import { Engine } from "./engine.js";
 import { codexQuota, detectProvider } from "./subscription.js";
 import { detectBrowser, openApplicationInNeo } from "./browser.js";
 import { resumeApplication, runApplication } from "./portal.js";
-import { loginForPortal } from "./portal-logins.js";
+import { loginsForPortal } from "./portal-logins.js";
 import {
   extractResume,
   importDocuments,
@@ -157,11 +157,13 @@ function setupSecretKey(kind: SetupSecretKind) {
   return `setup-secret:${kind}`;
 }
 
-function careerSiteLogin(url: URL) {
-  const login = loginForPortal(store.connections(), url);
-  if (!login?.identity) return null;
-  const password = decrypt(login.id);
-  return password ? { identity: login.identity, password } : null;
+function careerSiteLogins(url: URL) {
+  return loginsForPortal(store.connections(), url).flatMap(
+    ({ id, identity }) => {
+      const password = decrypt(id);
+      return password ? [{ id, identity, password }] : [];
+    },
+  );
 }
 function connect(
   kind: Connection["kind"],
@@ -711,11 +713,6 @@ async function run(command: Command) {
       engine.tick();
       return;
     }
-    case "use-portal-login": {
-      resumeApplication(store, command.id, command.connectionId);
-      engine.tick();
-      return;
-    }
     case "application-uncertain": {
       const item = store.application(command.id);
       if (item?.state !== "entry-point" || item.autoSubmit)
@@ -804,7 +801,6 @@ async function run(command: Command) {
           kind: "site",
           label: command.label.trim() || identity,
           identity,
-          portalOrigins: [],
         },
         safeStorage.encryptString(command.secret),
       );
@@ -926,7 +922,7 @@ async function initialize() {
               fixture.runner,
             )
           : runApplication(store, root, task, store.settings(), {
-              login: careerSiteLogin,
+              logins: careerSiteLogins,
             }),
     },
     {

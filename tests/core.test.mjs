@@ -12,8 +12,7 @@ import {
   fields,
   occupationSearchTerms,
 } from "../dist/desktop/shared/occupations.js";
-import { resumeApplication } from "../dist/desktop/main/portal.js";
-import { loginForPortal } from "../dist/desktop/main/portal-logins.js";
+import { loginsForPortal } from "../dist/desktop/main/portal-logins.js";
 import {
   collectSource,
   inspectHtml,
@@ -1993,7 +1992,7 @@ test("queue settings preserve legacy limits and schedule each lane independently
   }
 });
 
-test("a reusable login is used only for portals selected by the user", () => {
+test("saved portal logins are returned in order for employer HTTPS pages", () => {
   const store = new Store(":memory:");
   try {
     const port = "https://careers.example.com";
@@ -2012,50 +2011,17 @@ test("a reusable login is used only for portals selected by the user", () => {
       portalOrigins: [],
     };
     store.saveConnection(legacy, Buffer.from("fixture"));
+    store.saveConnection(
+      { id: "gmail", label: "Mail account", kind: "gmail" },
+      Buffer.from("fixture"),
+    );
     store.saveConnection(reusable, Buffer.from("fixture"));
     const choose = (url) =>
-      loginForPortal(store.connections(), new URL(url))?.id;
-    assert.equal(choose(port), "legacy");
-    assert.equal(choose(second), undefined);
-
-    function waiting(origin, loginOrigin = origin) {
-      const route = origin + "/apply";
-      const job = seed(store, {
-        externalId: origin,
-        title: origin,
-        route,
-        url: route,
-      });
-      store.saveApplication({
-        ...newApplication(job, route, 1),
-        state: "needs-input",
-        autoSubmit: true,
-        loginOrigin,
-      });
-      return job;
-    }
-    const job = waiting(port);
-    resumeApplication(store, job, reusable.id);
-    assert.equal(store.application(job).state, "entry-point");
-    assert.equal(store.application(job).loginOrigin, undefined);
-    assert.ok(store.active("applying", job));
-    assert.equal(choose(port), "reusable");
-    assert.equal(choose(second), undefined);
-    resumeApplication(store, waiting(second), reusable.id);
-    assert.equal(choose(second), "reusable");
-    assert.equal(choose(port), "reusable");
-    assert.equal(choose("https://example.net"), undefined);
-    assert.equal(choose("http://careers.example.com"), undefined);
-    assert.throws(
-      () =>
-        resumeApplication(
-          store,
-          waiting("https://example.net", port),
-          reusable.id,
-        ),
-      /no longer waiting for a portal login/,
-    );
-    assert.equal(choose("https://example.net"), undefined);
+      loginsForPortal(store.connections(), new URL(url)).map(({ id }) => id);
+    assert.deepEqual(choose(port), ["legacy", "reusable"]);
+    assert.deepEqual(choose(second), ["legacy", "reusable"]);
+    assert.deepEqual(choose("http://careers.example.com"), []);
+    assert.deepEqual(choose("https://user@careers.example.com"), []);
   } finally {
     store.db.close();
   }
