@@ -371,9 +371,11 @@ export interface Connection {
 }
 
 export interface Snapshot {
+  revision: number;
+  jobsVersion: number;
   settings: Settings;
   setupDrafts?: SetupDrafts;
-  jobs: Job[];
+  jobs: JobSummary[];
   drafts: Draft[];
   applications: Application[];
   queues: QueueItem[];
@@ -396,6 +398,10 @@ export interface Snapshot {
   nextSearchAt?: string | null;
   launchAtLogin?: boolean;
 }
+
+export type SnapshotUpdate = Omit<Snapshot, "jobs"> & {
+  jobs?: JobSummary[];
+};
 
 export type Command =
   | { type: "settings"; patch: Partial<Settings> }
@@ -478,6 +484,9 @@ export type Command =
 
 export interface DesktopApi {
   snapshot(): Promise<Snapshot>;
+  snapshotUpdate(jobsVersion: number): Promise<SnapshotUpdate>;
+  onSnapshotChanged(listener: (revision: number) => void): () => void;
+  jobText(id: number): Promise<JobText>;
   run(command: Command): Promise<void | boolean>;
   setupSecret(kind: SetupSecretKind): Promise<string>;
   /** A saved Apify token or Jev key, read only when the person asks to see it. */

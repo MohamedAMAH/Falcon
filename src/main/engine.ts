@@ -5,6 +5,7 @@ import type {
   QueueItem,
   SearchRun,
   Snapshot,
+  SnapshotUpdate,
 } from "../shared/types.js";
 import { lanes, now, type Store } from "./store.js";
 import { ModelFailure, type SessionRunner } from "./subscription.js";
@@ -347,11 +348,21 @@ export class Engine {
     }
   }
 
-  snapshot(reminders: number[]): Snapshot {
+  snapshot(reminders: number[]): Snapshot;
+  snapshot(
+    reminders: number[],
+    jobsVersion: number | undefined,
+  ): SnapshotUpdate;
+  snapshot(reminders: number[], jobsVersion?: number): SnapshotUpdate {
     const searches = this.store.searches();
     return {
+      revision: this.store.revision,
+      jobsVersion: this.store.jobsVersion,
       settings: this.store.settings(),
-      jobs: this.store.jobs(),
+      ...(jobsVersion !== this.store.jobsVersion && {
+        jobs: this.store.jobSummaries(),
+        jobSources: this.store.jobSources(),
+      }),
       drafts: this.store.drafts(),
       applications: this.store.applications(),
       queues: this.store.queues(),
@@ -363,11 +374,10 @@ export class Engine {
       browser: this.store.get<Snapshot["browser"]>("browser", null),
       quota: this.store.get("quota", null),
       activity: this.store.activity(),
-      sessions: this.store.sessions(),
+      sessions: this.store.sessions(250),
       searches,
       reminders,
       jobsSeenThrough: this.store.get("jobs-seen-through", 0),
-      jobSources: this.store.jobSources(),
       weeklyApplicationGoal: this.store.get("weekly-application-goal", 10),
       nextSearchAt: this.nextSearchAt(searches[0]),
     };

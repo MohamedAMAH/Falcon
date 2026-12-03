@@ -2057,6 +2057,68 @@ test("saved portal logins are returned in order for employer HTTPS pages", () =>
   }
 });
 
+test("dashboard snapshots omit posting text and reuse unchanged job lists", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const engine = new Engine(store, {}, { paid: false, credential: () => null });
+  const revisions = [];
+  const unsubscribe = store.onChange((revision) => revisions.push(revision));
+  const post = posting({
+    description: "Original posting",
+    sourceText: "<p>Original posting</p>",
+  });
+  let id;
+  store.atomic(() => {
+    id = store.ingest(post).jobId;
+    store.set("jobs-seen-through", id);
+    assert.deepEqual(revisions, []);
+  });
+  assert.deepEqual(revisions, [store.revision]);
+  const first = engine.snapshot([]);
+  assert.equal(first.jobs[0].id, id);
+  assert.equal("description" in first.jobs[0], false);
+  assert.equal("sourceText" in first.jobs[0], false);
+  assert.equal(store.job(id).sourceText, post.sourceText);
+
+  const session = {
+    task: "Sort posting",
+    provider: "codex",
+    jobId: id,
+    model: null,
+    attempt: 1,
+    sessionId: null,
+    usage: { input: null, cached: null, output: null },
+    at: "2026-12-03T00:00:00Z",
+    outcome: "Accepted",
+  };
+  store.atomic(() => {
+    for (let index = 0; index <= 250; index++) store.addSession(session);
+  });
+  const update = engine.snapshot([], first.jobsVersion);
+  assert.equal(update.jobs, undefined);
+  assert.equal(update.jobSources, undefined);
+  assert.equal(update.sessions.length, 250);
+  assert.equal(store.sessions().length, 251);
+
+  store.ingest({ ...post, sourceText: "<p>Refreshed posting</p>" });
+  const changed = engine.snapshot([], first.jobsVersion);
+  assert.equal(changed.jobs[0].textVersion, first.jobs[0].textVersion + 1);
+  assert.equal(changed.jobs[0].id, id);
+
+  const beforeRollback = store.revision;
+  assert.throws(
+    () =>
+      store.atomic(() => {
+        store.set("jobs-seen-through", 0);
+        throw new Error("Rollback");
+      }),
+    /Rollback/,
+  );
+  assert.equal(store.revision, beforeRollback);
+  assert.equal(revisions.at(-1), beforeRollback);
+  unsubscribe();
+});
+
 test("search schedules from collection completion and saves the criteria for each run", async () => {
   const store = new Store(":memory:");
   const settings = store.settings();

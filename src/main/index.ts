@@ -950,18 +950,25 @@ async function initialize() {
       return window.isMaximized();
     },
   );
-  ipcMain.handle("falcon:snapshot", (event) => {
+  ipcMain.handle("falcon:snapshot", (event, jobsVersion?: number) => {
     requireMainFrame(event);
+    const snapshot = engine.snapshot([], jobsVersion);
     return {
-      ...engine.snapshot(
-        dueReminders(store.applications()).map((item) => item.jobId),
-      ),
+      ...snapshot,
+      reminders: dueReminders(snapshot.applications).map((item) => item.jobId),
       ...attachmentDrafts.snapshot(),
       setupDrafts: store.setupDrafts(),
       ...(process.platform === "win32" && app.isPackaged
         ? { launchAtLogin: app.getLoginItemSettings().openAtLogin }
         : {}),
     };
+  });
+  ipcMain.handle("falcon:job-text", (event, id: number) => {
+    requireMainFrame(event);
+    if (!Number.isSafeInteger(id) || id < 1)
+      throw new Error("Choose a job to read.");
+    const { description, sourceText } = store.job(id);
+    return { description, sourceText };
   });
   ipcMain.handle("falcon:run", (event, command: Command) => {
     requireMainFrame(event);
@@ -1018,6 +1025,27 @@ async function initialize() {
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
+  const desktop = window;
+  let snapshotNotice: ReturnType<typeof setTimeout> | undefined;
+  const isShowing = () =>
+    !desktop.isDestroyed() && desktop.isVisible() && !desktop.isMinimized();
+  const sendSnapshotNotice = () => {
+    if (isShowing())
+      desktop.webContents.send("falcon:snapshot-changed", store.revision);
+  };
+  const unsubscribe = store.onChange(() => {
+    if (snapshotNotice || !isShowing()) return;
+    snapshotNotice = setTimeout(() => {
+      snapshotNotice = undefined;
+      sendSnapshotNotice();
+    }, 750);
+  });
+  desktop.on("show", sendSnapshotNotice);
+  desktop.on("restore", sendSnapshotNotice);
+  desktop.once("closed", () => {
+    clearTimeout(snapshotNotice);
+    unsubscribe();
+  });
   window.on("close", (event) => {
     if (!quitting && tray) {
       event.preventDefault();

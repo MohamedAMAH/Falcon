@@ -35,6 +35,8 @@ stylesheet(setupCss, "all");
 function App() {
   const [data, setData] = useState<Snapshot | null>(null);
   const [error, setError] = useState("");
+  const current = useRef<Snapshot | null>(null);
+  const flushChanges = useRef<(() => void) | null>(null);
   const main = useRef<HTMLElement>(null);
   const movingStep = useRef(false);
   const connectionSetup = data !== null && data.settings.step < 3;
@@ -42,9 +44,24 @@ function App() {
   useLayoutEffect(() => {
     workspaceStyles.media = onboarding ? "not all" : "all";
   }, [onboarding]);
-  const refresh = useCallback(async () => {
-    setData(await window.falcon.snapshot());
+  const readSnapshot = useCallback(async (): Promise<Snapshot> => {
+    const previous = current.current;
+    if (!previous) return window.falcon.snapshot();
+    const update = await window.falcon.snapshotUpdate(previous.jobsVersion);
+    return {
+      ...update,
+      jobs: update.jobs ?? previous.jobs,
+      jobSources: update.jobs ? update.jobSources : previous.jobSources,
+    };
   }, []);
+  const applySnapshot = useCallback((snapshot: Snapshot) => {
+    if (current.current && current.current.revision > snapshot.revision) return;
+    current.current = snapshot;
+    setData(snapshot);
+  }, []);
+  const refresh = useCallback(async () => {
+    applySnapshot(await readSnapshot());
+  }, [applySnapshot, readSnapshot]);
   useEffect(() => {
     if (!window.falcon) {
       setError("Launch Falcon through the desktop app.");
@@ -52,25 +69,47 @@ function App() {
     }
     let active = true;
     let inFlight = false;
+    let notifiedRevision = -1;
     async function tick() {
-      if (inFlight || movingStep.current) return;
+      if (!active || inFlight || movingStep.current) return;
+      if (
+        current.current &&
+        (document.hidden || current.current.revision >= notifiedRevision)
+      )
+        return;
+      const requestedRevision = notifiedRevision;
       inFlight = true;
       try {
-        const snapshot = await window.falcon.snapshot();
-        if (active && !movingStep.current) setData(snapshot);
+        const snapshot = await readSnapshot();
+        if (
+          active &&
+          !movingStep.current &&
+          (!current.current ||
+            (!document.hidden && snapshot.revision > current.current.revision))
+        )
+          applySnapshot(snapshot);
       } catch {
         if (active) setError("Falcon could not load its local workspace.");
       } finally {
         inFlight = false;
+        if (notifiedRevision > requestedRevision) void tick();
       }
     }
+    const resume = () => void tick();
+    flushChanges.current = resume;
+    const unsubscribe = window.falcon.onSnapshotChanged((revision) => {
+      notifiedRevision = Math.max(notifiedRevision, revision);
+      resume();
+    });
+    document.addEventListener("visibilitychange", resume);
     void tick();
-    const timer = setInterval(() => void tick(), 1400);
     return () => {
       active = false;
-      clearInterval(timer);
+      unsubscribe();
+      document.removeEventListener("visibilitychange", resume);
+      flushChanges.current = null;
     };
-  }, []);
+  }, [applySnapshot, readSnapshot]);
   const run = useCallback(
     async (command: Command, direction?: Slide) => {
       if (direction && movingStep.current) return false;
@@ -79,9 +118,9 @@ function App() {
       try {
         if ((await window.falcon.run(command)) === false) return false;
         if (direction) {
-          const snapshot = await window.falcon.snapshot();
+          const snapshot = await readSnapshot();
           await animateNavigation(() => {
-            setData(snapshot);
+            applySnapshot(snapshot);
             main.current?.scrollTo(0, 0);
             window.scrollTo(0, 0);
           }, direction);
@@ -104,10 +143,13 @@ function App() {
         );
         return false;
       } finally {
-        if (direction) movingStep.current = false;
+        if (direction) {
+          movingStep.current = false;
+          flushChanges.current?.();
+        }
       }
     },
-    [refresh],
+    [applySnapshot, readSnapshot, refresh],
   );
   if (!data)
     return (

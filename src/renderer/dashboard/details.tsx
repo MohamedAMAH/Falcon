@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import type { Application, Draft, Job } from "../../shared/types";
+import type { Application, Draft, JobSummary } from "../../shared/types";
 import {
   date,
   ErrorMessage,
@@ -111,7 +111,7 @@ export function ApplicationDetails({
   job,
   data,
   run,
-}: ScreenProps & { item?: Application; job: Job }) {
+}: ScreenProps & { item?: Application; job: JobSummary }) {
   const [record, setRecord] = useState(false);
   const [submitted, setSubmitted] = useState(
     new Intl.DateTimeFormat("sv-SE", {

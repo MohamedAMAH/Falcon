@@ -7,7 +7,12 @@ import {
 } from "../../shared/places";
 import { opportunityLabel } from "../../shared/opportunities";
 import { gmailActivity } from "../../shared/gmail-activity";
-import type { Application, Job, QueueItem, Snapshot } from "../../shared/types";
+import type {
+  Application,
+  JobSummary,
+  QueueItem,
+  Snapshot,
+} from "../../shared/types";
 import { stamp } from "../ui";
 import type { ActivityItem, Attention, DashboardJob, Source } from "./data";
 
@@ -66,7 +71,10 @@ const hoursSince = (value: string, now: number) =>
 const cleanLocation = (value: string) =>
   foldPlace(value).split(/[,()]/)[0].trim();
 
-function matchingPlace(job: Job, choices: ReturnType<typeof preparePlaces>) {
+function matchingPlace(
+  job: JobSummary,
+  choices: ReturnType<typeof preparePlaces>,
+) {
   const names = job.places.map(cleanLocation);
   const mode = job.mode;
   const rank = choices.findIndex(

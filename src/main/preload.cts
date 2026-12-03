@@ -3,6 +3,16 @@ import type { DesktopApi } from "../shared/types.js";
 
 const bridge: DesktopApi = {
   snapshot: () => ipcRenderer.invoke("falcon:snapshot"),
+  snapshotUpdate: (jobsVersion) =>
+    ipcRenderer.invoke("falcon:snapshot", jobsVersion),
+  onSnapshotChanged: (listener) => {
+    const changed = (_event: unknown, revision: number) => listener(revision);
+    ipcRenderer.on("falcon:snapshot-changed", changed);
+    return () => {
+      ipcRenderer.removeListener("falcon:snapshot-changed", changed);
+    };
+  },
+  jobText: (id) => ipcRenderer.invoke("falcon:job-text", id),
   run: (command) => ipcRenderer.invoke("falcon:run", command),
   setupSecret: (kind) => ipcRenderer.invoke("falcon:setup-secret", kind),
   connectionSecret: (id) => ipcRenderer.invoke("falcon:connection-secret", id),

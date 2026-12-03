@@ -22,7 +22,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { ago, verdictLabel, type DashboardJob, type Verdict } from "./data";
-import type { Draft, Job } from "../../shared/types";
+import type { Draft, JobSummary, JobText } from "../../shared/types";
 import { Dropdown } from "../dropdown";
 import { ApplicationDetails, PdfPreview } from "./details";
 import { Field, languageName, stamp } from "../ui";
@@ -501,7 +501,7 @@ function Reader({
   section,
 }: {
   job: DashboardJob;
-  original: Job;
+  original: JobSummary;
   section?: "drafts" | "application";
 }) {
   const { run, data } = useDash();
@@ -693,19 +693,63 @@ function Reader({
 
       <section className="db-posting">
         <h3>The posting</h3>
-        <p className="posting-text">
-          {original.description ||
-            "The source did not expose a complete description."}
-        </p>
-        {original.sourceText &&
-          original.sourceText !== original.description && (
-            <details className="posting">
-              <summary>Original source text</summary>
-              <pre>{original.sourceText}</pre>
-            </details>
-          )}
+        <PostingText id={original.id} version={original.textVersion} />
       </section>
     </article>
+  );
+}
+
+function PostingText({ id, version }: { id: number; version: number }) {
+  const [result, setResult] = useState<{
+    version: number;
+    text: JobText | null;
+  }>();
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let active = true;
+    window.falcon.jobText(id).then(
+      (text) => {
+        if (active) setResult({ version, text });
+      },
+      () => {
+        if (active) setResult({ version, text: null });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [id, version, retry]);
+  if (!result || result.version !== version)
+    return <p role="status">Loading posting…</p>;
+  if (!result.text)
+    return (
+      <>
+        <p role="status">Falcon could not load the posting text.</p>
+        <button
+          type="button"
+          className="db-link"
+          onClick={() => {
+            setResult(undefined);
+            setRetry((value) => value + 1);
+          }}
+        >
+          Try again
+        </button>
+      </>
+    );
+  const { description, sourceText } = result.text;
+  return (
+    <>
+      <p className="posting-text">
+        {description || "The source did not expose a complete description."}
+      </p>
+      {sourceText && sourceText !== description && (
+        <details className="posting">
+          <summary>Original source text</summary>
+          <pre>{sourceText}</pre>
+        </details>
+      )}
+    </>
   );
 }
 
