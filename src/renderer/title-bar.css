@@ -44,22 +44,26 @@ body {
   display: flex;
   -webkit-app-region: no-drag;
 }
-.title-bar-controls button {
+/* Prefixed with .title-bar so Falcon's older global button style never applies here. */
+.title-bar .title-bar-controls button {
   display: grid;
   place-items: center;
   width: 46px;
+  height: 40px;
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--title-forest);
   cursor: pointer;
   transition: background 120ms ease-out;
 }
-.title-bar-controls button:hover {
+.title-bar .title-bar-controls button:hover:not(:disabled) {
   background: var(--title-tint);
 }
-.title-bar-controls .close:hover {
+.title-bar .title-bar-controls button.close:hover:not(:disabled) {
   background: var(--title-forest);
   color: var(--title-cream);
 }
