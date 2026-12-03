@@ -2,7 +2,10 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  useEffect,
   useId,
+  useRef,
+  useState,
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
@@ -46,6 +49,37 @@ export const FieldContext = createContext<{
 
 export function SaveActions({ children }: { children: ReactNode }) {
   return <div className="save-actions">{children}</div>;
+}
+
+/* Shows save controls with a short fade and lift, and keeps them on screen
+   briefly when they go away so they can fade out instead of vanishing. */
+export function SaveReveal({
+  show,
+  children,
+}: {
+  show: boolean;
+  children: ReactNode;
+}) {
+  const [mounted, setMounted] = useState(show);
+  const last = useRef(children);
+  if (show) last.current = children;
+  useEffect(() => {
+    if (show) {
+      setMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setMounted(false), 220);
+    return () => window.clearTimeout(timer);
+  }, [show]);
+  if (!show && !mounted) return null;
+  return (
+    <div
+      className={`save-reveal ${show ? "is-in" : "is-out"}`}
+      aria-hidden={show ? undefined : true}
+    >
+      {show ? children : last.current}
+    </div>
+  );
 }
 
 export function SaveButton({

@@ -966,11 +966,11 @@ async function initialize() {
     if (!cipher) return "";
     return safeStorage.decryptString(Buffer.from(cipher, "base64"));
   });
-  // Only the Apify token can be shown again; other secrets never leave the store.
+  // Only the Apify token and the Jev key can be shown again; other secrets never leave the store.
   ipcMain.handle("falcon:connection-secret", (event, id: string) => {
     requireMainFrame(event);
     const account = store.connections().find((item) => item.id === id);
-    if (account?.kind !== "apify")
+    if (account?.kind !== "apify" && account?.kind !== "typesafe")
       throw new Error("This credential cannot be shown.");
     return decrypt(id) ?? "";
   });

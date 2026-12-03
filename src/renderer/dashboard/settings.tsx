@@ -5,9 +5,10 @@ import {
   Eye,
   EyeOff,
   FileText,
-  KeyRound,
   RefreshCw,
   Upload,
+  Plus,
+  Trash2,
 } from "lucide-react";
 import { DOCUMENT_KINDS, kindLabel } from "../../shared/documents";
 import { MAX_CONCURRENT_JOBS } from "../../shared/types";
@@ -30,13 +31,12 @@ import {
 } from "../setup/live-forms";
 import {
   CredentialInput,
-  Field,
   Notice,
   Section,
   Stepper,
   Switch,
 } from "../setup/steps";
-import { date, languageName, SaveActions, SaveButton } from "../ui";
+import { date, languageName, SaveActions, SaveButton, SaveReveal } from "../ui";
 import { isActive, laneLabels } from "./live";
 import { cx, useDash, type SettingsTab } from "./state";
 
@@ -117,7 +117,7 @@ const groups: {
         id: "sites",
         label: "Logins",
         title: "Saved logins",
-        note: "Save an account once, then choose it when an employer portal asks you to sign in.",
+        note: "Falcon tries your saved logins in order when an employer portal asks you to sign in.",
       },
     ],
   },
@@ -146,6 +146,7 @@ export function SettingsScreen({
   const [aiDraft, setAiDraft] = useState<Settings | null>(null);
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
   const timeout = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timeout.current), []);
   const visibleGroups = groups.filter(
@@ -165,12 +166,11 @@ export function SettingsScreen({
     window.clearTimeout(timeout.current);
     try {
       if (await run({ type: "settings", patch })) {
-        if (tab === "ai") {
+        if (tab === "ai")
           setAiDraft((draft) => (draft === aiDraft ? null : draft));
-        } else {
-          setSaved(true);
-          timeout.current = window.setTimeout(() => setSaved(false), 1600);
-        }
+        else setFormDirty(false);
+        setSaved(true);
+        timeout.current = window.setTimeout(() => setSaved(false), 1100);
       }
     } finally {
       setSaving(false);
@@ -201,7 +201,11 @@ export function SettingsScreen({
                     type="button"
                     aria-current={tab === item.id ? "page" : undefined}
                     onClick={() => {
-                      if (item.id !== tab) setAiDraft(null);
+                      if (item.id !== tab) {
+                        setAiDraft(null);
+                        setFormDirty(false);
+                        setSaved(false);
+                      }
                       setSaved(false);
                       setSelected(item.id);
                     }}
@@ -236,22 +240,35 @@ export function SettingsScreen({
             className={cx("db-settings-head", tab === "ai" && "db-ai-head")}
           >
             <h2 id="settings-title">{current.title}</h2>
-            {tab === "ai" && aiChanged && (
+            <SaveReveal show={tab === "ai" && (aiChanged || saving || saved)}>
               <SaveButton
                 type="submit"
                 form={aiFormId}
                 className="sp-primary sp-small"
-                disabled={saving}
+                disabled={saving || !aiChanged}
                 saving={saving}
               >
-                {saving ? "Saving…" : "Save changes"}
+                {saving
+                  ? "Saving…"
+                  : saved && !aiChanged
+                    ? "Saved"
+                    : "Save changes"}
               </SaveButton>
-            )}
+            </SaveReveal>
             <p>{current.note}</p>
           </header>
           <div
             className="db-settings-content"
             key={tab}
+            onInputCapture={() => {
+              if (formTabs.includes(tab)) setFormDirty(true);
+            }}
+            onClickCapture={(event) => {
+              const control = (event.target as HTMLElement).closest(
+                'button:not([type="submit"]), [role="switch"], [role="option"], input[type="checkbox"], input[type="radio"]',
+              );
+              if (control && formTabs.includes(tab)) setFormDirty(true);
+            }}
             tabIndex={connections ? 0 : undefined}
           >
             {tab === "search" && <LiveSearch {...props} onSave={onSave} />}
@@ -284,19 +301,25 @@ export function SettingsScreen({
             {tab === "sites" && <SiteLogins />}
             {tab === "background" && <BackgroundSettings />}
           </div>
-          {formTabs.includes(tab) && (
+          <SaveReveal
+            show={formTabs.includes(tab) && (formDirty || saving || saved)}
+          >
             <SaveActions>
               <SaveButton
                 type="submit"
                 form={setupFormId}
                 className="sp-primary sp-small"
-                disabled={saving}
+                disabled={saving || (!formDirty && saved)}
                 saving={saving}
               >
-                {saving ? "Saving…" : saved ? "Saved" : "Save changes"}
+                {saving
+                  ? "Saving…"
+                  : saved && !formDirty
+                    ? "Saved"
+                    : "Save changes"}
               </SaveButton>
             </SaveActions>
-          )}
+          </SaveReveal>
         </section>
       </div>
     </div>
@@ -585,7 +608,15 @@ function BrowserSettings() {
 }
 
 /* A saved token shown as dots; the eye reads it from the secret store on demand. */
-function SavedToken({ id, label }: { id: string; label: string }) {
+function SavedToken({
+  id,
+  label,
+  trailing,
+}: {
+  id: string;
+  label: string;
+  trailing?: ReactNode;
+}) {
   const [token, setToken] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -593,49 +624,88 @@ function SavedToken({ id, label }: { id: string; label: string }) {
   return (
     <div className="sp-field db-saved-token">
       <span className="sp-field-label">{label}</span>
-      <div className="sp-credential-input">
-        <input
-          className="sp-input"
-          type={visible ? "text" : "password"}
-          value={visible && token !== null ? token : "••••••••••••••••••••"}
-          readOnly
-          aria-label={label}
-          spellCheck={false}
-        />
-        <button
-          type="button"
-          className="sp-icon sp-credential-visibility"
-          aria-label={action}
-          title={action}
-          onClick={async () => {
-            if (visible) {
-              setVisible(false);
-              return;
-            }
-            if (token === null) {
-              try {
-                setToken(await window.falcon.connectionSecret(id));
-                setFailed(false);
-              } catch {
-                setFailed(true);
+      <div className="db-saved-token-row">
+        <div className="sp-credential-input">
+          <input
+            className="sp-input"
+            type={visible ? "text" : "password"}
+            value={visible && token !== null ? token : "••••••••••••••••••••"}
+            readOnly
+            aria-label={label}
+            spellCheck={false}
+          />
+          <button
+            type="button"
+            className="sp-icon sp-credential-visibility"
+            aria-label={action}
+            title={action}
+            onClick={async () => {
+              if (visible) {
+                setVisible(false);
                 return;
               }
-            }
-            setVisible(true);
-          }}
-        >
-          {visible ? (
-            <EyeOff size={17} aria-hidden="true" />
-          ) : (
-            <Eye size={17} aria-hidden="true" />
-          )}
-        </button>
+              if (token === null) {
+                try {
+                  setToken(await window.falcon.connectionSecret(id));
+                  setFailed(false);
+                } catch {
+                  setFailed(true);
+                  return;
+                }
+              }
+              setVisible(true);
+            }}
+          >
+            {visible ? (
+              <EyeOff size={17} aria-hidden="true" />
+            ) : (
+              <Eye size={17} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+        {trailing}
       </div>
       <small>
         {failed
           ? "The token could not be read from the system’s secret store."
           : "Saved in your system’s secret store."}
       </small>
+    </div>
+  );
+}
+
+/* A token or key that is not saved yet: the same layout as SavedToken. */
+function TokenEntry({
+  label,
+  value,
+  onChange,
+  busy,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  busy: boolean;
+}) {
+  return (
+    <div className="sp-field db-saved-token">
+      <span className="sp-field-label">{label}</span>
+      <div className="db-saved-token-row">
+        <CredentialInput
+          label={label}
+          placeholder={`Paste your ${label}`}
+          value={value}
+          onChange={onChange}
+        />
+        <SaveButton
+          type="submit"
+          className="sp-primary sp-small"
+          disabled={busy || !value.trim()}
+          saving={busy}
+        >
+          Save
+        </SaveButton>
+      </div>
+      <small>Falcon keeps it in your system’s secret store.</small>
     </div>
   );
 }
@@ -649,24 +719,27 @@ function ApifySettings() {
     <div className="sp-stack">
       <Section title="API token">
         {connection ? (
-          <div className="db-key-saved">
-            <SavedToken id={connection.id} label="Apify token" />
-            <button
-              type="button"
-              className="sp-ghost sp-compact-action"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await run({ type: "disconnect", id: connection.id });
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Remove token
-            </button>
-          </div>
+          <SavedToken
+            id={connection.id}
+            label="Apify token"
+            trailing={
+              <button
+                type="button"
+                className="sp-ghost sp-compact-action"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await run({ type: "disconnect", id: connection.id });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Remove token
+              </button>
+            }
+          />
         ) : (
           <form
             className="sp-stack"
@@ -690,25 +763,12 @@ function ApifySettings() {
               }
             }}
           >
-            <div className="sp-token-row db-key-row">
-              <KeyRound size={16} aria-hidden="true" />
-              <CredentialInput
-                label="Apify token"
-                placeholder="Apify token"
-                value={token}
-                onChange={setToken}
-              />
-            </div>
-            <SaveActions>
-              <SaveButton
-                type="submit"
-                className="sp-primary sp-small"
-                disabled={busy || !token.trim()}
-                saving={busy}
-              >
-                Save token
-              </SaveButton>
-            </SaveActions>
+            <TokenEntry
+              label="Apify token"
+              value={token}
+              onChange={setToken}
+              busy={busy}
+            />
           </form>
         )}
       </Section>
@@ -732,6 +792,8 @@ function JevSettings() {
   const [busy, setBusy] = useState(false);
   const connected = data.connections.some(({ kind }) => kind === "typesafe");
   const enabled = data.settings.jev ?? { sorting: false, inbox: false };
+  const subscription =
+    data.settings.provider === "claude" ? "Claude Code" : "Codex";
   return (
     <div className="sp-stack">
       <Section
@@ -739,23 +801,27 @@ function JevSettings() {
         note="Sorting sends posting and CV details to TypeSafe. Inbox matching sends the emails that look like replies to an application."
       >
         {connected ? (
-          <div className="db-key-saved">
-            <span className="sp-legend">
-              <Check size={13} /> API key saved in your system’s secret store.
-            </span>
-            <button
-              type="button"
-              className="sp-ghost sp-compact-action"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                await run({ type: "disconnect", id: "typesafe" });
-                setBusy(false);
-              }}
-            >
-              Remove key
-            </button>
-          </div>
+          <SavedToken
+            id="typesafe"
+            label="TypeSafe API key"
+            trailing={
+              <button
+                type="button"
+                className="sp-ghost sp-compact-action"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await run({ type: "disconnect", id: "typesafe" });
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                Remove key
+              </button>
+            }
+          />
         ) : (
           <form
             className="sp-stack"
@@ -776,41 +842,31 @@ function JevSettings() {
               setBusy(false);
             }}
           >
-            <div className="sp-token-row db-key-row">
-              <KeyRound size={16} aria-hidden="true" />
-              <CredentialInput
-                label="TypeSafe API key"
-                placeholder="TypeSafe API key"
-                value={key}
-                onChange={setKey}
-              />
-            </div>
-            <SaveActions>
-              <SaveButton
-                type="submit"
-                className="sp-primary sp-small"
-                disabled={busy || !key.trim()}
-                saving={busy}
-              >
-                Save key
-              </SaveButton>
-            </SaveActions>
+            <TokenEntry
+              label="TypeSafe API key"
+              value={key}
+              onChange={setKey}
+              busy={busy}
+            />
           </form>
         )}
       </Section>
-      <Section title="Use Jev for">
+      <Section
+        title="Use Jev instead of your subscription"
+        note={`Each switch moves one task from your ${subscription} subscription to Jev. Turn it off to hand the task back.`}
+      >
         <ul className="sp-list">
           {(
             [
               [
                 "sorting",
                 "Sorting jobs",
-                "Decides how well each posting fits.",
+                `Jev decides how well each posting fits, instead of ${subscription}. Postings and your CV details go to TypeSafe.`,
               ],
               [
                 "inbox",
                 "Matching emails",
-                "Links replies to the right application.",
+                `Jev links replies to the right application, instead of ${subscription}. Emails that look like replies go to TypeSafe.`,
               ],
             ] as const
           ).map(([task, label, hint]) => (
@@ -840,108 +896,124 @@ function JevSettings() {
   );
 }
 
-/* Career site logins */
+/* Career site logins: one row per email and password. A new row has Add;
+   once saved it shows the email and dots, and Add becomes Remove. */
+type LoginDraft = { id: number; email: string; password: string };
+let nextLoginRow = 1;
+const emptyLogin = (): LoginDraft => ({
+  id: nextLoginRow++,
+  email: "",
+  password: "",
+});
+
 function SiteLogins() {
   const { data, run } = useDash();
-  const [label, setLabel] = useState("");
-  const [identity, setIdentity] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
   const logins = data.connections.filter(({ kind }) => kind === "site");
+  const [drafts, setDrafts] = useState<LoginDraft[]>(() =>
+    logins.length ? [] : [emptyLogin()],
+  );
+  const [busy, setBusy] = useState<string | number | null>(null);
+  const edit = (id: number, change: Partial<LoginDraft>) =>
+    setDrafts((rows) =>
+      rows.map((row) => (row.id === id ? { ...row, ...change } : row)),
+    );
   return (
     <div className="sp-stack">
-      {logins.length > 0 ? (
-        <ul className="sp-list">
-          {logins.map((login) => (
-            <li key={login.id}>
-              <span>
-                <strong>{login.label}</strong>
-                {login.identity !== login.label && (
-                  <small>{login.identity}</small>
-                )}
-                {login.portalOrigins?.map((origin) => (
-                  <small key={origin}>{origin}</small>
-                ))}
-              </span>
-              <button
-                type="button"
-                className="sp-ghost sp-compact-action"
-                onClick={() => void run({ type: "disconnect", id: login.id })}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="sp-legend">
-          No logins saved. Falcon asks you when a portal needs one.
-        </p>
-      )}
-      <Section
-        title="Add a login"
-        note="The password stays in your system’s secret store."
-      >
-        <form
-          className="sp-stack"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (busy) return;
-            setBusy(true);
-            try {
-              if (
-                await run({
-                  type: "save-portal-login",
-                  label,
-                  identity,
-                  secret: password,
-                })
-              ) {
-                setLabel("");
-                setIdentity("");
-                setPassword("");
-              }
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <div className="sp-pair">
-            <Field label="Email or username">
-              <input
-                className="sp-input"
-                value={identity}
-                autoComplete="off"
-                onChange={(event) => setIdentity(event.target.value)}
-                required
-              />
-            </Field>
-            <CredentialInput
-              label="Password"
-              showLabel
-              value={password}
-              onChange={setPassword}
-            />
-          </div>
-          <Field label="Name (optional)">
+      <ul className="db-logins">
+        {logins.map((login) => (
+          <li key={login.id} className="db-login">
             <input
               className="sp-input"
-              value={label}
-              onChange={(event) => setLabel(event.target.value)}
+              value={login.identity ?? login.label}
+              readOnly
+              aria-label="Email"
             />
-          </Field>
-          <SaveActions>
-            <SaveButton
-              type="submit"
-              className="sp-primary sp-small"
-              disabled={busy || !identity.trim() || !password.trim()}
-              saving={busy}
+            <div className="sp-credential-input">
+              <input
+                className="sp-input"
+                type="password"
+                value="••••••••••••"
+                readOnly
+                aria-label="Password"
+              />
+            </div>
+            <button
+              type="button"
+              className="db-login-remove"
+              disabled={busy !== null}
+              onClick={async () => {
+                setBusy(login.id);
+                try {
+                  await run({ type: "disconnect", id: login.id });
+                } finally {
+                  setBusy(null);
+                }
+              }}
             >
-              {busy ? "Saving…" : "Save login"}
+              <Trash2 size={14} aria-hidden="true" /> Remove
+            </button>
+          </li>
+        ))}
+        {drafts.map((draft) => (
+          <li key={draft.id} className="db-login">
+            <input
+              className="sp-input"
+              type="email"
+              placeholder="Email"
+              aria-label="Email"
+              autoComplete="off"
+              value={draft.email}
+              onChange={(event) =>
+                edit(draft.id, { email: event.target.value })
+              }
+            />
+            <CredentialInput
+              label="Password"
+              placeholder="Password"
+              value={draft.password}
+              onChange={(password) => edit(draft.id, { password })}
+            />
+            <SaveButton
+              type="button"
+              className="sp-primary sp-small db-login-add"
+              disabled={
+                busy !== null || !draft.email.trim() || !draft.password.trim()
+              }
+              saving={busy === draft.id}
+              onClick={async () => {
+                setBusy(draft.id);
+                try {
+                  if (
+                    await run({
+                      type: "save-portal-login",
+                      label: "",
+                      identity: draft.email.trim(),
+                      secret: draft.password,
+                    })
+                  )
+                    setDrafts((rows) =>
+                      rows.filter(({ id }) => id !== draft.id),
+                    );
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              Add
             </SaveButton>
-          </SaveActions>
-        </form>
-      </Section>
+          </li>
+        ))}
+      </ul>
+      <div className="db-logins-foot">
+        <button
+          type="button"
+          className="sp-ghost sp-compact-action"
+          onClick={() => setDrafts((rows) => [...rows, emptyLogin()])}
+        >
+          <Plus size={14} aria-hidden="true" /> Add login
+        </button>
+        <small>Passwords stay in your system’s secret store.</small>
+      </div>
     </div>
   );
 }

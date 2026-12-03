@@ -477,7 +477,7 @@ export interface DesktopApi {
   snapshot(): Promise<Snapshot>;
   run(command: Command): Promise<void | boolean>;
   setupSecret(kind: SetupSecretKind): Promise<string>;
-  /** The saved Apify token, read only when the person asks to see it. */
+  /** A saved Apify token or Jev key, read only when the person asks to see it. */
   connectionSecret(id: string): Promise<string>;
   onCvSelected(listener: () => void): () => void;
   dropCv(file: File): Promise<void>;

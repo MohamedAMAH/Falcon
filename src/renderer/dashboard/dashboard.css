@@ -3170,3 +3170,146 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
 }
+
+/* Saved token: the input and its action share one line */
+.db-saved-token-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.db-saved-token-row > .sp-credential-input {
+  flex: 1;
+  min-width: 0;
+}
+.db-saved-token-row > button {
+  flex: none;
+}
+
+/* Save buttons fade and lift in when there is something to save, and out after */
+.save-reveal {
+  display: contents;
+}
+.save-reveal > * {
+  animation: save-in 220ms var(--out) both;
+}
+.save-reveal.is-out > * {
+  animation: save-out 200ms var(--out) both;
+  pointer-events: none;
+}
+@keyframes save-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes save-out {
+  to {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+.save-button {
+  transition:
+    background 160ms var(--out),
+    opacity 160ms var(--out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .save-reveal > *,
+  .save-reveal.is-out > * {
+    animation: none;
+  }
+}
+
+/* Fields in the dashboard share the Jobs search box border: a light line on
+   the brighter paper, turning forest green while the field is in use. */
+.db-app .sp-input,
+.db-app .sp-picker-trigger,
+.db-app .db-you-field input,
+.db-app .db-rule-text,
+.db-app .db-inline-form input:not([type="radio"], [type="checkbox"]),
+.db-app .db-field textarea {
+  border: 0;
+  background: var(--paper-hi);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow 160ms var(--out);
+}
+.db-app .sp-input:hover,
+.db-app .sp-picker-trigger:hover,
+.db-app .db-you-field input:hover,
+.db-app .db-rule-text:hover,
+.db-app .db-inline-form input:not([type="radio"], [type="checkbox"]):hover,
+.db-app .db-field textarea:hover {
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.db-app .sp-input:focus,
+.db-app .sp-input:focus-visible,
+.db-app .sp-picker-trigger:focus-visible,
+.db-app .sp-picker[data-open] .sp-picker-trigger,
+.db-app .db-you-field input:focus,
+.db-app .db-rule-text:focus,
+.db-app .db-inline-form input:not([type="radio"], [type="checkbox"]):focus,
+.db-app .db-field textarea:focus {
+  border: 0;
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--moss);
+}
+
+/* Career site logins: email, password and one action per row */
+.db-logins {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.db-login {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.db-login .sp-input[readonly] {
+  color: var(--muted);
+}
+.db-login-add,
+.db-login-remove {
+  min-width: 104px;
+  justify-content: center;
+}
+.db-login-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--rust-soft, #f4e1d9);
+  color: var(--rust);
+  font-size: 0.84rem;
+  font-weight: 600;
+  transition:
+    background 160ms var(--out),
+    color 160ms var(--out);
+}
+.db-login-remove:hover:not(:disabled) {
+  background: #efd0c3;
+}
+.db-login-remove:disabled {
+  opacity: 0.6;
+}
+.db-logins-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.db-logins-foot small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+@media (max-width: 760px) {
+  .db-login {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
