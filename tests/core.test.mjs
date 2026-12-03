@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
+import { xingSearchPlan } from "../dist/desktop/main/xing.js";
 import { agencyQueries } from "../dist/desktop/main/agency.js";
 import {
   fields,
@@ -1291,6 +1292,7 @@ test("XING prioritizes selected places and verifies German workplaces and remote
     105: { cities: ["Essen"], country: "DE", options: ["PARTLY_REMOTE"] },
     106: { cities: ["Halle (Saale)"], country: "DE", options: ["FULL_REMOTE"] },
     107: { cities: ["Dortmund"], country: "DE", options: ["NON_REMOTE"] },
+    108: { cities: ["Essen"], country: "DE", options: ["NON_REMOTE"] },
   };
   const searches = [];
   const details = [];
@@ -1324,7 +1326,7 @@ test("XING prioritizes selected places and verifies German workplaces and remote
           const city = p.get("location") === "Dortmund, Nordrhein-Westfalen";
           const ids = country
             ? p.get("page") === "1"
-              ? [...Array(16).fill(102), 101, 103, 105, 103]
+              ? [...Array(15).fill(102), 101, 103, 105, 103, 108]
               : [106]
             : city
               ? [101, 104, 107]
@@ -1338,6 +1340,7 @@ test("XING prioritizes selected places and verifies German workplaces and remote
                 url: `https://www.xing.com/jobs/rust-engineer-${id}`,
                 title: `Rust Engineer ${id}`,
                 locations: jobsById[id].cities.map((city) => ({ city })),
+                ...(id === 108 && { remoteOptions: jobsById[id].options }),
                 employmentType: { localizationValue: "Full-time" },
                 application: { applyUrl: route },
               },
@@ -1391,7 +1394,7 @@ test("XING prioritizes selected places and verifies German workplaces and remote
   );
   assert.ok(
     searches.some(
-      (p) => p.get("location") === "Bochum" && p.get("radius") === "50",
+      (p) => p.get("location") === "Duisburg" && p.get("radius") === "50",
     ),
   );
   assert.ok(
@@ -1418,6 +1421,273 @@ test("XING prioritizes selected places and verifies German workplaces and remote
         job.description === "Responsibilities\nBuild Rust tooling.",
     ),
   );
+  store.db.close();
+});
+
+test("XING reuses verified saved details across restarts and refreshes changed ads", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "falcon-xing-cache-"));
+  const file = join(dir, "test.sqlite");
+  let store = new Store(file);
+  const url = "https://www.xing.com/jobs/kotlin-engineer-211";
+  const ref = "VisibleJob:211.fixture";
+  let refreshedAt = "2026-12-01T10:00:00.000Z";
+  let detailRequests = 0;
+  const html = (state) =>
+    `<script>window.crate=${JSON.stringify({ serverData: { APOLLO_STATE: state } })}</script>`;
+  const options = {
+    credential: () => null,
+    paid: false,
+    transport: async (href) => {
+      if (new URL(href).pathname === "/jobs/search/ki")
+        return new Response(
+          html({
+            ROOT_QUERY: {
+              "jobSearchByQuery({})": {
+                total: 1,
+                collection: [{ jobDetail: { __ref: ref } }],
+              },
+            },
+            [ref]: {
+              id: "211.fixture",
+              url,
+              title: "Kotlin Engineer",
+              refreshedAt,
+              locations: [{ city: "Lichtenau" }],
+            },
+          }),
+        );
+      assert.equal(href, url);
+      detailRequests++;
+      return new Response(
+        html({
+          [ref]: {
+            description: { content: `<p>Revision ${detailRequests}.</p>` },
+            locations: [
+              {
+                city: "Lichtenau",
+                region: "Nordrhein-Westfalen",
+                country: { countryCode: "DE" },
+              },
+            ],
+            remoteOptions: ["PARTLY_REMOTE"],
+          },
+        }),
+      );
+    },
+  };
+  const search = async (state) => {
+    const settings = store.settings();
+    store.set("settings", {
+      ...settings,
+      preferences: {
+        ...settings.preferences,
+        occupations: ["Kotlin"],
+        places: [
+          { name: "Lichtenau", state, kind: "municipality", modes: ["hybrid"] },
+        ],
+      },
+    });
+    const engine = new Engine(
+      store,
+      { tailoring: noop, applying: noop },
+      options,
+    );
+    await engine.search("xing");
+    const [result] = store.searches()[0].results;
+    assert.equal(result.state, "complete");
+    return result.count;
+  };
+  try {
+    store.set("paused", { sorting: true, tailoring: true, applying: true });
+    store.ingest(
+      posting({
+        source: "xing",
+        externalId: "211",
+        url,
+        title: "Kotlin Engineer",
+        places: ["Lichtenau"],
+        postedAt: refreshedAt,
+      }),
+    );
+    assert.equal(await search("Nordrhein-Westfalen"), 1);
+    assert.equal(detailRequests, 1);
+    const first = store.sourcePosting("xing", "211");
+    assert.equal(first.sourceUpdatedAt, refreshedAt);
+    assert.deepEqual(first.sourceLocations, [
+      { city: "Lichtenau", region: "Nordrhein-Westfalen", country: "DE" },
+    ]);
+
+    store.db.close();
+    store = new Store(file);
+    assert.equal(await search("Baden-Württemberg"), 0);
+    assert.equal(await search("Nordrhein-Westfalen"), 1);
+    assert.equal(detailRequests, 1);
+    assert.equal(store.sourcePosting("xing", "211").description, "Revision 1.");
+
+    refreshedAt = "2026-12-02T10:00:00.000Z";
+    assert.equal(await search("Nordrhein-Westfalen"), 1);
+    assert.equal(detailRequests, 2);
+    assert.equal(store.sourcePosting("xing", "211").description, "Revision 2.");
+  } finally {
+    store.db.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("XING plans statewide coverage generically and keeps one query per scope for a custom field", () => {
+  const city = {
+    name: "Regensburg",
+    kind: "municipality",
+    modes: ["on-site", "hybrid"],
+  };
+  const state = { name: "Bayern", kind: "region", modes: city.modes };
+  const area = {
+    name: "Metropolregion München",
+    kind: "region",
+    modes: city.modes,
+  };
+  const plans = xingSearchPlan(["Kotlin"], [city, area, state]);
+  const statePlan = xingSearchPlan(["Kotlin"], [state]);
+  assert.equal(plans.direct.length, 1);
+  assert.deepEqual(
+    plans.direct.map(({ keywords, location, radius }) => [
+      keywords,
+      location,
+      radius,
+    ]),
+    [["Kotlin", "Regensburg", 1]],
+  );
+  assert.deepEqual(plans.primary, statePlan.primary);
+  assert.equal(plans.primary.length, plans.primaryPassSize);
+  assert.ok(plans.primary.length > 3);
+  assert.ok(plans.primary.some(({ location }) => location === "Schweinfurt"));
+  const separate = xingSearchPlan(
+    ["Kotlin"],
+    [state, { ...area, modes: ["remote"] }],
+  );
+  assert.ok(
+    separate.primary.some(
+      ({ remote, places }) =>
+        remote && places.some(({ name }) => name === area.name),
+    ),
+  );
+});
+
+test("XING prioritizes exact searches and rotates wider scopes and follow-ups across engine runs", async () => {
+  const store = new Store(":memory:");
+  const settings = store.settings();
+  const modes = ["on-site", "hybrid", "remote"];
+  const preferences = {
+    ...settings.preferences,
+    occupations: [
+      "software-engineering",
+      "data-and-analytics",
+      "ai-and-perception",
+    ],
+    places: [
+      { name: "Dortmund", kind: "municipality", modes },
+      { name: "Ruhrgebiet", kind: "region", modes },
+      { name: "Rhein-Ruhr", kind: "region", modes },
+      { name: "Nordrhein-Westfalen", kind: "region", modes },
+      { name: "Deutschland", kind: "region", modes: ["remote"] },
+    ],
+  };
+  store.set("settings", { ...settings, preferences });
+  const searches = [];
+  const options = {
+    credential: () => null,
+    paid: false,
+    transport: async (href) => {
+      const request = new URL(href);
+      assert.equal(request.pathname, "/jobs/search/ki");
+      const p = request.searchParams;
+      const page = Number(p.get("page"));
+      searches.push({
+        keywords: p.get("keywords"),
+        location: p.get("location"),
+        radius: p.get("radius"),
+        remote: p.has("remoteOption"),
+        page,
+      });
+      const ref = `VisibleJob:fixture-page-${page}`;
+      const state = {
+        ROOT_QUERY: {
+          "jobSearchByQuery({})": {
+            total: 40,
+            collection: Array.from({ length: 20 }, () => ({
+              jobDetail: { __ref: ref },
+            })),
+          },
+        },
+        [ref]: { id: `fixture-page-${page}` },
+      };
+      return new Response(
+        `<script>window.crate=${JSON.stringify({ serverData: { APOLLO_STATE: state } })}</script>`,
+      );
+    },
+  };
+  const search = async () => {
+    const engine = new Engine(
+      store,
+      { tailoring: noop, applying: noop },
+      options,
+    );
+    await engine.search("xing");
+    const [result] = store.searches()[0].results;
+    assert.deepEqual([result.state, result.pages], ["complete", 30]);
+    return searches.splice(0);
+  };
+  const plan = xingSearchPlan(preferences.occupations, preferences.places);
+  const runs = [];
+  const regionalBudget = 24 - plan.directPassSize;
+  for (let i = 0; i < Math.ceil(plan.primary.length / regionalBudget); i++)
+    runs.push(await search());
+  const [first, second] = runs;
+  for (const [run, primary] of [
+    [first, ["Software engineering", "Data engineering", "Machine learning"]],
+    [
+      second,
+      ["Softwareentwicklung", "Dateningenieur", "Künstliche Intelligenz"],
+    ],
+  ]) {
+    const heads = run.slice(0, plan.directPassSize);
+    assert.ok(heads.every(({ page }) => page === 1));
+    for (const term of primary) {
+      const queries = heads.filter(({ keywords }) => keywords === term);
+      assert.equal(queries.length, 2);
+      assert.ok(
+        queries.some(
+          ({ location, radius }) => location === "Dortmund" && radius === "1",
+        ),
+      );
+      assert.ok(
+        queries.some(
+          ({ location, remote }) => location === "Deutschland" && remote,
+        ),
+      );
+    }
+    assert.ok(run.slice(24, 27).every(({ page }) => page === 1));
+    assert.ok(run.slice(27).every(({ page }) => page === 2));
+  }
+  assert.deepEqual(
+    first.slice(24, 27).map(({ keywords }) => keywords),
+    ["Software Developer", "Data Analyst", "Perception Engineer"],
+  );
+  assert.notDeepEqual(
+    first.slice(24, 27).map(({ location }) => location),
+    second.slice(24, 27).map(({ location }) => location),
+  );
+  assert.notDeepEqual(
+    first.slice(27).map(({ location }) => location),
+    second.slice(27).map(({ location }) => location),
+  );
+  const key = ({ keywords, location, radius, remote }) =>
+    JSON.stringify([keywords, location, String(radius), remote]);
+  const searchedRegions = new Set(
+    runs.flatMap((run) => run.slice(plan.directPassSize, 24).map(key)),
+  );
+  assert.ok(plan.primary.every((query) => searchedRegions.has(key(query))));
+  assert.equal(new Set(plan.primary.map(({ location }) => location)).size, 10);
   store.db.close();
 });
 

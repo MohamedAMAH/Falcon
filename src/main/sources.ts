@@ -6,6 +6,7 @@ import type {
   ApplicationQuestion,
   DocumentRecord,
   Posting,
+  PostingLocation,
   Preferences,
   SourceConfig,
   SourceResult,
@@ -46,10 +47,11 @@ import {
   xingHeaders,
   xingLocations,
   xingMatchesPlaces,
-  xingSearches,
+  xingSearchPlan,
   xingSearchUrl,
   xingWorkMode,
-  type XingLocation,
+  type XingQuery,
+  type XingSearchPosition,
 } from "./xing.js";
 
 const board = "https://www.arbeitnow.com/api/job-board-api";
@@ -248,12 +250,14 @@ function parseXing(item: Json) {
   const id = /^\d+/.exec(text(item.id))?.[0];
   if (!page || new URL(page).hostname !== "www.xing.com" || !id) return null;
   const company = object(item.companyInfo);
+  const refreshedAt = iso(item.refreshedAt);
   return posting("xing", id, page, {
     title: text(item.title),
     company: first(company.companyNameOverride, company.name),
     route: url(object(item.application).applyUrl),
     mode: xingWorkMode(item.remoteOptions),
-    postedAt: iso(item.refreshedAt),
+    postedAt: refreshedAt,
+    sourceUpdatedAt: refreshedAt ?? undefined,
     validThrough: iso(item.activeUntil),
     ...opportunityFields(
       item.title,
@@ -567,9 +571,9 @@ export function inspectHtml(html: string, href: string): Captured {
 
 function germanXingPosting(
   post: Posting,
-  locations: XingLocation[],
+  locations: PostingLocation[],
   countries: string[] = [],
-) {
+): { post: Posting; locations: PostingLocation[] } | null {
   const germanCountry =
     countries.length > 0 && countries.every(isGermanCountry);
   if (countries.length && !countries.some(isGermanCountry)) return null;
@@ -584,14 +588,29 @@ function germanXingPosting(
       places: [
         ...new Set(germanLocations.map(({ city }) => city).filter(Boolean)),
       ],
+      sourceLocations: germanLocations,
     },
     locations: germanLocations,
   };
 }
 
+function storedXingDetail(post: Posting, previous: Posting | undefined) {
+  if (
+    !previous?.complete ||
+    previous.source !== post.source ||
+    previous.externalId !== post.externalId ||
+    !previous.sourceLocations ||
+    !post.sourceUpdatedAt ||
+    post.sourceUpdatedAt !== previous.sourceUpdatedAt ||
+    Date.parse(previous.validThrough ?? "") < Date.now()
+  )
+    return null;
+  return { post: previous, locations: previous.sourceLocations };
+}
+
 async function hydrateXing(
   post: Posting,
-  locations: XingLocation[],
+  locations: PostingLocation[],
   transport: Transport,
 ) {
   if (transport === fetch) await delay(500);
@@ -746,6 +765,10 @@ export async function collectSource(
     searchStartedAt?: string;
     previousSuccessfulSearchAt?: string;
     previousPosting?: (id: string) => Posting | undefined;
+    xingProgress?: {
+      read(): XingSearchPosition | undefined;
+      write(position: XingSearchPosition): void;
+    };
     stellenwerkProgress?: StellenwerkProgress;
   } = {},
 ) {
@@ -963,75 +986,130 @@ export async function collectSource(
       }
       if (unresolved) capped(unresolved);
     } else if (source.id === "xing") {
-      const search = xingSearches(
-        jobSearchTerms(criteria.occupations, typeTerms, "Softwareentwicklung"),
-        criteria.places,
-        criteria.occupations.length,
-      );
+      const plan = xingSearchPlan(criteria.occupations, criteria.places);
       const pageBudget = 30;
-      const perQuery = 3;
+      const primaryBudget = pageBudget - 6;
+      const directBudget = Math.min(
+        plan.directPassSize,
+        primaryBudget - Math.min(plan.primaryPassSize, primaryBudget / 2),
+      );
+      const regionalBudget = Math.min(
+        plan.primaryPassSize,
+        primaryBudget - directBudget,
+      );
+      const position = {
+        direct: 0,
+        primary: 0,
+        secondary: 0,
+        depth: 0,
+        ...options.xingProgress?.read(),
+      };
       const details = new Map<
         string,
         Awaited<ReturnType<typeof hydrateXing>>
       >();
-      let pending = search.map((query) => ({ query, signature: "" }));
-      for (
-        let page = 1;
-        page <= perQuery && pending.length && result.pages < pageBudget;
-        page++
-      ) {
-        const next: typeof pending = [];
-        for (const { query, signature } of pending) {
-          if (result.pages >= pageBudget) {
-            capped("XING reached this run’s search page limit.");
-            break;
-          }
-          if (result.pages && transport === fetch) await delay(1500);
-          const { response } = await publicGet(
-            xingSearchUrl(query, page),
-            transport,
-            xingHeaders,
-          );
-          if (!response.ok)
-            throw new Error(`Source returned HTTP ${response.status}.`);
-          const { rows, more } = readXingSearch(await response.text(), page);
-          const current = rows.map((row) => row.id).join("|");
-          result.pages++;
-          if (current && current === signature) {
-            capped("XING repeated a search page.");
-            continue;
-          }
-          for (const row of rows) {
-            const post = parseXing(row);
-            if (
-              !post ||
-              seen.has(post.externalId) ||
-              Date.parse(post.validThrough ?? "") < Date.now()
-            )
-              continue;
-            const locations = xingLocations(row);
-            if (locations.length && !xingMatchesPlaces(locations, query.places))
-              continue;
-            if (!details.has(post.externalId))
-              details.set(
-                post.externalId,
-                await hydrateXing(post, locations, transport),
-              );
-            const detail = details.get(post.externalId);
-            if (
-              detail &&
-              (!query.remote || detail.post.mode === "remote") &&
-              xingMatchesPlaces(detail.locations, query.places)
-            )
-              await save(detail.post, false);
-          }
-          if (more) next.push({ query, signature: current });
-          emit();
-        }
-        pending = next;
+      const persist = () => options.xingProgress?.write({ ...position });
+      function rotate<T>(items: readonly T[], start: number) {
+        const offset = items.length ? start % items.length : 0;
+        return [...items.slice(offset), ...items.slice(0, offset)];
       }
-      if (pending.length && result.state === "running")
-        capped("XING has more results than this search run collects.");
+      async function searchPage(query: XingQuery, page = 1, signature = "") {
+        if (result.pages && transport === fetch) await delay(1500);
+        const { response } = await publicGet(
+          xingSearchUrl(query, page),
+          transport,
+          xingHeaders,
+        );
+        if (!response.ok)
+          throw new Error(`Source returned HTTP ${response.status}.`);
+        const { rows, more } = readXingSearch(await response.text(), page);
+        const current = rows.map((row) => row.id).join("|");
+        result.pages++;
+        if (current && current === signature) {
+          capped("XING repeated a search page.");
+          return null;
+        }
+        for (const row of rows) {
+          const post = parseXing(row);
+          if (
+            !post ||
+            seen.has(post.externalId) ||
+            Date.parse(post.validThrough ?? "") < Date.now() ||
+            (query.remote && post.mode && post.mode !== "remote")
+          )
+            continue;
+          const locations = xingLocations(row);
+          if (locations.length && !xingMatchesPlaces(locations, query.places))
+            continue;
+          if (!details.has(post.externalId))
+            details.set(
+              post.externalId,
+              storedXingDetail(
+                post,
+                options.previousPosting?.(post.externalId),
+              ) ?? (await hydrateXing(post, locations, transport)),
+            );
+          const detail = details.get(post.externalId);
+          if (
+            detail &&
+            (!query.remote || detail.post.mode === "remote") &&
+            xingMatchesPlaces(detail.locations, query.places)
+          )
+            await save(detail.post, false);
+        }
+        emit();
+        return more && page < 3
+          ? { query, page: page + 1, signature: current }
+          : null;
+      }
+      const deeper: NonNullable<Awaited<ReturnType<typeof searchPage>>>[] = [];
+      async function searchPrimary(
+        queries: XingQuery[],
+        count: number,
+        cursor: "direct" | "primary",
+      ) {
+        for (const query of rotate(queries, position[cursor]).slice(0, count)) {
+          const next = await searchPage(query);
+          if (next) deeper.push(next);
+          position[cursor] = (position[cursor] + 1) % queries.length;
+          persist();
+        }
+      }
+      await searchPrimary(plan.direct, directBudget, "direct");
+      await searchPrimary(plan.primary, regionalBudget, "primary");
+      const alternatives = rotate(plan.secondary, position.secondary);
+      async function searchAlternative(query: XingQuery) {
+        const next = await searchPage(query);
+        if (next) deeper.push(next);
+        position.secondary = (position.secondary + 1) % plan.secondary.length;
+        persist();
+      }
+      const spare = pageBudget - result.pages;
+      const secondaryBudget = Math.min(
+        alternatives.length,
+        deeper.length ? Math.ceil(spare / 2) : spare,
+      );
+      for (const query of alternatives.slice(0, secondaryBudget))
+        await searchAlternative(query);
+      const pending = rotate(deeper, position.depth);
+      for (
+        let index = 0;
+        index < pending.length && result.pages < pageBudget;
+        index++
+      ) {
+        const { query, page, signature } = pending[index];
+        const next = await searchPage(query, page, signature);
+        if (next) pending.push(next);
+        if (page === 2) {
+          position.depth = (position.depth + 1) % deeper.length;
+          persist();
+        }
+      }
+      for (const query of alternatives.slice(
+        secondaryBudget,
+        secondaryBudget + pageBudget - result.pages,
+      ))
+        await searchAlternative(query);
     } else if (source.id === "stellenwerk") {
       const { response } = await publicGet(stellenwerkDirectory, transport);
       if (!response.ok)

@@ -1,11 +1,15 @@
 import { load } from "cheerio";
+import { fieldFor } from "../shared/occupations.js";
 import {
+  areaCityNames,
   coveringPreference,
   foldPlace,
   nationwidePlace,
   placeSearchCities,
+  stateCityNames,
 } from "../shared/places.js";
-import type { Place, WorkMode } from "../shared/types.js";
+import type { Place, PostingLocation, WorkMode } from "../shared/types.js";
+import { xingRegionCenters } from "./xing-coverage.js";
 
 const searchPage = "https://www.xing.com/jobs/search/ki";
 const fullyRemote = "FULL_REMOTE.050e26";
@@ -21,23 +25,102 @@ type Scope = {
   radius?: number;
   remote: boolean;
 };
+export type XingQuery = Scope & { keywords: string };
+export type XingSearchPosition = {
+  direct: number;
+  primary: number;
+  secondary: number;
+  depth: number;
+};
 
-export function xingSearches(
-  terms: string[],
-  places: Place[],
-  fieldCount: number,
-) {
+function isRemoteOnly(place: Place) {
+  return place.modes.length === 1 && place.modes[0] === "remote";
+}
+
+const fieldKeywords: Readonly<Record<string, readonly string[]>> = {
+  "software-engineering": [
+    "Software engineering",
+    "Softwareentwicklung",
+    "Software Developer",
+    "Anwendungsentwickler",
+    "Backend Developer",
+    "Embedded Software Engineer",
+  ],
+  "data-and-analytics": [
+    "Data engineering",
+    "Dateningenieur",
+    "Data Analyst",
+    "Datenanalyse",
+    "Data Scientist",
+    "Business Intelligence",
+  ],
+  "ai-and-perception": [
+    "Machine learning",
+    "Künstliche Intelligenz",
+    "Perception Engineer",
+    "Bildverarbeitung",
+    "Computer Vision",
+    "KI-Entwickler",
+  ],
+  "robotics-and-automation": [
+    "Robotics Engineer",
+    "Robotik",
+    "Automatisierungstechnik",
+    "Sensorfusion",
+  ],
+  "infrastructure-and-security": [
+    "IT infrastructure",
+    "IT-Infrastruktur",
+    "DevOps",
+    "IT-Sicherheit",
+    "Cloud Engineer",
+  ],
+  "hardware-and-electronics": [
+    "Electronics Engineer",
+    "Elektrotechnik",
+    "Hardwareentwicklung",
+    "FPGA",
+    "Halbleitertechnik",
+  ],
+};
+
+export function xingSearchPlan(occupations: string[], places: Place[]) {
+  const fields = new Map<string, readonly string[]>();
+  for (const occupation of occupations) {
+    const field = fieldFor(occupation);
+    if (occupation.trim()) {
+      const keywords = field && fieldKeywords[field.id];
+      fields.set(field?.id ?? occupation, keywords ?? [occupation.trim()]);
+    }
+  }
+  if (!fields.size)
+    fields.set("software-engineering", fieldKeywords["software-engineering"]);
+
   const scopes: Scope[] = [];
   const selections: Place[] = places.length
     ? places
     : [{ ...nationwidePlace, modes: [] }];
-  for (const place of selections) {
-    const remote = place.modes.length === 1 && place.modes[0] === "remote";
+  const states = selections.filter((place) => stateCityNames(place).length > 0);
+  const regionsAndCities = new Set(
+    selections.map((place) => {
+      if (!areaCityNames(place).length) return place;
+      const compatible = states.filter(
+        (state) => isRemoteOnly(state) === isRemoteOnly(place),
+      );
+      return coveringPreference(place, compatible) ?? place;
+    }),
+  );
+  for (const place of regionsAndCities) {
+    const remote = isRemoteOnly(place);
     if (isNationwide(place)) {
       scopes.push({ places: [place], location: place.name, remote });
       continue;
     }
-    for (const location of placeSearchCities(place))
+    const centers =
+      place.kind === "region" && Object.hasOwn(xingRegionCenters, place.name)
+        ? xingRegionCenters[place.name]
+        : placeSearchCities(place);
+    for (const location of centers)
       scopes.push({
         places: [place],
         location,
@@ -52,19 +135,36 @@ export function xingSearches(
     if (existing) existing.places.push(...scope.places);
     else distinct.set(key, scope);
   }
-  return terms
-    .flatMap((keywords, termIndex) =>
-      [...distinct.values()].map((scope, placeIndex) => ({
-        search: { ...scope, keywords },
-        // Cover each selected field before spending the page budget on expansions.
-        priority:
-          termIndex === 0 || (placeIndex === 0 && termIndex < fieldCount)
-            ? 0
-            : 1 + termIndex + placeIndex,
-      })),
-    )
-    .sort((a, b) => a.priority - b.priority)
-    .map(({ search }) => search);
+  const pairs = [...distinct.values()].flatMap((scope) =>
+    [...fields.values()].map((terms) => ({ scope, terms })),
+  );
+  const direct = pairs.filter(({ scope }) => scope.radius !== 50);
+  const regional = pairs.filter(({ scope }) => scope.radius === 50);
+  const firstPages = (group: typeof pairs) =>
+    [0, 1].flatMap((index) =>
+      group.flatMap(({ scope, terms }) => {
+        const keywords = terms[index];
+        return keywords ? [{ ...scope, keywords }] : [];
+      }),
+    );
+  const extraCount = Math.max(
+    ...[...fields.values()].map((terms) => terms.length - 2),
+  );
+  const secondary = Array.from(
+    { length: Math.max(0, extraCount) },
+    (_, index) =>
+      pairs.flatMap(({ scope, terms }) => {
+        const keywords = terms[index + 2];
+        return keywords ? [{ ...scope, keywords }] : [];
+      }),
+  ).flat();
+  return {
+    direct: firstPages(direct),
+    directPassSize: direct.length,
+    primary: firstPages(regional),
+    primaryPassSize: regional.length,
+    secondary,
+  };
 }
 
 function isNationwide(place: Place) {
@@ -73,10 +173,7 @@ function isNationwide(place: Place) {
   );
 }
 
-export function xingSearchUrl(
-  search: Scope & { keywords: string },
-  page: number,
-) {
+export function xingSearchUrl(search: XingQuery, page: number) {
   const url = new URL(searchPage);
   url.searchParams.set("keywords", search.keywords);
   url.searchParams.set("location", search.location);
@@ -92,16 +189,10 @@ const record = (value: unknown): Json =>
 const text = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
 
-export interface XingLocation {
-  city: string;
-  region: string;
-  country: string;
-}
-
 export const isGermanCountry = (country: string) =>
   /^(?:DE|DEU|Germany|Deutschland)$/i.test(country);
 
-export function xingLocations(job: Json): XingLocation[] {
+export function xingLocations(job: Json): PostingLocation[] {
   const locations =
     Array.isArray(job.locations) && job.locations.length
       ? job.locations
@@ -122,7 +213,7 @@ export function xingLocations(job: Json): XingLocation[] {
     .filter(({ city, country }) => city || country);
 }
 
-function matchesPlace(locations: XingLocation[], place: Place) {
+function matchesPlace(locations: PostingLocation[], place: Place) {
   if (isNationwide(place)) return true;
   return locations.some(({ city, country, region }) => {
     if (!city || (country && !isGermanCountry(country))) return false;
@@ -142,7 +233,10 @@ function matchesPlace(locations: XingLocation[], place: Place) {
   });
 }
 
-export function xingMatchesPlaces(locations: XingLocation[], places: Place[]) {
+export function xingMatchesPlaces(
+  locations: PostingLocation[],
+  places: Place[],
+) {
   return places.some((place) => matchesPlace(locations, place));
 }
 

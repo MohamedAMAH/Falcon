@@ -5,6 +5,7 @@ import { ModelFailure, type SessionRunner } from "./subscription.js";
 import { sortJob } from "./decisions.js";
 import type { Jev } from "./jev.js";
 import { collectSource, type Transport } from "./sources.js";
+import type { XingSearchPosition } from "./xing.js";
 
 type Handler = (item: QueueItem) => Promise<void | { wait: string }>;
 
@@ -152,6 +153,13 @@ export class Engine {
             (source) => source.id === result.source,
           );
           if (!source) return;
+          const xingCriteria =
+            source.id === "xing"
+              ? JSON.stringify([
+                  current.criteria.occupations,
+                  current.criteria.places,
+                ])
+              : null;
           await collectSource(
             source,
             current.criteria,
@@ -179,7 +187,7 @@ export class Engine {
                     source.id === "ba" ? current.criteria : undefined,
                   ),
               }),
-              ...(source.id === "ba" && {
+              ...((source.id === "ba" || source.id === "xing") && {
                 previousPosting: (id) =>
                   this.store.sourcePosting(source.id, id),
               }),
@@ -189,6 +197,24 @@ export class Engine {
                     this.store.get(`stellenwerk-crawl/${key}`, null),
                   write: (key, checkpoint) =>
                     this.store.set(`stellenwerk-crawl/${key}`, checkpoint),
+                },
+              }),
+              ...(xingCriteria && {
+                xingProgress: {
+                  read: () => {
+                    const saved = this.store.get<{
+                      criteria: string;
+                      position: XingSearchPosition;
+                    } | null>("xing-search-progress", null);
+                    return saved?.criteria === xingCriteria
+                      ? saved.position
+                      : undefined;
+                  },
+                  write: (position) =>
+                    this.store.set("xing-search-progress", {
+                      criteria: xingCriteria,
+                      position,
+                    }),
                 },
               }),
             },

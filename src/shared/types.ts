@@ -170,6 +170,12 @@ export interface SetupDrafts {
 
 export type SetupSecretKind = "apify" | "gmail";
 
+export interface PostingLocation {
+  city: string;
+  region: string;
+  country: string;
+}
+
 export interface Posting {
   source: string;
   externalId: string;
@@ -184,6 +190,7 @@ export interface Posting {
   hours: number | null;
   postedAt: string | null;
   sourceUpdatedAt?: string;
+  sourceLocations?: PostingLocation[];
   description: string;
   sourceText: string;
   complete: boolean;
