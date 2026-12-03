@@ -2027,15 +2027,19 @@ test("saved portal logins are returned in order for employer HTTPS pages", () =>
   }
 });
 
-test("search holds one run and saves the exact criteria used for each", async () => {
+test("search schedules from collection completion and saves the criteria for each run", async () => {
   const store = new Store(":memory:");
   const settings = store.settings();
-  const setTerm = (term) =>
+  const setTerm = (term, intervalMinutes) =>
     store.set("settings", {
       ...settings,
       step: 7,
       sources: [settings.sources[0]],
-      preferences: { ...settings.preferences, occupations: [term] },
+      preferences: {
+        ...settings.preferences,
+        occupations: [term],
+        intervalMinutes,
+      },
     });
   let release;
   const latch = new Promise((resolve) => {
@@ -2055,13 +2059,24 @@ test("search holds one run and saves the exact criteria used for each", async ()
       },
     },
   );
-  setTerm("First");
+  setTerm("First", 60);
+  assert.equal(engine.snapshot([]).nextSearchAt, null);
   const first = engine.search();
   await engine.search();
   assert.equal(calls, 1);
+  store.run(
+    "UPDATE searches SET started=? WHERE id=?",
+    new Date(Date.now() - 45 * 60_000).toISOString(),
+    store.lastFullSearch().id,
+  );
+  assert.equal(engine.snapshot([]).nextSearchAt, null);
   release();
   await first;
-  setTerm("Second");
+  assert.equal(
+    Date.parse(engine.snapshot([]).nextSearchAt),
+    Date.parse(store.lastFullSearch().finished) + 60 * 60_000,
+  );
+  setTerm("Second", 120);
   await engine.search();
   assert.deepEqual(
     store.searches().map((run) => run.criteria.occupations),
@@ -2069,12 +2084,18 @@ test("search holds one run and saves the exact criteria used for each", async ()
   );
   const scheduled = engine.snapshot([]).nextSearchAt;
   const original = store.lastFullSearch();
+  assert.equal(
+    Date.parse(scheduled),
+    Date.parse(original.finished) + 120 * 60_000,
+  );
   const retry = settings.sources[0];
   store.set("settings", {
     ...store.settings(),
     sources: [retry, { ...settings.sources[1], enabled: true }],
   });
-  await engine.search(retry.id);
+  const retryRun = engine.search(retry.id);
+  assert.equal(engine.snapshot([]).nextSearchAt, null);
+  await retryRun;
   const latest = store.searches()[0];
   assert.equal(latest.retry, true);
   assert.deepEqual(
@@ -2083,6 +2104,7 @@ test("search holds one run and saves the exact criteria used for each", async ()
   );
   assert.equal(store.lastFullSearch().id, original.id);
   assert.equal(engine.snapshot([]).nextSearchAt, scheduled);
+  store.db.close();
 });
 
 test("opening a previously extracted CV recovers its header and body formatting from the original PDF", async () => {

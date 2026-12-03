@@ -399,8 +399,8 @@ export function LiveSearch({
 
       <div className="sp-row">
         <span>
-          <strong>Search again every</strong>
-          <small>Falcon keeps searching while it runs in the tray.</small>
+          <strong>Wait between searches</strong>
+          <small>The wait starts when Falcon finishes collecting postings.</small>
         </span>
         <span className="sp-level sp-level-wide">
           <Dropdown
@@ -409,10 +409,11 @@ export function LiveSearch({
             value={String(prefs.intervalMinutes)}
             options={[
               { value: "30", label: "30 minutes" },
-              { value: "60", label: "Hour" },
+              { value: "60", label: "1 hour" },
               { value: "120", label: "2 hours" },
               { value: "240", label: "4 hours" },
-              ...(["30", "60", "120", "240"].includes(
+              { value: "1440", label: "1 day" },
+              ...(["30", "60", "120", "240", "1440"].includes(
                 String(prefs.intervalMinutes),
               )
                 ? []

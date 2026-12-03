@@ -39,8 +39,8 @@ export function Sources() {
         <div>
           <h1>Sources</h1>
           <p>
-            The job boards Falcon searches for new postings every{" "}
-            {data.settings.preferences.intervalMinutes} minutes.
+            Falcon waits {data.settings.preferences.intervalMinutes} minutes
+            after each search finishes before starting the next one.
           </p>
         </div>
         <div className="db-head-actions">

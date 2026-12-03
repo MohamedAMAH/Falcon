@@ -1,5 +1,11 @@
 import { ONBOARDING_COMPLETE } from "../shared/types.js";
-import type { Lane, Provider, QueueItem, Snapshot } from "../shared/types.js";
+import type {
+  Lane,
+  Provider,
+  QueueItem,
+  SearchRun,
+  Snapshot,
+} from "../shared/types.js";
 import { lanes, now, type Store } from "./store.js";
 import { ModelFailure, type SessionRunner } from "./subscription.js";
 import { sortJob } from "./decisions.js";
@@ -41,7 +47,7 @@ export class Engine {
       )
         return;
       const previous = this.store.searches()[0];
-      const next = this.nextSearchAt();
+      const next = this.nextSearchAt(previous);
       if (
         previous &&
         (!previous.finished || (next && Date.now() >= Date.parse(next)))
@@ -86,14 +92,19 @@ export class Engine {
     this.tick();
   }
 
-  private nextSearchAt() {
-    if (this.store.get("searchPaused", false)) return null;
+  private nextSearchAt(latest: SearchRun | undefined) {
+    if (
+      this.searchRunning ||
+      !latest?.finished ||
+      this.store.get("searchPaused", false)
+    )
+      return null;
     const { sources, preferences } = this.store.settings();
     if (!sources.some((source) => source.enabled)) return null;
-    const last = this.store.lastFullSearch();
-    return last
+    const last = latest.retry ? this.store.lastFullSearch() : latest;
+    return last?.finished
       ? new Date(
-          Date.parse(last.started) + preferences.intervalMinutes * 60_000,
+          Date.parse(last.finished) + preferences.intervalMinutes * 60_000,
         ).toISOString()
       : null;
   }
@@ -146,7 +157,7 @@ export class Engine {
       const current = this.store.searches()[0];
       if (!current) throw new Error("The search could not be created.");
       this.store.event("Search started.");
-      await Promise.all(
+      const collections = await Promise.allSettled(
         current.results.map(async (result) => {
           if (!["pending", "running"].includes(result.state)) return;
           const source = settings.sources.find(
@@ -221,6 +232,10 @@ export class Engine {
           );
         }),
       );
+      const failed = collections.find(
+        (collection) => collection.status === "rejected",
+      );
+      if (failed) throw failed.reason;
       current.finished = now();
       this.store.updateSearch(current);
       const count = current.results.reduce((sum, source) => sum + source.count, 0);
@@ -333,6 +348,7 @@ export class Engine {
   }
 
   snapshot(reminders: number[]): Snapshot {
+    const searches = this.store.searches();
     return {
       settings: this.store.settings(),
       jobs: this.store.jobs(),
@@ -348,12 +364,12 @@ export class Engine {
       quota: this.store.get("quota", null),
       activity: this.store.activity(),
       sessions: this.store.sessions(),
-      searches: this.store.searches(),
+      searches,
       reminders,
       jobsSeenThrough: this.store.get("jobs-seen-through", 0),
       jobSources: this.store.jobSources(),
       weeklyApplicationGoal: this.store.get("weekly-application-goal", 10),
-      nextSearchAt: this.nextSearchAt(),
+      nextSearchAt: this.nextSearchAt(searches[0]),
     };
   }
 }

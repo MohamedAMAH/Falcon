@@ -248,7 +248,7 @@ function SourcesCard() {
           ? "Searching now"
           : data.paused.sorting
             ? "Paused"
-            : `Every ${data.settings.preferences.intervalMinutes} min`
+            : `${data.settings.preferences.intervalMinutes} min between searches`
       }
       className="db-sources-card"
       action={
