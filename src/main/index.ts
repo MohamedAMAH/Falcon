@@ -1007,6 +1007,8 @@ async function initialize() {
     minHeight: 540,
     show: false,
     backgroundColor: "#eceee3",
+    // Falcon draws its own title strip and window buttons (macOS keeps its own).
+    ...(process.platform !== "darwin" && { titleBarStyle: "hidden" as const }),
     webPreferences: {
       preload: join(here, "preload.cjs"),
       contextIsolation: true,

@@ -12,6 +12,7 @@ import setupCss from "./setup/setup.css?url";
 import "./setup-connections.css";
 import "./dashboard/dashboard.css";
 import { Dashboard } from "./dashboard/Dashboard";
+import { TitleBar } from "./title-bar";
 import type { Command, Settings, Snapshot } from "../shared/types";
 import { ONBOARDING_COMPLETE } from "../shared/types";
 import { ErrorMessage, Loading } from "./ui";
@@ -225,4 +226,9 @@ function App() {
   return <Dashboard {...props} error={error} />;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <>
+    <TitleBar />
+    <App />
+  </>,
+);
