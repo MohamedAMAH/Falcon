@@ -438,7 +438,9 @@ async function run(command: Command) {
         throw new Error("Enable this source before retrying it.");
       void engine
         .search(command.type === "retry-source" ? command.id : undefined)
-        .catch(() => store.event("Search failed. See Sources.", true));
+        .catch(() =>
+          store.event("The search failed. See Sources for details.", true),
+        );
       return;
     case "recheck":
       return engine.recheck();

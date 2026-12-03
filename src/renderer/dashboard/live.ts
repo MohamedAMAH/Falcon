@@ -115,13 +115,13 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
 
 /* Dashboard tasks and their wording for the activity log. */
 const sessionPhrases: Record<string, [done: string, doing: string]> = {
-  "sort posting": ["Sorted a posting", "sorting a posting"],
-  "tailor documents": ["Tailored application documents", "tailoring documents"],
+  "sort posting": ["sorted a posting", "sorting a posting"],
+  "tailor documents": ["tailored application documents", "tailoring documents"],
   "match application answers": [
-    "Matched saved application answers",
+    "matched saved application answers",
     "matching form questions",
   ],
-  "match application email": ["Matched an application email", "matching email"],
+  "match application email": ["matched an application email", "matching email"],
 };
 
 const sessionKey = (task: string) =>
@@ -129,13 +129,15 @@ const sessionKey = (task: string) =>
 
 function sessionSentence(task: string, model: string | null, outcome: string) {
   const [done, doing] = sessionPhrases[sessionKey(task)];
-  const by = model ? ` with ${model}` : "";
-  if (/^accepted$/i.test(outcome)) return `${done}${by}.`;
+  if (/^accepted$/i.test(outcome)) {
+    const result = `Falcon ${done}.`;
+    return model ? `${result} It used ${model}.` : result;
+  }
   if (/malformed/i.test(outcome))
-    return `The model gave an invalid reply while ${doing}.`;
+    return `The model returned an invalid answer. Falcon could not finish ${doing}.`;
   if (/limit/i.test(outcome))
-    return `The subscription limit interrupted ${doing}.`;
-  return `The model could not finish ${doing}.`;
+    return `Falcon could not finish ${doing}. The subscription limit was reached.`;
+  return `The model session failed. Falcon could not finish ${doing}.`;
 }
 
 function activityMessage(message: string) {

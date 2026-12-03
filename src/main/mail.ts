@@ -540,7 +540,9 @@ export async function matchMail(
       const match = await jevMailMatch(jev, message, plausible);
       if (match) return match;
     } catch {
-      store.event("Inbox matching switched from Jev to AI.");
+      store.event(
+        "Jev could not match the email. Falcon switched to the inbox model.",
+      );
     }
   }
   const schema = {

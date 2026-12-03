@@ -733,7 +733,10 @@ async function fillAndSubmit(
           : "Open BrowserOS Neo and resume the application.",
       );
     } else if (store.application(item.jobId)?.state === "submitted") {
-      store.event("Could not save the application receipt.", true);
+      store.event(
+        "The employer confirmed the application. Falcon could not save the receipt.",
+        true,
+      );
     }
   }
 }

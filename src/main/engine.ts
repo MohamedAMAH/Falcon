@@ -48,7 +48,7 @@ export class Engine {
       ) {
         void this.search().catch(() =>
           this.store.event(
-            "Scheduled search failed. See Sources.",
+            "The scheduled search failed. See Sources for details.",
             true,
           ),
         );
@@ -225,7 +225,7 @@ export class Engine {
       this.store.updateSearch(current);
       const count = current.results.reduce((sum, source) => sum + source.count, 0);
       this.store.event(
-        `Search finished with ${count} ${count === 1 ? "result" : "results"}.`,
+        `The search finished. Falcon collected ${count} ${count === 1 ? "result" : "results"}.`,
       );
     } finally {
       this.searchRunning = false;
@@ -298,7 +298,10 @@ export class Engine {
         this.providerPause()
       ) {
         this.store.settle(task.id, "waiting", message, this.providerPause()!);
-        this.store.event("The subscription limit paused work.", true);
+        this.store.event(
+          "Falcon reached the subscription limit. The task is waiting to resume.",
+          true,
+        );
       } else {
         if (task.lane === "sorting") {
           const job = this.store.job(task.jobId);
@@ -316,9 +319,9 @@ export class Engine {
         this.store.settle(task.id, "failed", message);
         this.store.event(
           {
-            sorting: "The posting could not be sorted.",
-            tailoring: "The application draft could not be tailored.",
-            applying: "The application could not continue.",
+            sorting: "Falcon could not sort the posting. See the queue for details.",
+            tailoring: "Falcon could not tailor the draft. See the queue for details.",
+            applying: "Falcon could not continue the application. See the queue for details.",
           }[task.lane],
           true,
         );
