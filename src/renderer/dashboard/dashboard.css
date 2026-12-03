@@ -1269,9 +1269,9 @@
 }
 .db-log li {
   display: grid;
-  grid-template-columns: max-content max-content minmax(0, 1fr);
+  grid-template-columns: 3.75rem 4.5rem minmax(0, 1fr);
   align-items: baseline;
-  gap: 12px;
+  column-gap: 16px;
   padding: var(--row) 4px;
   border-top: 1px solid var(--line);
   font-size: 0.88rem;
