@@ -1,6 +1,9 @@
-/* Window title strip with Falcon's own window buttons. */
+/* Window title strip. The window buttons are Chirp's, unchanged. */
 :root {
-  --title-bar: 36px;
+  --title-bar: 40px;
+  --title-cream: #ebebd8;
+  --title-forest: #455230;
+  --title-tint: color-mix(in srgb, var(--title-forest) 11%, var(--title-cream));
 }
 body {
   padding-top: var(--title-bar);
@@ -11,7 +14,7 @@ body {
   z-index: 1000;
   height: var(--title-bar);
   display: flex;
-  align-items: center;
+  align-items: stretch;
   justify-content: space-between;
   padding-left: 14px;
   background: #eceee3;
@@ -33,42 +36,64 @@ body {
   height: 16px;
   border-radius: 4px;
 }
+
+/* Chirp's window buttons */
 .title-bar-controls {
+  align-self: flex-start;
+  height: 40px;
   display: flex;
-  height: 100%;
   -webkit-app-region: no-drag;
 }
 .title-bar-controls button {
-  all: unset;
-  box-sizing: border-box;
   display: grid;
   place-items: center;
   width: 46px;
-  height: 100%;
-  color: #455230;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--title-forest);
   cursor: pointer;
-  transition:
-    background 140ms ease,
-    color 140ms ease;
+  transition: background 120ms ease-out;
 }
 .title-bar-controls button:hover {
-  background: rgb(69 82 48 / 0.1);
+  background: var(--title-tint);
 }
-.title-bar-controls button:active {
-  background: rgb(69 82 48 / 0.18);
-}
-.title-bar-controls button.is-close:hover {
-  background: #455230;
-  color: #f5f8ea;
-}
-.title-bar-controls button.is-close:active {
-  background: #3a4628;
-  color: #f5f8ea;
+.title-bar-controls .close:hover {
+  background: var(--title-forest);
+  color: var(--title-cream);
 }
 .title-bar-controls button:focus-visible {
   outline: 2px solid #637545;
   outline-offset: -3px;
 }
+.title-bar-controls svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.title-bar-controls .duo {
+  fill: currentColor;
+  fill-opacity: 0.18;
+  transition:
+    fill 160ms ease-out,
+    fill-opacity 160ms ease-out;
+}
+.title-bar-controls button:hover .duo {
+  fill-opacity: 0.3;
+}
+.title-bar-controls .restore,
+.title-bar[data-maximized="true"] .title-bar-controls .enlarge {
+  display: none;
+}
+.title-bar[data-maximized="true"] .title-bar-controls .restore {
+  display: block;
+}
+
 /* The app fills the window below the strip instead of the whole window. */
 body .db-app,
 body .sp-app {
