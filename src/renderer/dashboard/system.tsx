@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
-import { SaveActions, SaveButton, stamp } from "../ui";
+import { SaveActions, SaveButton, stamp, SaveReveal } from "../ui";
 import type { ActivityItem, Source } from "./data";
 import { isActive, laneLabels, modeList } from "./live";
 import { cx, useDash } from "./state";
@@ -201,7 +201,7 @@ function SourceCard({ source }: { source: Source }) {
               onChange={(event) => setBudget(event.target.value)}
             />
           </label>
-          {budget !== undefined && (
+          <SaveReveal show={budget !== undefined || busy}>
             <SaveActions>
               <SaveButton
                 type="submit"
@@ -212,7 +212,7 @@ function SourceCard({ source }: { source: Source }) {
                 Save
               </SaveButton>
             </SaveActions>
-          )}
+          </SaveReveal>
         </form>
       )}
       <footer>
