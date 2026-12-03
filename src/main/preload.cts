@@ -6,6 +6,15 @@ const bridge: DesktopApi = {
   run: (command) => ipcRenderer.invoke("falcon:run", command),
   setupSecret: (kind) => ipcRenderer.invoke("falcon:setup-secret", kind),
   connectionSecret: (id) => ipcRenderer.invoke("falcon:connection-secret", id),
+  windowControl: (action) => ipcRenderer.invoke("falcon:window", action),
+  onWindowState: (listener) => {
+    const changed = (_event: unknown, maximized: boolean) =>
+      listener(maximized);
+    ipcRenderer.on("falcon:window-state", changed);
+    return () => {
+      ipcRenderer.removeListener("falcon:window-state", changed);
+    };
+  },
   onCvSelected: (listener) => {
     const selected = () => listener();
     ipcRenderer.on("falcon:cv-selected", selected);

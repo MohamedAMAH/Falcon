@@ -936,6 +936,20 @@ async function initialize() {
     )
       throw new Error("The Falcon desktop window is required.");
   };
+  ipcMain.handle(
+    "falcon:window",
+    (event, action: "minimize" | "maximize" | "close" | "state") => {
+      requireMainFrame(event);
+      if (!window) return false;
+      if (action === "minimize") window.minimize();
+      else if (action === "maximize")
+        if (window.isMaximized()) window.unmaximize();
+        else window.maximize();
+      // Closing goes through the normal close handler, which keeps Falcon in the tray.
+      else if (action === "close") window.close();
+      return window.isMaximized();
+    },
+  );
   ipcMain.handle("falcon:snapshot", (event) => {
     requireMainFrame(event);
     return {
@@ -1008,6 +1022,10 @@ async function initialize() {
       window?.hide();
     }
   });
+  const sendWindowState = () =>
+    window?.webContents.send("falcon:window-state", window.isMaximized());
+  window.on("maximize", sendWindowState);
+  window.on("unmaximize", sendWindowState);
   window.once("ready-to-show", () => {
     window?.maximize();
     present();

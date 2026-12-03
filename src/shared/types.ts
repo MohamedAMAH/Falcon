@@ -479,6 +479,11 @@ export interface DesktopApi {
   setupSecret(kind: SetupSecretKind): Promise<string>;
   /** A saved Apify token or Jev key, read only when the person asks to see it. */
   connectionSecret(id: string): Promise<string>;
+  /** Falcon's own window buttons. Resolves to whether the window is maximized. */
+  windowControl(
+    action: "minimize" | "maximize" | "close" | "state",
+  ): Promise<boolean>;
+  onWindowState(listener: (maximized: boolean) => void): () => void;
   onCvSelected(listener: () => void): () => void;
   dropCv(file: File): Promise<void>;
   preview(id: number, file: string): Promise<Uint8Array>;
