@@ -16,6 +16,12 @@ import {
   resumeApplication,
   runApplication,
 } from "../dist/desktop/main/portal.js";
+import {
+  availablePortalLogins,
+  portalAccount,
+  portalLoginScope,
+  rememberPortalLogin,
+} from "../dist/desktop/main/portal-logins.js";
 import { folderName, Store } from "../dist/desktop/main/store.js";
 import { posting, sampleProfile } from "./samples.mjs";
 
@@ -165,13 +171,22 @@ test("application preparation asks for required answers and keeps selected attac
   );
 });
 
-test("applying tries saved logins in order and pauses for verification", async (t) => {
-  for (const outcome of ["accepted", "verification", "rejected"]) {
+test("applying learns verified portal logins and handles registration and verification", async (t) => {
+  for (const outcome of [
+    "accepted",
+    "preferred",
+    "registration",
+    "verification",
+    "rejected",
+    "ambiguous",
+  ]) {
     await t.test(outcome, async (t) => {
       const store = new Store(":memory:");
       t.after(() => store.db.close());
       const id = store.ingest(posting()).jobId;
       const route = "https://careers.example.com/apply";
+      const signInRoute = "https://careers.example.com/sign-in";
+      const portal = portalLoginScope(new URL(route), store.job(id).company);
       store.saveApplication({
         ...newApplication(id, route, 1),
         state: "entry-point",
@@ -179,13 +194,43 @@ test("applying tries saved logins in order and pauses for verification", async (
       });
       store.enqueue("applying", id, { draftId: 1 });
       const task = store.claim("applying");
+      const otherRoute = "https://careers.example.com/another-application";
+      let otherTask;
+      if (outcome === "accepted") {
+        const other = store.ingest(
+          posting({
+            externalId: "other",
+            title: "Another role",
+            url: "https://jobs.example.com/other",
+          }),
+        ).jobId;
+        store.saveApplication({
+          ...newApplication(other, otherRoute, 1),
+          state: "entry-point",
+          autoSubmit: true,
+        });
+        store.enqueue("applying", other, { draftId: 1 });
+        otherTask = store.claim("applying");
+      }
       const logins = ["first", "second", "third"].map((id) => ({
         id,
         identity: id + "@example.test",
         password: "fixture-password-" + id,
       }));
+      for (const { id, identity } of logins)
+        store.saveConnection(
+          { id, identity, label: identity, kind: "site" },
+          Buffer.from("fixture"),
+        );
+      rememberPortalLogin(
+        store,
+        portal,
+        outcome === "preferred" ? "third" : "first",
+        "accepted",
+      );
       const attempts = [];
       const values = new Map();
+      let registrationReturns = 0;
       let step = "sign-in";
       let text = "Sign in";
       const loginFields = [
@@ -204,8 +249,20 @@ test("applying tries saved logins in order and pauses for verification", async (
         async open() {
           return { page: 1 };
         },
+        async navigate(_tab, url) {
+          assert.equal(step, "registration");
+          assert.equal(url, signInRoute);
+          registrationReturns++;
+          step = "sign-in";
+          text = "Sign in";
+        },
         async snapshot() {
-          const fields = step === "sign-in" ? loginFields : [];
+          const fields =
+            step === "sign-in"
+              ? loginFields
+              : step === "registration"
+                ? [loginFields[0]]
+                : [];
           const refs = fields.map(({ key, label }) => ({
             ref: key,
             role: "textbox",
@@ -213,35 +270,98 @@ test("applying tries saved logins in order and pauses for verification", async (
           }));
           if (step === "sign-in")
             refs.push({ ref: "sign-in", role: "button", name: "Sign in" });
-          return { url: route, text, fields, refs, formActions: [route] };
+          if (step === "accepted")
+            refs.push({ ref: "sign-out", role: "link", name: "Sign out" });
+          const url =
+            step === "sign-in"
+              ? signInRoute
+              : step === "registration"
+                ? "https://careers.example.com/register"
+                : route;
+          return { url, text, fields, refs, formActions: [url] };
         },
         async fill(_tab, ref, value) {
+          assert.equal(step, "sign-in");
           values.set(ref, value);
         },
         async click(_tab, ref) {
           assert.equal(ref, "sign-in");
-          const login = logins[attempts.length];
-          assert.equal(values.get("email"), login.identity);
+          const login = logins.find(
+            ({ identity }) => identity === values.get("email"),
+          );
+          assert.ok(login);
           assert.equal(values.get("password"), login.password);
           attempts.push(login.id);
-          if (login.id === "first" || outcome === "rejected") {
+          if (otherTask && attempts.length === 1) {
+            const result = await runApplication(
+              store,
+              tmpdir(),
+              otherTask,
+              store.settings(),
+              otherOptions(),
+            );
+            assert.match(result?.wait, /Another application is signing in/);
+          }
+          if (outcome === "ambiguous") {
+            step = "ambiguous";
+            text = "Application";
+          } else if (outcome === "registration" && login.id === "first") {
+            step = "registration";
+            text = "Create your account";
+          } else if (login.id === "first" || outcome === "rejected") {
             text = "Invalid credentials for attempt " + attempts.length;
           } else {
-            step = outcome;
+            step = outcome === "verification" ? "verification" : "accepted";
             text =
               outcome === "verification" ? "Verification code" : "Application";
           }
         },
       };
+      let reopened = 0;
+      const otherOptions = () => ({
+        logins: () => logins,
+        browser: async () => ({
+          ...browser,
+          async open() {
+            return { page: 2 };
+          },
+          async navigate(_tab, url) {
+            assert.equal(url, otherRoute);
+            reopened++;
+            step = "accepted";
+            text = "Application";
+          },
+          async fill() {
+            assert.fail("A concurrent job tried to fill the sign-in form.");
+          },
+        }),
+      });
       await runApplication(store, tmpdir(), task, store.settings(), {
         browser: async () => browser,
         logins: () => logins,
       });
       assert.deepEqual(
         attempts,
-        outcome === "rejected"
-          ? ["first", "second", "third"]
-          : ["first", "second"],
+        {
+          accepted: ["first", "second"],
+          preferred: ["third"],
+          registration: ["first", "second"],
+          verification: ["first", "second"],
+          rejected: ["first", "second", "third"],
+          ambiguous: ["first"],
+        }[outcome],
+      );
+      assert.equal(registrationReturns, Number(outcome === "registration"));
+      assert.deepEqual(
+        availablePortalLogins(store, portal, logins).map(({ id }) => id),
+        {
+          accepted: ["second", "third"],
+          preferred: ["third", "first", "second"],
+          registration: ["second", "third"],
+          verification: ["third"],
+          rejected: [],
+          ambiguous: ["second", "third"],
+        }[outcome],
       );
       const application = store.application(id);
       assert.equal(application.state, "needs-input");
@@ -249,9 +369,199 @@ test("applying tries saved logins in order and pauses for verification", async (
         application.details,
         {
           accepted: /another application step/,
+          preferred: /another application step/,
+          registration: /another application step/,
           verification: /verification/,
-          rejected: /rejected your saved logins/,
+          rejected: /available saved logins/,
+          ambiguous: /could not confirm the sign-in/,
         }[outcome],
+      );
+      if (otherTask) {
+        step = "sign-in";
+        text = "Sign in";
+        await runApplication(
+          store,
+          tmpdir(),
+          otherTask,
+          store.settings(),
+          otherOptions(),
+        );
+        assert.equal(reopened, 1);
+        assert.match(
+          store.application(otherTask.jobId).details,
+          /another application step/,
+        );
+      }
+    });
+  }
+});
+
+test("new portals register once with the first saved login", async (t) => {
+  for (const outcome of [
+    "created",
+    "existing",
+    "verification",
+    "no-registration",
+  ]) {
+    await t.test(outcome, async (t) => {
+      const store = new Store(":memory:");
+      t.after(() => store.db.close());
+      const logins = ["first", "second"].map((id) => ({
+        id,
+        identity: id + "@example.test",
+        password: "fixture-password-" + id,
+      }));
+      for (const { id, identity } of logins)
+        store.saveConnection(
+          { id, identity, label: identity, kind: "site" },
+          Buffer.from("fixture"),
+        );
+      const origin = "https://careers.example.com";
+      const route = origin + "/apply";
+      const loginUrl = origin + "/sign-in";
+      const registrationUrl = origin + "/register";
+      const id = store.ingest(posting()).jobId;
+      store.saveApplication({
+        ...newApplication(id, route, 1),
+        state: "entry-point",
+        autoSubmit: true,
+      });
+      store.enqueue("applying", id, { draftId: 1 });
+      const task = store.claim("applying");
+      const portal = portalLoginScope(new URL(route), store.job(id).company);
+      let step = "sign-in";
+      let text = "Sign in";
+      const submitted = [];
+      const values = new Map();
+      const browser = {
+        async open() {
+          return { page: 1 };
+        },
+        async navigate(_tab, url) {
+          assert.equal(step, "register");
+          assert.equal(url, loginUrl);
+          step = "sign-in";
+          text = "Sign in";
+          values.clear();
+        },
+        async snapshot() {
+          const registering = step === "register";
+          const signingIn = step === "sign-in";
+          const fields =
+            registering || signingIn
+              ? [
+                  { key: "email", label: "Email", type: "email" },
+                  { key: "password", label: "Password", type: "password" },
+                  ...(registering
+                    ? [
+                        {
+                          key: "confirm",
+                          label: "Confirm password",
+                          type: "password",
+                        },
+                      ]
+                    : []),
+                ].map((field) => ({
+                  ...field,
+                  autocomplete: "",
+                  form: 0,
+                  required: true,
+                  filled: values.has(field.key),
+                  invalid: false,
+                  options: [],
+                }))
+              : [];
+          const refs = fields.map(({ key, label }) => ({
+            ref: key,
+            role: "textbox",
+            name: label,
+          }));
+          if (signingIn) {
+            refs.push({ ref: "login", role: "button", name: "Sign in" });
+            if (outcome !== "no-registration")
+              refs.push({
+                ref: "open",
+                role: "link",
+                name: "Create an account",
+              });
+          }
+          if (registering)
+            refs.push({
+              ref: "create",
+              role: "button",
+              name: "Create account",
+            });
+          if (step === "accepted")
+            refs.push({ ref: "logout", role: "link", name: "Sign out" });
+          const url = registering
+            ? registrationUrl
+            : signingIn
+              ? loginUrl
+              : route;
+          return { url, text, fields, refs, formActions: [url] };
+        },
+        async fill(_tab, ref, value) {
+          values.set(ref, value);
+        },
+        async click(_tab, ref) {
+          if (ref === "open") {
+            assert.equal(values.size, 0);
+            step = "register";
+            text = "Create an account";
+            return;
+          }
+          assert.equal(values.get("email"), logins[0].identity);
+          assert.equal(values.get("password"), logins[0].password);
+          submitted.push(ref);
+          if (ref === "create") {
+            assert.equal(portalAccount(store, portal).state, "registering");
+            assert.equal(values.get("confirm"), logins[0].password);
+            if (outcome === "existing") {
+              text = "An account with this email already exists.";
+              return;
+            }
+            if (outcome === "verification") {
+              step = "verify";
+              text = "Check your email to activate your account.";
+              return;
+            }
+          } else {
+            assert.equal(ref, "login");
+            assert.equal(portalAccount(store, portal).state, "sign-in");
+          }
+          step = "accepted";
+          text = "Application";
+        },
+      };
+      await runApplication(store, tmpdir(), task, store.settings(), {
+        browser: async () => browser,
+        logins: () => logins,
+      });
+      assert.deepEqual(
+        submitted,
+        {
+          created: ["create"],
+          existing: ["create", "login"],
+          verification: ["create"],
+          "no-registration": [],
+        }[outcome],
+      );
+      assert.deepEqual(
+        portalAccount(store, portal),
+        outcome === "no-registration"
+          ? null
+          : {
+              id: "first",
+              state: outcome === "verification" ? "registering" : "verified",
+            },
+      );
+      assert.match(
+        store.application(id).details,
+        outcome === "verification"
+          ? /verification/
+          : outcome === "no-registration"
+            ? /complete registration/i
+            : /another application step/,
       );
     });
   }

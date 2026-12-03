@@ -1,6 +1,5 @@
 import { access, copyFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { PDFDocument } from "pdf-lib";
 import { documentKindFor } from "../shared/documents.js";
 import type {
@@ -23,6 +22,17 @@ import {
   type PortalSnapshot,
   type PortalTab,
 } from "./portal-browser.js";
+import {
+  availablePortalLogins,
+  holdPortalSignIn,
+  pausePortalSignIns,
+  portalAccount,
+  portalLoginScope,
+  portalSignInsPaused,
+  rememberPortalLogin,
+  savePortalAccount,
+  securePortalUrl,
+} from "./portal-logins.js";
 import { folderName, now, type Store } from "./store.js";
 import type { SessionRunner } from "./subscription.js";
 import type { Transport } from "./sources.js";
@@ -33,9 +43,16 @@ type Checkpoint = {
   uploads: string[];
   started?: boolean;
   attemptedLogins?: string[];
+  pendingLogin?: { id: string; url?: string; registration?: true };
+  registrationOpened?: true;
+  registrationReturn?: string;
+  verifiedLogin?: true;
+  refreshLogin?: true;
+  /** Older checkpoints recorded a redirect as a successful login. */
   loginStatus?: "pending" | "signed-in";
 };
 type SiteLogin = { id: string; identity: string; password: string };
+type RegistrationName = { firstName: string; lastName: string; name: string };
 
 const uncertain =
   "Falcon could not verify the submission. Check the employer portal or wait for a receipt before trying again.";
@@ -46,7 +63,19 @@ const blocked =
 const loginBlocked =
   /(?:complete|solve) (?:the )?(?:re)?captcha|captcha required|too many (?:login |sign[- ]in )?attempts|account (?:is )?locked|zu viele (?:anmelde)?versuche|konto (?:ist )?gesperrt/i;
 const loginRejected =
-  /(?:incorrect|invalid|wrong) (?:login|credentials|username|e-?mail|password)|(?:username|e-?mail|password|credentials) (?:is |are )?(?:incorrect|invalid|wrong)|account (?:was )?not found|(?:falsch|ungültig)(?:e[rns]?)? (?:anmeldedaten|benutzername|e-mail|passwort)|(?:anmeldedaten|benutzername|e-mail|passwort)[^.\n]{0,40}(?:falsch|ungültig)/i;
+  /(?:incorrect|invalid|wrong) (?:login|credentials|username|e-?mail|password)|(?:username|e-?mail|password|credentials) (?:is |are )?(?:incorrect|invalid|wrong)|(?:account|konto) (?:was |wurde )?(?:not found|nicht gefunden)|(?:falsch|ungültig)(?:e[rns]?)? (?:anmeldedaten|benutzername|e-mail|passwort)|(?:anmeldedaten|benutzername|e-mail|passwort)[^.\n]{0,40}(?:falsch|ungültig)/i;
+const registrationRoute =
+  /(?:^|\/)(?:register|sign[-_]?up|registration|create[-_]?account|registrierung|registrieren)(?:[/.]|$)/i;
+const registrationLabel =
+  /^(?:sign up|register|registration|create (?:(?:a|an|your) )?(?:(?:new|candidate|applicant) )?account|registrierung|registrieren|(?:benutzerkonto|bewerberkonto|konto) erstellen)[.!]?$/i;
+const registrationComplete =
+  /(?:account|konto)[^.\n]{0,70}(?:already exists|existiert bereits)|(?:e-?mail|username|benutzername)[^.\n]{0,40}(?:already (?:in use|registered|taken)|bereits (?:vergeben|registriert))|(?:account (?:has been |was )?(?:successfully )?created|registration (?:is )?(?:complete|successful)|konto (?:wurde )?erstellt|registrierung erfolgreich)/i;
+const registrationVerification =
+  /verify (?:your )?e-?mail|check your (?:e-?mail|inbox)|verification e-?mail|activation link|e-mail(?:-adresse)? bestätigen|aktivierungslink/i;
+const signInLabel = /^(?:sign in|log in|login|anmelden|einloggen)$/i;
+const signedInControl =
+  /^(?:sign out|log out|logout|abmelden|ausloggen)(?:\s.*)?$|^(?:signed in as|angemeldet als)\s+\S/i;
+const maxSavedLoginAttempts = 3;
 const submit =
   /^(?:(?:submit|send) (?:(?:my|your|the|this) )?application|(?:meine |ihre |deine )?bewerbung (?:abschicken|absenden|einreichen|senden)|absenden|absenden der bewerbung)$/i;
 const next =
@@ -227,7 +256,7 @@ function credentialForm(page: PortalSnapshot) {
       type === "email" ||
       /username|e.?mail|benutzername/i.test(label + " " + autocomplete),
   );
-  const action = button(page, /^(?:sign in|log in|login|anmelden|einloggen)$/i);
+  const action = button(page, signInLabel);
   if (
     !action ||
     !identity?.ref ||
@@ -243,6 +272,46 @@ function credentialForm(page: PortalSnapshot) {
   };
 }
 
+function registrationPage(page: PortalSnapshot) {
+  return (
+    registrationRoute.test(new URL(page.url).pathname) ||
+    (!credentialForm(page) &&
+      (page.refs.some(
+        ({ role, name }) =>
+          (role === "heading" ||
+            (role === "button" && page.fields.length > 0)) &&
+          registrationLabel.test(name.trim()),
+      ) ||
+        page.formActions.some((url) =>
+          registrationRoute.test(new URL(url).pathname),
+        )))
+  );
+}
+
+function showsSignedInAccount(page: PortalSnapshot) {
+  return (
+    !credentialForm(page) &&
+    page.refs.some(
+      ({ role, name }) =>
+        ["button", "link", "menuitem"].includes(role) &&
+        signedInControl.test(name.trim()),
+    )
+  );
+}
+
+function belongsToPortal(page: PortalSnapshot, origin: string) {
+  const url = new URL(page.url);
+  return (
+    url.origin === origin &&
+    !url.username &&
+    !url.password &&
+    page.formActions.every((action) => {
+      const target = new URL(action);
+      return target.origin === origin && !target.username && !target.password;
+    })
+  );
+}
+
 async function signIn(
   browser: ApplicationBrowser,
   tab: PortalTab,
@@ -253,18 +322,14 @@ async function signIn(
   const initial = credentialForm(snapshot);
   if (!initial) return snapshot;
   const origin = new URL(snapshot.url).origin;
-  const formAtPortal = (page: PortalSnapshot) => {
-    const url = new URL(page.url);
-    return url.origin === origin &&
-      !url.username &&
-      !url.password &&
-      !page.partial &&
-      !blocked.test(page.text) &&
-      !loginBlocked.test(page.text) &&
-      page.formActions.every((action) => new URL(action).origin === origin)
+  const formAtPortal = (page: PortalSnapshot) =>
+    belongsToPortal(page, origin) &&
+    !page.partial &&
+    !blocked.test(page.text) &&
+    !loginBlocked.test(page.text) &&
+    !registrationPage(page)
       ? credentialForm(page)
       : null;
-  };
   await browser.fill(tab, initial.identity, login.identity, false);
   const next = await browser.snapshot(tab);
   const form = formAtPortal(next);
@@ -275,14 +340,104 @@ async function signIn(
   if (!ready) return filled;
   recordAttempt();
   await browser.click(tab, ready.action);
-  let result = await browser.snapshot(tab);
-  for (let check = 0; check < 5; check++) {
-    if (!formAtPortal(result)) break;
-    if (loginRejected.test(result.text) && result.text !== filled.text) break;
-    await delay(500);
-    result = await browser.snapshot(tab);
+  return browser.snapshot(tab);
+}
+
+function registrationFields(
+  page: PortalSnapshot,
+  login: SiteLogin,
+  name: RegistrationName,
+) {
+  const fields = controls(page);
+  const passwords = fields.filter(({ type }) => type === "password");
+  if (!passwords.length || passwords.length > 2) return null;
+  const group = fields.filter(({ form }) => form === passwords[0].form);
+  if (passwords.some((field) => !group.includes(field))) return null;
+  const values = group.map((field) => {
+    const label = normalize(field.label + " " + field.key);
+    const autocomplete = field.autocomplete;
+    let value = "";
+    if (field.type === "password") value = login.password;
+    else if (["text", "email"].includes(field.type)) {
+      if (
+        field.type === "email" ||
+        /e.?mail|username|benutzername/i.test(label + " " + autocomplete)
+      )
+        value = login.identity;
+      else if (
+        /given-name|first.?name|vorname/i.test(label + " " + autocomplete)
+      )
+        value = name.firstName;
+      else if (
+        /family-name|last.?name|nachname/i.test(label + " " + autocomplete)
+      )
+        value = name.lastName;
+      else if (
+        /^full name\b|^vollständiger name\b/i.test(label) ||
+        autocomplete === "name"
+      )
+        value = name.name;
+    }
+    return { field, value };
+  });
+  if (
+    !values.some(
+      ({ field, value }) =>
+        field.type !== "password" && value === login.identity,
+    )
+  )
+    return null;
+  return values;
+}
+
+async function registerAccount(
+  browser: ApplicationBrowser,
+  tab: PortalTab,
+  snapshot: PortalSnapshot,
+  login: SiteLogin,
+  name: RegistrationName,
+  recordAttempt: () => void,
+) {
+  const origin = new URL(snapshot.url).origin;
+  const readFields = (page: PortalSnapshot) =>
+    belongsToPortal(page, origin) &&
+    !page.partial &&
+    !blocked.test(page.text) &&
+    !loginBlocked.test(page.text) &&
+    registrationPage(page)
+      ? registrationFields(page, login, name)
+      : null;
+  const initial = readFields(snapshot);
+  if (
+    !initial ||
+    initial.some(
+      ({ field, value }) =>
+        field.required && !field.filled && (!value || !field.ref),
+    )
+  )
+    return snapshot;
+  for (const { field, value } of initial) {
+    if (!value) continue;
+    const ref = readFields(snapshot)?.find(
+      (entry) => entry.field.questionKey === field.questionKey,
+    )?.field.ref;
+    if (!ref) return snapshot;
+    await browser.fill(tab, ref, value, false);
+    snapshot = await browser.snapshot(tab);
   }
-  return result;
+  const ready = readFields(snapshot);
+  const action = button(snapshot, registrationLabel);
+  if (
+    !ready ||
+    action?.role !== "button" ||
+    ready.some(
+      ({ field }) => field.invalid || (field.required && !field.filled),
+    )
+  )
+    return snapshot;
+  recordAttempt();
+  await browser.click(tab, action.ref);
+  return browser.snapshot(tab);
 }
 
 export function resumeApplication(store: Store, id: number) {
@@ -330,7 +485,7 @@ export async function runApplication(
   }
   const item = store.application(task.jobId);
   if (item?.autoSubmit && item.state === "entry-point" && item.draftId)
-    await fillAndSubmit(
+    return fillAndSubmit(
       store,
       root,
       item,
@@ -354,7 +509,9 @@ async function fillAndSubmit(
   const folder = join(root, "applications", folderName(job));
   const version = join(folder, `draft-${item.draftId}`);
   const browserKey = `application-browser:${item.jobId}`;
-  const origin = new URL(item.route).origin;
+  const route = new URL(item.route);
+  const origin = route.origin;
+  const portal = portalLoginScope(route, job.company);
   const prepared = { ...item.preparedAnswers };
   const saved = formAnswers(settings.answers, job.opportunity);
   const profile = settings.profile;
@@ -396,6 +553,8 @@ async function fillAndSubmit(
       });
   };
   let submitting = false;
+  let releaseSignIn: (() => void) | null = null;
+  let submittedLogin: string | undefined;
   try {
     let progress = store.get<Checkpoint | null>(browserKey, null);
     const browser = await open(progress?.tab);
@@ -408,72 +567,275 @@ async function fillAndSubmit(
       store.set(browserKey, progress);
     }
     const { tab } = progress;
+    if (progress.loginStatus) {
+      const id = progress.attemptedLogins?.at(-1);
+      if (id && !progress.pendingLogin && !progress.verifiedLogin)
+        progress.pendingLogin = { id };
+      delete progress.loginStatus;
+      store.set(browserKey, progress);
+    }
     const attempted = new Set<string>();
     const pages = new Set<string>();
     const matched = new Map<string, string>();
     let snapshot = await browser.snapshot(tab);
     for (let turn = 0; turn < 80; turn++) {
       if (current()?.state !== "entry-point") return;
-      if (
-        new URL(snapshot.url).origin !== origin ||
-        snapshot.formActions.some((action) => new URL(action).origin !== origin)
-      ) {
+      if (!belongsToPortal(snapshot, origin)) {
         pause(
           "The portal changed to a different website. Check the destination and continue in BrowserOS Neo.",
         );
         return;
       }
       if (snapshot.partial || blocked.test(snapshot.text)) {
+        if (
+          progress.pendingLogin &&
+          submittedLogin === progress.pendingLogin.id
+        )
+          pausePortalSignIns(store, origin);
         pause(
           "Complete the portal’s sign-in, verification, or blocked step in BrowserOS Neo, then resume.",
         );
         return;
       }
-      if (snapshot.fields.some((field) => field.type === "password")) {
-        const url = new URL(snapshot.url);
-        if (loginBlocked.test(snapshot.text)) {
+      const registration = registrationPage(snapshot);
+      const form = credentialForm(snapshot);
+      const signedIn = !registration && showsSignedInAccount(snapshot);
+      if (progress.pendingLogin) {
+        const pending = progress.pendingLogin;
+        if (
+          loginBlocked.test(snapshot.text) ||
+          (pending.registration && registrationVerification.test(snapshot.text))
+        ) {
+          if (submittedLogin === pending.id) pausePortalSignIns(store, origin);
           pause(
             "Complete the portal’s sign-in or verification in BrowserOS Neo, then resume.",
           );
           return;
         }
-        if (
-          progress.loginStatus === "pending" &&
-          !loginRejected.test(snapshot.text)
-        ) {
+        if (signedIn) {
+          progress.verifiedLogin = true;
+          delete progress.pendingLogin;
+          store.atomic(() => {
+            if (submittedLogin === pending.id)
+              rememberPortalLogin(store, portal, pending.id, "accepted");
+            else if (pending.registration)
+              savePortalAccount(store, portal, null, "verified");
+            store.set(browserKey, progress);
+          });
+          releaseSignIn?.();
+          releaseSignIn = null;
+          if (
+            pending.registration &&
+            snapshot.url !== route.href &&
+            !snapshot.fields.length &&
+            !button(snapshot, start) &&
+            !button(snapshot, next)
+          ) {
+            await browser.navigate(tab, route.href);
+            snapshot = await browser.snapshot(tab);
+            continue;
+          }
+        } else if (pending.registration) {
+          if (!registrationComplete.test(snapshot.text)) {
+            pause(
+              "Falcon could not confirm the registration. Check the portal in BrowserOS Neo, then resume.",
+            );
+            return;
+          }
+          delete progress.pendingLogin;
+          store.atomic(() => {
+            savePortalAccount(store, portal, pending.id, "sign-in");
+            store.set(browserKey, progress);
+          });
+          if (registration || !form) {
+            const signInPage = pending.url ? new URL(pending.url) : null;
+            const signIn = button(snapshot, signInLabel);
+            if (
+              signInPage &&
+              securePortalUrl(signInPage) &&
+              signInPage.origin === origin
+            )
+              await browser.navigate(tab, signInPage.href);
+            else if (signIn) await browser.click(tab, signIn.ref);
+            else {
+              pause(
+                "Open the portal’s sign-in page in BrowserOS Neo, then resume.",
+              );
+              return;
+            }
+            snapshot = await browser.snapshot(tab);
+            continue;
+          }
+        } else if (registration || loginRejected.test(snapshot.text)) {
+          delete progress.pendingLogin;
+          store.atomic(() => {
+            if (submittedLogin === pending.id)
+              rememberPortalLogin(store, portal, pending.id, "rejected");
+            store.set(browserKey, progress);
+          });
+          if (registration || !form) {
+            const signInPage = pending.url ? new URL(pending.url) : null;
+            if (
+              !signInPage ||
+              !securePortalUrl(signInPage) ||
+              signInPage.origin !== origin
+            ) {
+              pause(
+                "Return to the portal’s sign-in page in BrowserOS Neo, then resume.",
+              );
+              return;
+            }
+            await browser.navigate(tab, signInPage.href);
+            snapshot = await browser.snapshot(tab);
+            continue;
+          }
+        } else {
           pause(
             "Falcon could not confirm the sign-in. Check the portal in BrowserOS Neo, then resume.",
           );
           return;
         }
-        const login =
-          progress.loginStatus !== "signed-in" &&
-          url.protocol === "https:" &&
-          !url.username &&
-          !url.password &&
-          credentialForm(snapshot) &&
-          savedLogins?.(url).find(
-            ({ id }) => !progress.attemptedLogins?.includes(id),
-          );
-        if (login) {
-          snapshot = await signIn(browser, tab, snapshot, login, () => {
-            (progress.attemptedLogins ??= []).push(login.id);
-            progress.loginStatus = "pending";
-            store.set(browserKey, progress);
-          });
+      }
+      if (signedIn && portal && !progress.verifiedLogin) {
+        progress.verifiedLogin = true;
+        store.atomic(() => {
+          if (portalAccount(store, portal)?.state !== "verified")
+            savePortalAccount(store, portal, null, "verified");
+          store.set(browserKey, progress);
+        });
+      }
+      const signUp = button(snapshot, registrationLabel);
+      if (
+        registration ||
+        snapshot.fields.some((field) => field.type === "password") ||
+        (!snapshot.fields.length &&
+          signUp &&
+          button(snapshot, signInLabel) &&
+          !button(snapshot, start))
+      ) {
+        const url = new URL(snapshot.url);
+        if (
+          !securePortalUrl(url) ||
+          loginBlocked.test(snapshot.text) ||
+          progress.verifiedLogin ||
+          portalSignInsPaused(store, origin)
+        ) {
+          pause("Complete the portal’s sign-in in BrowserOS Neo, then resume.");
+          return;
+        }
+        releaseSignIn ??= holdPortalSignIn(store, origin);
+        if (!releaseSignIn) {
+          progress.refreshLogin = true;
+          store.set(browserKey, progress);
+          return {
+            wait: "Another application is signing in to this employer portal.",
+          };
+        }
+        if (progress.refreshLogin) {
+          delete progress.refreshLogin;
+          store.set(browserKey, progress);
+          await browser.navigate(tab, item.route);
+          snapshot = await browser.snapshot(tab);
           continue;
         }
+        const tried = (progress.attemptedLogins ??= []);
+        const logins = savedLogins?.(url) ?? [];
+        const account = portalAccount(store, portal);
+        if (!account && portal && logins[0]) {
+          if (registration) {
+            const first = logins[0];
+            try {
+              snapshot = await registerAccount(
+                browser,
+                tab,
+                snapshot,
+                first,
+                contact,
+                () => {
+                  submittedLogin = first.id;
+                  progress.pendingLogin = {
+                    id: first.id,
+                    url: progress.registrationReturn,
+                    registration: true,
+                  };
+                  store.atomic(() => {
+                    savePortalAccount(store, portal, first.id, "registering");
+                    store.set(browserKey, progress);
+                  });
+                },
+              );
+            } catch {
+              pause(
+                "Falcon could not complete registration. Check the portal in BrowserOS Neo, then resume.",
+              );
+              return;
+            }
+            if (progress.pendingLogin) continue;
+          } else if (signUp && !progress.registrationOpened) {
+            progress.registrationOpened = true;
+            if (form) progress.registrationReturn = url.href;
+            store.set(browserKey, progress);
+            await browser.click(tab, signUp.ref);
+            snapshot = await browser.snapshot(tab);
+            continue;
+          }
+          pause("Complete registration in BrowserOS Neo, then resume.");
+          return;
+        }
+        if (account?.state === "registering") {
+          pause(
+            "Registration is awaiting confirmation. Finish it in BrowserOS Neo, then resume.",
+          );
+          return;
+        }
+        if (registration || !form || !account) {
+          pause(
+            "Complete the portal’s account step in BrowserOS Neo, then resume.",
+          );
+          return;
+        }
+        const eligible =
+          account.state === "sign-in"
+            ? logins.filter(({ id }) => id === account.id)
+            : logins;
+        const login =
+          tried.length < maxSavedLoginAttempts
+            ? availablePortalLogins(store, portal, eligible).find(
+                ({ id }) => !tried.includes(id),
+              )
+            : undefined;
+        if (login) {
+          try {
+            snapshot = await signIn(browser, tab, snapshot, login, () => {
+              submittedLogin = login.id;
+              tried.push(login.id);
+              progress.pendingLogin = { id: login.id, url: url.href };
+              store.atomic(() => {
+                rememberPortalLogin(store, portal, login.id, "pending");
+                store.set(browserKey, progress);
+              });
+            });
+          } catch {
+            pause(
+              "Falcon could not complete sign-in. Check the portal in BrowserOS Neo, then resume.",
+            );
+            return;
+          }
+          if (progress.pendingLogin || !credentialForm(snapshot)) continue;
+          pause(
+            "The sign-in form changed. Check the portal in BrowserOS Neo, then resume.",
+          );
+          return;
+        }
         pause(
-          progress.attemptedLogins?.length && loginRejected.test(snapshot.text)
-            ? "The portal rejected your saved logins. Sign in in BrowserOS Neo or add another login in Connections and resume."
+          logins.length
+            ? "Falcon could not sign in with the available saved logins. Sign in in BrowserOS Neo, then resume."
             : "Sign in to the employer’s portal in BrowserOS Neo, then resume.",
         );
         return;
       }
-      if (progress.loginStatus === "pending") {
-        progress.loginStatus = "signed-in";
-        store.set(browserKey, progress);
-      }
+      releaseSignIn?.();
+      releaseSignIn = null;
       const fingerprintBefore = fingerprint(snapshot);
       const fields = controls(snapshot);
       const hasApplicationForm =
@@ -738,5 +1100,7 @@ async function fillAndSubmit(
         true,
       );
     }
+  } finally {
+    releaseSignIn?.();
   }
 }
