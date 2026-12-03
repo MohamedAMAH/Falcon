@@ -321,7 +321,10 @@ export function Activity() {
                         >
                           {titles.get(task.jobId) ?? `Job ${task.jobId}`}
                         </button>
-                        <small>
+                        <small
+                          className="db-log-message"
+                          title={task.message || undefined}
+                        >
                           {laneLabels[task.lane]} · {task.state}
                           {task.message && ` · ${task.message}`}
                         </small>
@@ -362,13 +365,16 @@ export function Activity() {
                         {item.jobId && titles.has(item.jobId) ? (
                           <button
                             type="button"
-                            className="db-link"
+                            className="db-link db-log-message"
+                            title={item.text}
                             onClick={() => openJob(item.jobId!)}
                           >
                             {item.text}
                           </button>
                         ) : (
-                          <span>{item.text}</span>
+                          <span className="db-log-message" title={item.text}>
+                            {item.text}
+                          </span>
                         )}
                       </li>
                     ))}

@@ -321,7 +321,9 @@ function ActivityCard() {
             <li key={index} className={cx(item.error && "is-error")}>
               <i />
               <span>
-                {item.text}
+                <span className="db-log-message" title={item.text}>
+                  {item.text}
+                </span>
                 <small>
                   {item.lane} · {item.day} {item.at}
                 </small>

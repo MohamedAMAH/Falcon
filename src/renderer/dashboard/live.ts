@@ -112,6 +112,45 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
   timeZone: "Europe/Berlin",
 });
 
+/* Dashboard tasks and their wording for the activity log. */
+const sessionPhrases: Record<string, [done: string, doing: string]> = {
+  "sort posting": ["Sorted a posting", "sorting a posting"],
+  "tailor documents": ["Tailored application documents", "tailoring documents"],
+  "match application answers": [
+    "Matched saved application answers",
+    "matching form questions",
+  ],
+  "match application email": ["Matched an application email", "matching email"],
+};
+
+const sessionKey = (task: string) =>
+  task.replaceAll("-", " ").trim().toLowerCase();
+
+function sessionSentence(task: string, model: string | null, outcome: string) {
+  const [done, doing] = sessionPhrases[sessionKey(task)];
+  const by = model ? ` with ${model}` : "";
+  if (/^accepted$/i.test(outcome)) return `${done}${by}.`;
+  if (/malformed/i.test(outcome))
+    return `The model gave an invalid reply while ${doing}.`;
+  if (/limit/i.test(outcome))
+    return `The subscription limit interrupted ${doing}.`;
+  return `The model could not finish ${doing}.`;
+}
+
+function activityMessage(message: string) {
+  const text = message.replace(/\s+/g, " ").trim();
+  const oldGmail =
+    /^(?:Reconnect needed for [^\s@]+@\S+?\.|[^\s@]+@\S+?(?:: | could not be checked\.)|A Gmail inbox could not be checked\.)/i;
+  if (!oldGmail.test(text)) return text;
+  if (/could not reach Google/i.test(text)) return "Could not reach Gmail.";
+  if (/Gmail API/i.test(text)) return "Enable the Gmail API in Google Cloud.";
+  if (
+    /^Reconnect needed|rejected the (?:saved Gmail sign-in|OAuth client)|refused Gmail access|permission to read Gmail|Gmail credentials are incomplete/i.test(text)
+  )
+    return "Reconnect Gmail in Connections.";
+  return "Gmail inbox check failed.";
+}
+
 function activityLane(text: string): ActivityItem["lane"] {
   if (/\binbox\b|\bmail\b|gmail/i.test(text)) return "Inbox";
   if (/tailor|draft/i.test(text)) return "Tailoring";
@@ -288,23 +327,22 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   }
 
   const activity: ActivityItem[] = [
-    ...data.activity.map(({ at, message, error }) => ({
-      at,
-      text: message,
-      error,
-      lane: activityLane(message),
-    })),
-    ...data.sessions.slice(0, 100).map((session) => ({
-      at: session.at,
-      jobId: session.jobId ?? undefined,
-      text: [session.task.replaceAll("-", " "), session.model, session.outcome]
-        .filter(Boolean)
-        .join(" · "),
-      error: /fail|error|limited/i.test(session.outcome),
-      lane: /\bmail|inbox/i.test(session.task)
-        ? ("Inbox" as const)
-        : activityLane(session.task),
-    })),
+    ...data.activity.map(({ at, message, error }) => {
+      const text = activityMessage(message);
+      return { at, text, error, lane: activityLane(text) };
+    }),
+    ...data.sessions
+      .filter(({ task }) => Object.hasOwn(sessionPhrases, sessionKey(task)))
+      .slice(0, 100)
+      .map((session) => ({
+        at: session.at,
+        jobId: session.jobId ?? undefined,
+        text: sessionSentence(session.task, session.model, session.outcome),
+        error: !/^accepted$/i.test(session.outcome),
+        lane: /\bmail|inbox/i.test(session.task)
+          ? ("Inbox" as const)
+          : activityLane(session.task),
+      })),
   ]
     .sort((a, b) => b.at.localeCompare(a.at))
     .map((item) => ({
