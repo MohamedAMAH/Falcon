@@ -112,12 +112,12 @@ function present() {
 
 function updateTray() {
   if (!tray) return;
-  const active = store.queues().filter((task) => task.state === "running");
-  const searching = store.searches()[0]?.finished === null;
+  const active = store.runningTaskCount();
+  const searching = store.isCollecting();
   const status = searching
     ? "Searching for jobs"
-    : active.length
-      ? `${active.length} background ${active.length === 1 ? "task" : "tasks"}`
+    : active
+      ? `${active} background ${active === 1 ? "task" : "tasks"}`
       : "Falcon is running";
   tray.setToolTip(status);
   tray.setContextMenu(
