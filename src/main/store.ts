@@ -6,6 +6,8 @@ import type {
   DocumentRecord,
   Draft,
   Job,
+  JobSummary,
+  JobText,
   Lane,
   Posting,
   Preferences,
@@ -55,6 +57,13 @@ export function canonicalRoute(raw: string) {
 
 export class Store {
   readonly db: DatabaseSync;
+  private readonly changeListeners = new Set<(revision: number) => void>();
+  private readonly textVersions = new Map<number, number>();
+  private readonly summaries = new Map<number, JobSummary>();
+  private snapshotRevision = 0;
+  private catalogRevision = 0;
+  private transactionChanged: boolean | undefined;
+
   constructor(filename: string) {
     this.db = new DatabaseSync(filename);
     this.db.exec(`
@@ -403,17 +412,43 @@ export class Store {
   }
   atomic<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
+    this.transactionChanged = false;
+    let result: T;
     try {
-      const result = operation();
+      result = operation();
       this.db.exec("COMMIT");
-      return result;
     } catch (error) {
+      this.transactionChanged = undefined;
       this.db.exec("ROLLBACK");
       throw error;
     }
+    const changed = this.transactionChanged;
+    this.transactionChanged = undefined;
+    if (changed) this.publishChange();
+    return result;
+  }
+  get revision() {
+    return this.snapshotRevision;
+  }
+  get jobsVersion() {
+    return this.catalogRevision;
+  }
+  onChange(listener: (revision: number) => void) {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+  private publishChange() {
+    this.snapshotRevision++;
+    for (const listener of this.changeListeners)
+      listener(this.snapshotRevision);
   }
   run(sql: string, ...args: SQLInputValue[]) {
-    return this.db.prepare(sql).run(...args);
+    const result = this.db.prepare(sql).run(...args);
+    if (result.changes) {
+      if (this.transactionChanged === undefined) this.publishChange();
+      else this.transactionChanged = true;
+    }
+    return result;
   }
   rows(sql: string, ...args: SQLInputValue[]) {
     return this.db.prepare(sql).all(...args);
@@ -468,10 +503,11 @@ export class Store {
   addSession(log: SessionLog) {
     this.run("INSERT INTO sessions(data) VALUES (?)", encode(log));
   }
-  sessions() {
-    return this.rows("SELECT data FROM sessions ORDER BY id DESC").map((row) =>
-      decode<SessionLog>(row.data),
-    );
+  sessions(limit = -1) {
+    return this.rows(
+      "SELECT data FROM sessions ORDER BY id DESC LIMIT ?",
+      limit,
+    ).map((row) => decode<SessionLog>(row.data));
   }
   ingest(posting: Posting) {
     const route = posting.route ? canonicalRoute(posting.route) : null;
@@ -499,6 +535,7 @@ export class Store {
     const id = Number(origin?.job_id ?? duplicate?.id ?? 0);
     let jobId = id;
     const normalized = { ...posting, route, url };
+    if (!origin) this.catalogRevision++;
     if (!id) {
       jobId = Number(
         this.run(
@@ -517,6 +554,13 @@ export class Store {
         (current.source === posting.source &&
           (posting.complete || current.externalId === posting.externalId))
       ) {
+        this.catalogRevision++;
+        this.summaries.delete(id);
+        if (
+          current.description !== posting.description ||
+          current.sourceText !== posting.sourceText
+        )
+          this.textVersions.set(id, (this.textVersions.get(id) ?? 0) + 1);
         this.run(
           "UPDATE jobs SET posted=COALESCE(?,posted),route=?,data=? WHERE id=?",
           posting.postedAt,
@@ -524,6 +568,8 @@ export class Store {
           encode({ ...normalized, route: route ?? current.route }),
         );
       } else if (!current.route && route) {
+        this.catalogRevision++;
+        this.summaries.delete(id);
         this.run(
           "UPDATE jobs SET route=?,data=? WHERE id=?",
           route,
@@ -540,14 +586,16 @@ export class Store {
     );
     return { jobId, added: !id };
   }
-  private readJob(row: Record<string, unknown>): Job {
+  private jobMetadata(row: Record<string, unknown>) {
     return {
-      ...decode<Posting>(row.data),
       id: Number(row.id),
       firstSeen: String(row.first_seen),
-      decision: row.decision ? decode(row.decision) : null,
+      decision: row.decision ? decode<Decision>(row.decision) : null,
       review: row.review ? String(row.review) : null,
     };
+  }
+  private readJob(row: Record<string, unknown>): Job {
+    return { ...decode<Posting>(row.data), ...this.jobMetadata(row) };
   }
   job(id: number) {
     const row = this.row("SELECT * FROM jobs WHERE id=?", id);
@@ -559,6 +607,31 @@ export class Store {
       "SELECT * FROM jobs ORDER BY posted DESC NULLS LAST, first_seen DESC, id DESC",
     ).map((row) => this.readJob(row));
   }
+  jobSummaries(): JobSummary[] {
+    const summaries =
+      this.transactionChanged === undefined
+        ? this.summaries
+        : new Map<number, JobSummary>();
+    const ids = this.rows(
+      "SELECT id FROM jobs ORDER BY posted DESC NULLS LAST, first_seen DESC, id DESC",
+    ).map(({ id }) => Number(id));
+    const missing = ids.filter((id) => !summaries.has(id));
+    if (missing.length) {
+      for (const row of this.rows(
+        `SELECT id,first_seen,decision,review,json_remove(data,'$.description','$.sourceText') AS summary
+         FROM jobs WHERE id IN (SELECT value FROM json_each(?))`,
+        encode(missing),
+      )) {
+        const meta = this.jobMetadata(row);
+        summaries.set(meta.id, {
+          ...decode<Omit<Posting, keyof JobText>>(row.summary),
+          ...meta,
+          textVersion: this.textVersions.get(meta.id) ?? 0,
+        });
+      }
+    }
+    return ids.map((id) => summaries.get(id)!);
+  }
   jobSources() {
     const sources: Record<number, string[]> = {};
     for (const row of this.rows("SELECT DISTINCT job_id,source FROM origins"))
@@ -566,6 +639,8 @@ export class Store {
     return sources;
   }
   decide(id: number, decision: Decision | null, review: string | null = null) {
+    this.catalogRevision++;
+    this.summaries.delete(id);
     this.run(
       "UPDATE jobs SET decision=?,review=? WHERE id=?",
       decision ? encode(decision) : null,
@@ -599,6 +674,12 @@ export class Store {
     return this.rows(
       "SELECT * FROM tasks WHERE state IN ('running','queued','waiting') OR id IN (SELECT id FROM tasks ORDER BY id DESC LIMIT 300) ORDER BY id DESC",
     ).map((row) => this.task(row));
+  }
+  runningTaskCount() {
+    return Number(
+      this.row("SELECT count(*) AS total FROM tasks WHERE state='running'")
+        ?.total ?? 0,
+    );
   }
   claim(lane: Lane, at = now()) {
     return this.atomic(() => {
@@ -760,6 +841,12 @@ export class Store {
   searches() {
     return this.rows("SELECT * FROM searches ORDER BY id DESC LIMIT 30").map(
       this.readSearch,
+    );
+  }
+  isCollecting() {
+    return (
+      this.row("SELECT finished FROM searches ORDER BY id DESC LIMIT 1")
+        ?.finished === null
     );
   }
   lastFullSearch() {

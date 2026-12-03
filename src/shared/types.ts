@@ -211,6 +211,9 @@ export interface Job extends Posting {
   review: string | null;
 }
 
+export type JobText = Pick<Job, "description" | "sourceText">;
+export type JobSummary = Omit<Job, keyof JobText> & { textVersion: number };
+
 export interface Draft {
   id: number;
   jobId: number;
