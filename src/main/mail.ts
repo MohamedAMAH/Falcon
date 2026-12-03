@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Application, Job } from "../shared/types.js";
 import { folderName, now, type Store } from "./store.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
@@ -51,34 +52,41 @@ async function googleRequest(
   transport: typeof fetch,
   url: string,
   init: RequestInit,
+  retryNetwork = false,
 ) {
-  try {
-    return await transport(url, {
-      ...init,
-      signal: AbortSignal.timeout(20_000),
-      redirect: "error",
-    });
-  } catch {
-    throw new GmailRequestError(
-      "Falcon could not reach Google. Check your connection and try again.",
-      "Could not reach Gmail.",
-    );
+  for (const wait of retryNetwork ? [0, 1_000, 3_000] : [0]) {
+    if (wait) await delay(wait);
+    try {
+      return await transport(url, {
+        ...init,
+        signal: AbortSignal.timeout(20_000),
+        redirect: "error",
+      });
+    } catch {
+      // Only a request without a response is retried.
+    }
   }
+  throw new GmailRequestError(
+    "Falcon could not reach Google. Check your connection and try again.",
+    "Could not reach Gmail.",
+  );
 }
 
 async function tokenRequest(
   params: Record<string, string>,
   transport: typeof fetch,
 ) {
-  const response = await googleRequest(transport, oauthToken, {
-    method: "POST",
-    body: new URLSearchParams(params),
-  });
+  const refreshing = params.grant_type === "refresh_token";
+  const response = await googleRequest(
+    transport,
+    oauthToken,
+    { method: "POST", body: new URLSearchParams(params) },
+    refreshing,
+  );
   if (!response.ok) {
     const detail = (await response.json().catch(() => null)) as {
       error?: string;
     } | null;
-    const refreshing = params.grant_type === "refresh_token";
     if (detail?.error === "invalid_grant") {
       if (refreshing)
         throw new GmailReconnectError(
@@ -242,9 +250,12 @@ async function getGmail<T>(
   path: string,
   transport: typeof fetch,
 ) {
-  const response = await googleRequest(transport, api + path, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await googleRequest(
+    transport,
+    api + path,
+    { headers: { Authorization: `Bearer ${token}` } },
+    true,
+  );
   if (!response.ok) {
     if (response.status === 401)
       throw new GmailReconnectError(

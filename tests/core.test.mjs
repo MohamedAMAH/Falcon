@@ -2366,6 +2366,28 @@ test("Gmail sign-in explains test-user restrictions, disabled API, and timeouts"
   );
 });
 
+test("Gmail retries network failures during token refresh and inbox reads", async () => {
+  const credentials = JSON.stringify({
+    clientId: "fixture-client",
+    clientSecret: "fixture-secret",
+    refreshToken: "fixture-refresh",
+  });
+  let tokenRequests = 0;
+  let inboxRequests = 0;
+  const mailbox = await gmailMailbox(credentials, async (url) => {
+    if (url.endsWith("/token")) {
+      if (++tokenRequests < 3) throw new TypeError("fetch failed");
+      return Response.json({ access_token: "fixture-access" });
+    }
+    if (++inboxRequests === 1) throw new TypeError("fetch failed");
+    return Response.json({});
+  });
+  const result = await mailbox.list("2026-12-01T00:00:00Z").next();
+  assert.equal(result.done, true);
+  assert.equal(tokenRequests, 3);
+  assert.equal(inboxRequests, 2);
+});
+
 test("Gmail saves reconnect status for a rejected refresh without overwriting newer credentials", async () => {
   const secret = JSON.stringify({
     clientId: "id",
@@ -2382,10 +2404,12 @@ test("Gmail saves reconnect status for a rejected refresh without overwriting ne
     const original = Buffer.from("original cipher");
     const replacement = Buffer.from("replacement cipher");
     store.saveConnection(connection, original);
+    let tokenRequests = 0;
     await assert.rejects(
-      gmailMailbox(secret, async () =>
-        Response.json({ error: "invalid_grant" }, { status: 400 }),
-      ),
+      gmailMailbox(secret, async () => {
+        tokenRequests++;
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      }),
       (error) => {
         assert.ok(error instanceof GmailReconnectError);
         assert.equal(
@@ -2399,6 +2423,7 @@ test("Gmail saves reconnect status for a rejected refresh without overwriting ne
         return true;
       },
     );
+    assert.equal(tokenRequests, 1);
     assert.deepEqual(store.secret(connection.id), original);
     store.saveConnection(connection, replacement);
     assert.equal(
