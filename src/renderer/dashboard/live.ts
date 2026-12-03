@@ -6,6 +6,7 @@ import {
   stateCityNames,
 } from "../../shared/places";
 import { opportunityLabel } from "../../shared/opportunities";
+import { gmailActivity } from "../../shared/gmail-activity";
 import type { Application, Job, QueueItem, Snapshot } from "../../shared/types";
 import { stamp } from "../ui";
 import type { ActivityItem, Attention, DashboardJob, Source } from "./data";
@@ -139,16 +140,28 @@ function sessionSentence(task: string, model: string | null, outcome: string) {
 
 function activityMessage(message: string) {
   const text = message.replace(/\s+/g, " ").trim();
+  switch (text) {
+    case "Could not reach Gmail.":
+      return gmailActivity.network;
+    case "Reconnect Gmail in Connections.":
+      return gmailActivity.reconnect;
+    case "Enable the Gmail API in Google Cloud.":
+      return gmailActivity.apiDisabled;
+    case "Gmail credentials could not be opened.":
+      return gmailActivity.credentials;
+    case "Gmail inbox check failed.":
+      return gmailActivity.failed;
+  }
   const oldGmail =
     /^(?:Reconnect needed for [^\s@]+@\S+?\.|[^\s@]+@\S+?(?:: | could not be checked\.)|A Gmail inbox could not be checked\.)/i;
   if (!oldGmail.test(text)) return text;
-  if (/could not reach Google/i.test(text)) return "Could not reach Gmail.";
-  if (/Gmail API/i.test(text)) return "Enable the Gmail API in Google Cloud.";
+  if (/could not reach Google/i.test(text)) return gmailActivity.network;
+  if (/Gmail API/i.test(text)) return gmailActivity.apiDisabled;
   if (
     /^Reconnect needed|rejected the (?:saved Gmail sign-in|OAuth client)|refused Gmail access|permission to read Gmail|Gmail credentials are incomplete/i.test(text)
   )
-    return "Reconnect Gmail in Connections.";
-  return "Gmail inbox check failed.";
+    return gmailActivity.reconnect;
+  return gmailActivity.failed;
 }
 
 function activityLane(text: string): ActivityItem["lane"] {

@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { gmailActivity } from "../shared/gmail-activity.js";
 import type { Application, Job } from "../shared/types.js";
 import { folderName, now, type Store } from "./store.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
@@ -34,14 +35,14 @@ const api = "https://gmail.googleapis.com/gmail/v1/users/me";
 export class GmailRequestError extends Error {
   constructor(
     message: string,
-    readonly activityMessage = "Gmail inbox check failed.",
+    readonly activityMessage: string = gmailActivity.failed,
   ) {
     super(message);
   }
 }
 export class GmailReconnectError extends GmailRequestError {
   constructor(message: string) {
-    super(message, "Reconnect Gmail in Connections.");
+    super(message, gmailActivity.reconnect);
   }
 }
 
@@ -68,7 +69,7 @@ async function googleRequest(
   }
   throw new GmailRequestError(
     "Falcon could not reach Google. Check your connection and try again.",
-    "Could not reach Gmail.",
+    gmailActivity.network,
   );
 }
 
@@ -278,7 +279,7 @@ async function getGmail<T>(
       )
         throw new GmailRequestError(
           "Enable the Gmail API in the Google Cloud project that owns your OAuth client, then try again.",
-          "Enable the Gmail API in Google Cloud.",
+          gmailActivity.apiDisabled,
         );
       if (
         reasons.includes("insufficientPermissions") ||

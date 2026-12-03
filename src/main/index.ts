@@ -32,6 +32,7 @@ import {
   PROVIDER_INSTALL_URLS,
 } from "../shared/types.js";
 import { appInfo } from "./app-info.js";
+import { gmailActivity } from "../shared/gmail-activity.js";
 import { engineRoot, localFiles } from "./paths.js";
 import { Store, folderName, now } from "./store.js";
 import { Engine } from "./engine.js";
@@ -250,7 +251,7 @@ async function maintain() {
           if (!secret)
             throw new GmailRequestError(
               "Falcon could not open the system’s secret store.",
-              "Gmail credentials could not be opened.",
+              gmailActivity.credentials,
             );
           await syncMailbox(
             store,
@@ -272,7 +273,7 @@ async function maintain() {
           store.event(
             error instanceof GmailRequestError
               ? error.activityMessage
-              : "Gmail inbox check failed.",
+              : gmailActivity.failed,
             true,
           );
         }
