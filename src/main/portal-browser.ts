@@ -28,6 +28,7 @@ export interface PortalSnapshot {
 
 export interface ApplicationBrowser {
   open: (url: string) => Promise<PortalTab>;
+  navigate: (tab: PortalTab, url: string) => Promise<void>;
   snapshot: (tab: PortalTab) => Promise<PortalSnapshot>;
   receipt?: (tab: PortalTab) => Promise<string>;
   fill: (
@@ -110,6 +111,10 @@ export async function neoApplicationBrowser(
       if (!result || !Number.isSafeInteger(result.page))
         throw new Error("BrowserOS Neo did not open an application tab.");
       return { page: result.page!, session: call.session() };
+    },
+    async navigate(tab, url) {
+      await call("navigate", { page: tab.page, url });
+      tab.session = call.session();
     },
     async snapshot(tab) {
       if (!Number.isSafeInteger(tab.page))
