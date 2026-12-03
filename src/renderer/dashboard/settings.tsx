@@ -117,7 +117,7 @@ const groups: {
         id: "sites",
         label: "Logins",
         title: "Saved logins",
-        note: "Falcon tries your saved logins in order when an employer portal asks you to sign in.",
+        note: "If a new portal requires an account, Falcon registers with your first saved login. It remembers the login that worked for each portal.",
       },
     ],
   },
