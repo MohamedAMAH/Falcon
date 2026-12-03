@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -45,6 +53,15 @@ const toggle = <T,>(list: T[], value: T) =>
   list.includes(value)
     ? list.filter((item) => item !== value)
     : [...list, value];
+
+const inView = (job: DashboardJob, id: View) =>
+  id === "new"
+    ? job.isNew
+    : id === "matches"
+      ? job.verdict === "strong" || job.verdict === "possible"
+      : id === "filtered"
+        ? job.verdict === "filtered"
+        : true;
 
 /* A filter group with a quiet title and a Clear link once something is on. */
 function Group({
@@ -137,6 +154,7 @@ export function Jobs() {
     sourceFilter || selected !== null ? "all" : "matches",
   );
   const [query, setQuery] = useState("");
+  const searchQuery = useDeferredValue(query);
   const [sort, setSort] = useState<"best" | "newest">("best");
   const [fitFilter, setFitFilter] = useState<Verdict[]>([]);
   const [placeFilter, setPlaceFilter] = useState<number[]>([]);
@@ -148,18 +166,9 @@ export function Jobs() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const empty = !jobs.length;
 
-  const inView = (job: DashboardJob, id: View) =>
-    id === "new"
-      ? job.isNew
-      : id === "matches"
-        ? job.verdict === "strong" || job.verdict === "possible"
-        : id === "filtered"
-          ? job.verdict === "filtered"
-          : true;
-
   const visible = useMemo(() => {
     if (empty) return [];
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
     return jobs
       .filter((job) => inView(job, view))
       .filter((job) => !fitFilter.length || fitFilter.includes(job.verdict))
@@ -185,7 +194,7 @@ export function Jobs() {
   }, [
     jobs,
     view,
-    query,
+    searchQuery,
     sort,
     fitFilter,
     placeFilter,
@@ -196,26 +205,55 @@ export function Jobs() {
 
   const current = visible.find((job) => job.id === selected) ?? visible[0];
   const original = data.jobs.find((job) => job.id === current?.id);
-  const count = (test: (job: DashboardJob) => boolean) =>
-    jobs.filter(test).length;
+  const counts = useMemo(() => {
+    const verdicts = new Map<Verdict, number>();
+    const places = new Map<number, number>();
+    const kinds = new Map<string, number>();
+    const sources = new Map<string, number>();
+    let unseen = 0;
+    for (const job of jobs) {
+      if (job.isNew) unseen++;
+      verdicts.set(job.verdict, (verdicts.get(job.verdict) ?? 0) + 1);
+      places.set(job.place, (places.get(job.place) ?? 0) + 1);
+      kinds.set(job.kind, (kinds.get(job.kind) ?? 0) + 1);
+      for (const source of job.sourceIds)
+        sources.set(source, (sources.get(source) ?? 0) + 1);
+    }
+    return {
+      verdicts,
+      places,
+      kinds,
+      sources,
+      views: {
+        new: unseen,
+        matches:
+          (verdicts.get("strong") ?? 0) + (verdicts.get("possible") ?? 0),
+        filtered: verdicts.get("filtered") ?? 0,
+        all: jobs.length,
+      },
+    };
+  }, [jobs]);
   const activeFilters =
     fitFilter.length +
     placeFilter.length +
     kindFilter.length +
     sourceList.length;
-  const kinds = [...new Set(jobs.map((job) => job.kind))].sort();
-  const rankedSources = [
-    ...new Map([
-      ...jobs.flatMap((job) =>
-        job.sourceIds.map((id) => [id, { id, name: id }] as const),
+  const kinds = [...counts.kinds.keys()].sort();
+  const rankedSources = useMemo(
+    () =>
+      [
+        ...new Map([
+          ...[...counts.sources.keys()].map(
+            (id) => [id, { id, name: id }] as const,
+          ),
+          ...sources.map(({ id, name }) => [id, { id, name }] as const),
+        ]).values(),
+      ].sort(
+        (a, b) =>
+          (counts.sources.get(b.id) ?? 0) - (counts.sources.get(a.id) ?? 0) ||
+          a.name.localeCompare(b.name),
       ),
-      ...sources.map(({ id, name }) => [id, { id, name }] as const),
-    ]).values(),
-  ].sort(
-    (a, b) =>
-      count((job) => matchesSource(job, b.id)) -
-        count((job) => matchesSource(job, a.id)) ||
-      a.name.localeCompare(b.name),
+    [counts.sources, sources],
   );
   const shownSources = allSources
     ? rankedSources
@@ -256,7 +294,7 @@ export function Jobs() {
               onClick={() => setView(item.id)}
             >
               {item.label}
-              <b>{count((job) => inView(job, item.id))}</b>
+              <b>{counts.views[item.id]}</b>
             </button>
           ))}
         </div>
@@ -315,7 +353,7 @@ export function Jobs() {
                 onClick={() => setFitFilter(toggle(fitFilter, verdict))}
                 dot={<i className={cx("db-fdot", `is-${verdict}`)} />}
                 label={verdictLabel[verdict]}
-                count={count((job) => job.verdict === verdict)}
+                count={counts.verdicts.get(verdict) ?? 0}
               />
             ))}
           </Group>
@@ -330,7 +368,7 @@ export function Jobs() {
                 onClick={() => setPlaceFilter(toggle(placeFilter, index))}
                 dot={<b className={cx("db-rank", place.tone)}>{index + 1}</b>}
                 label={place.name}
-                count={count((job) => job.place === index)}
+                count={counts.places.get(index) ?? 0}
               />
             ))}
           </Group>
@@ -345,7 +383,7 @@ export function Jobs() {
                 onClick={() => setKindFilter(toggle(kindFilter, kind))}
                 dot={<i className="db-fdot is-source" />}
                 label={kind}
-                count={count((job) => job.kind === kind)}
+                count={counts.kinds.get(kind) ?? 0}
               />
             ))}
           </Group>
@@ -360,7 +398,7 @@ export function Jobs() {
                 onClick={() => setSourceList(toggle(sourceList, id))}
                 dot={<i className="db-fdot is-source" />}
                 label={sourceLabel(name)}
-                count={count((job) => matchesSource(job, id))}
+                count={counts.sources.get(id) ?? 0}
               />
             ))}
             {rankedSources.length > 5 && (
@@ -418,7 +456,13 @@ export function Jobs() {
   );
 }
 
-function ListItem({ job, active }: { job: DashboardJob; active: boolean }) {
+const ListItem = memo(function ListItem({
+  job,
+  active,
+}: {
+  job: DashboardJob;
+  active: boolean;
+}) {
   const { select } = useDash();
   return (
     <button
@@ -449,7 +493,7 @@ function ListItem({ job, active }: { job: DashboardJob; active: boolean }) {
       </span>
     </button>
   );
-}
+});
 
 function Reader({
   job,
