@@ -4,51 +4,110 @@ import { SaveActions, SaveButton, stamp } from "../ui";
 import { cx, useDash } from "./state";
 import { Panel } from "./ui";
 
-export function SubscriptionUse() {
+/* Bought credits for the paid services. They do not renew; they run down
+   until you add more. Leave out Jev when it is off. */
+export interface Credits {
+  apify?: { usedUsd: number; totalUsd: number };
+  jev?: { used: number; total: number };
+}
+
+const usd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+});
+const count = new Intl.NumberFormat("en-GB");
+
+function Meter({
+  label,
+  value,
+  used,
+  note,
+}: {
+  label: string;
+  value: string;
+  used: number;
+  note?: string;
+}) {
+  const percent = Math.round(Math.min(1, Math.max(0, used)) * 100);
+  return (
+    <li className={cx(percent >= 80 && "is-high")}>
+      <span className="db-meter-head">
+        <strong>{label}</strong>
+        <b>{value}</b>
+      </span>
+      <span className="db-meter" role="img" aria-label={`${percent}% used`}>
+        <span style={{ transform: `scaleX(${percent / 100})` }} />
+      </span>
+      {note && <small>{note}</small>}
+    </li>
+  );
+}
+
+/* Everything Falcon spends: the AI subscription limits, then the credits
+   bought for Apify and Jev. */
+export function SubscriptionUse({ credits }: { credits?: Credits } = {}) {
   const { go, data } = useDash();
   const provider = data.settings.provider === "codex" ? "Codex" : "Claude Code";
+  const apify = credits?.apify;
+  const jev = credits?.jev;
   return (
     <Panel
-      title="Subscription"
-      note={provider}
+      title="Usage"
+      note={[provider, apify && "Apify", jev && "Jev"]
+        .filter(Boolean)
+        .join(" · ")}
       action={
         <button
           type="button"
           className="db-link"
           onClick={() => go("connections", "ai")}
         >
-          Models <ArrowRight size={14} />
+          Manage <ArrowRight size={14} />
         </button>
       }
     >
+      <h3 className="db-usage-label">{provider} subscription</h3>
       {data.quota?.length ? (
         <ul className="db-meters">
-          {data.quota.map((limit) => {
-            const used = Math.min(100, Math.max(0, limit.usedPercent));
-            return (
-              <li key={limit.label} className={cx(used >= 80 && "is-high")}>
-                <span className="db-meter-head">
-                  <strong>{limit.label}</strong>
-                  <b>{used}%</b>
-                </span>
-                <span
-                  className="db-meter"
-                  role="img"
-                  aria-label={`${used}% used`}
-                >
-                  <span style={{ transform: `scaleX(${used / 100})` }} />
-                </span>
-                {limit.resetsAt && (
-                  <small>Resets {stamp(limit.resetsAt)}</small>
-                )}
-              </li>
-            );
-          })}
+          {data.quota.map((limit) => (
+            <Meter
+              key={limit.label}
+              label={limit.label}
+              value={`${Math.round(limit.usedPercent)}%`}
+              used={limit.usedPercent / 100}
+              note={
+                limit.resetsAt ? `Resets ${stamp(limit.resetsAt)}` : undefined
+              }
+            />
+          ))}
         </ul>
       ) : (
         <p className="db-metric-note">
           <Gauge size={14} /> Usage limits unavailable.
         </p>
+      )}
+      {(apify || jev) && (
+        <>
+          <h3 className="db-usage-label">Credits</h3>
+          <ul className="db-meters">
+            {apify && (
+              <Meter
+                label="Apify"
+                value={`${usd.format(apify.usedUsd)} of ${usd.format(apify.totalUsd)}`}
+                used={apify.usedUsd / Math.max(apify.totalUsd, 0.01)}
+                note={`${usd.format(Math.max(0, apify.totalUsd - apify.usedUsd))} left for LinkedIn, Indeed and StepStone`}
+              />
+            )}
+            {jev && (
+              <Meter
+                label="Jev"
+                value={`${count.format(jev.used)} of ${count.format(jev.total)}`}
+                used={jev.used / Math.max(jev.total, 1)}
+                note={`${count.format(Math.max(0, jev.total - jev.used))} credits left for sorting and email matching`}
+              />
+            )}
+          </ul>
+        </>
       )}
     </Panel>
   );

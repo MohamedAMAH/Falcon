@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ONBOARDING_COMPLETE } from "../../shared/types";
 import {
   Check,
@@ -122,23 +122,26 @@ export function LiveAnswers({
   data,
   run,
   onSave,
+  onDirtyChange,
 }: {
   data: Snapshot;
   run: Run;
   onSave: Save;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { settings, setupDrafts } = data;
+  const inSetup = settings.step < ONBOARDING_COMPLETE;
   const [{ values: answers, cvLanguage, extras: extra }, update] =
     useSetupDraft(
       "answers",
-      setupDrafts?.answers ?? {
+      (inSetup ? setupDrafts?.answers : undefined) ?? {
         values: settings.answers,
         cvLanguage: settings.profile.preferredLanguage,
         extras: Object.entries(settings.answers.extra).map(
           ([question, answer]) => ({ question, answer }),
         ),
       },
-      data.settings.step < ONBOARDING_COMPLETE ? run : null,
+      inSetup ? run : null,
     );
   const patch = (change: Partial<Answers>) =>
     update((current) => ({
@@ -149,6 +152,26 @@ export function LiveAnswers({
     update((current) => ({ ...current, extras }));
   const later = answers.availability === "relative";
   const weeks = answers.relativeWeeks ?? 4;
+  const values: Answers = {
+    ...answers,
+    availability: answers.availability || "immediate",
+    relativeWeeks: later ? weeks : null,
+    extra: Object.fromEntries(
+      extra
+        .filter(({ question, answer }) => question.trim() && answer.trim())
+        .map(({ question, answer }) => [question.trim(), answer.trim()]),
+    ),
+  };
+  const savedAnswers = {
+    ...settings.answers,
+    availability: settings.answers.availability || "immediate",
+    relativeWeeks:
+      settings.answers.availability === "relative"
+        ? (settings.answers.relativeWeeks ?? 4)
+        : null,
+  };
+  const dirty = JSON.stringify(values) !== JSON.stringify(savedAnswers);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
 
   return (
     <form
@@ -157,31 +180,21 @@ export function LiveAnswers({
       onSubmit={(event) => {
         event.preventDefault();
         void onSave({
-          profile: { ...settings.profile, preferredLanguage: cvLanguage },
-          answers: {
-            ...answers,
-            availability: answers.availability || "immediate",
-            relativeWeeks: later ? (answers.relativeWeeks ?? 4) : null,
-            extra: Object.fromEntries(
-              extra
-                .filter(
-                  ({ question, answer }) => question.trim() && answer.trim(),
-                )
-                .map(({ question, answer }) => [
-                  question.trim(),
-                  answer.trim(),
-                ]),
-            ),
-          },
+          ...(inSetup && {
+            profile: { ...settings.profile, preferredLanguage: cvLanguage },
+          }),
+          answers: values,
         });
       }}
     >
-      <CvLanguage
-        value={cvLanguage}
-        onChange={(cvLanguage) =>
-          update((current) => ({ ...current, cvLanguage }))
-        }
-      />
+      {inSetup && (
+        <CvLanguage
+          value={cvLanguage}
+          onChange={(cvLanguage) =>
+            update((current) => ({ ...current, cvLanguage }))
+          }
+        />
+      )}
       <div className="sp-row">
         <span>
           <strong>Start date</strong>
@@ -340,18 +353,26 @@ export function LiveSearch({
   data,
   run,
   onSave,
+  onDirtyChange,
 }: {
   data: Snapshot;
   run: Run;
   onSave: Save;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const inSetup = data.settings.step < ONBOARDING_COMPLETE;
   const [{ preferences: prefs, pendingPlace }, update] = useSetupDraft(
     "search",
-    data.setupDrafts?.search ?? { preferences: data.settings.preferences },
-    data.settings.step < ONBOARDING_COMPLETE ? run : null,
+    (inSetup ? data.setupDrafts?.search : undefined) ?? {
+      preferences: data.settings.preferences,
+    },
+    inSetup ? run : null,
   );
   const [tried, setTried] = useState(false);
   const fields = normalizeFields(prefs.occupations);
+  const dirty =
+    JSON.stringify(prefs) !== JSON.stringify(data.settings.preferences);
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   const patch = (change: Partial<Preferences>) =>
     update((current) => ({
       ...current,
@@ -370,7 +391,14 @@ export function LiveSearch({
       }}
     >
       {tried && !fields.length && (
-        <Notice tone="error" title="Choose at least one field to continue" />
+        <Notice
+          tone="error"
+          title={
+            inSetup
+              ? "Choose at least one field to continue"
+              : "Choose at least one field to save your preferences"
+          }
+        />
       )}
       <Group
         label="Fields of work"
@@ -400,7 +428,9 @@ export function LiveSearch({
       <div className="sp-row">
         <span>
           <strong>Wait between searches</strong>
-          <small>The wait starts when Falcon finishes collecting postings.</small>
+          <small>
+            The wait starts when Falcon finishes collecting postings.
+          </small>
         </span>
         <span className="sp-level sp-level-wide">
           <Dropdown

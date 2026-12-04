@@ -2539,26 +2539,12 @@
   width: 100%;
 }
 
-/* Settings: grouped tabs on the left, one titled panel on the right */
+/* Connections */
 .db-settings {
   grid-template-columns: 220px minmax(0, 1fr);
 }
 .db-subnav {
-  gap: 14px;
   top: 4px;
-}
-.db-subnav-group {
-  display: grid;
-  gap: 2px;
-}
-.db-subnav-group h2 {
-  margin: 0 0 4px;
-  padding: 0 12px;
-  color: var(--muted);
-  font-size: 0.7rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 .db-subnav button {
   display: flex;
@@ -2688,6 +2674,9 @@
 .db-doc-upload .sp-field {
   flex: 0 1 280px;
 }
+.sp-list + .db-doc-upload {
+  margin-top: 16px;
+}
 @media (max-width: 900px) {
   .db-settings {
     grid-template-columns: minmax(0, 1fr);
@@ -2695,7 +2684,7 @@
   .db-connections .db-settings {
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .db-connections .db-subnav-group {
+  .db-connections .db-subnav {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
@@ -2888,275 +2877,25 @@
   }
 }
 
-/* You: profile, tailoring rules and preferences (design preview) */
-.db-you-preview {
-  align-self: center;
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: var(--amber-soft, #f6ead2);
-  color: var(--amber, #8a5a12);
-  font-size: 0.78rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
+/* You */
 .db-you-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--gap);
   align-items: start;
 }
-.db-you-wide {
-  grid-column: 1 / -1;
-}
-.db-you-sub {
-  margin: 16px 0 8px;
-  color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.db-you-empty {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.84rem;
-}
-.db-you-files {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.db-you-file {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.db-you-file > svg {
-  flex: none;
-  color: var(--moss);
-}
-.db-you-file > span {
-  flex: 1;
-  display: grid;
-  gap: 2px;
+.db-you-content {
   min-width: 0;
 }
-.db-you-file strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.88rem;
-  font-weight: 600;
+.db-workflow-grid {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
-.db-you-file small {
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-.db-you-header-preview {
-  display: grid;
-  gap: 2px;
-  margin-bottom: 14px;
-  padding: 16px 18px;
-  border-radius: 12px;
-  background: var(--paper-hi);
-  box-shadow: inset 0 0 0 1px var(--line);
-  text-align: center;
-}
-.db-you-header-preview strong {
-  font-size: 1.15rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-.db-you-header-preview span {
-  color: var(--forest);
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-.db-you-header-preview small {
-  color: var(--muted);
-  font-size: 0.76rem;
-}
-.db-you-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.db-you-field {
-  display: grid;
-  gap: 5px;
-  align-content: start;
-}
-.db-you-field > span {
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 600;
-}
-.db-you-field > small {
-  color: var(--muted);
-  font-size: 0.74rem;
-}
-.db-you-field input,
-.db-rule-text {
-  box-sizing: border-box;
-  width: 100%;
-  height: 36px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--paper-hi);
-  box-shadow: inset 0 0 0 1px var(--rule);
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.86rem;
-  outline: 0;
-  transition: box-shadow 160ms var(--out);
-}
-.db-you-field input:focus,
-.db-rule-text:focus {
-  box-shadow:
-    inset 0 0 0 1px var(--forest),
-    0 0 0 3px var(--lime-soft, #e9f0c4);
-}
-.db-you-toggle {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 14px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.db-you-toggle > span {
-  display: grid;
-  gap: 2px;
-}
-.db-you-toggle strong {
-  font-size: 0.88rem;
-  font-weight: 600;
-}
-.db-you-toggle small {
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-.db-rules {
-  display: grid;
-  gap: 10px;
-}
-.db-rule-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.db-rule-list li {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 10px;
-}
-.db-rule-list li.is-off .db-rule-text {
-  color: var(--muted);
-  text-decoration: line-through;
-  text-decoration-color: var(--rule);
-}
-.db-rule-number {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 650;
-}
-.db-rule-add {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  padding-left: 32px;
-}
-.db-icon-button {
-  display: inline-grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  color: var(--muted);
-  transition:
-    background 160ms var(--out),
-    color 160ms var(--out);
-}
-.db-icon-button:hover {
-  background: var(--rust-soft);
-  color: var(--rust);
-}
-.db-you-levels,
-.db-you-places {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.db-you-levels li {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1.3fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.db-you-levels li > span:not(.db-rule-number) {
-  display: grid;
-  gap: 1px;
-}
-.db-you-levels small {
-  color: var(--muted);
-  font-size: 0.72rem;
-}
-.db-you-levels strong {
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-.db-you-places li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 12px;
-  background: var(--well);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.db-you-places strong {
-  font-size: 0.88rem;
-  font-weight: 600;
-}
-.db-you-places small {
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-.db-you-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.db-you-content > .sp-section:first-child {
+  padding-top: 0;
+  border-top: 0;
 }
 @media (max-width: 1100px) {
-  .db-you-grid,
-  .db-you-fields {
+  .db-you-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -3237,8 +2976,6 @@
    the brighter paper, turning forest green while the field is in use. */
 .db-app .sp-input,
 .db-app .sp-picker-trigger,
-.db-app .db-you-field input,
-.db-app .db-rule-text,
 .db-app .db-inline-form input:not([type="radio"], [type="checkbox"]),
 .db-app .db-field textarea {
   border: 0;
@@ -3248,8 +2985,6 @@
 }
 .db-app .sp-input:hover,
 .db-app .sp-picker-trigger:hover,
-.db-app .db-you-field input:hover,
-.db-app .db-rule-text:hover,
 .db-app .db-inline-form input:not([type="radio"], [type="checkbox"]):hover,
 .db-app .db-field textarea:hover {
   border: 0;
@@ -3259,8 +2994,6 @@
 .db-app .sp-input:focus-visible,
 .db-app .sp-picker-trigger:focus-visible,
 .db-app .sp-picker[data-open] .sp-picker-trigger,
-.db-app .db-you-field input:focus,
-.db-app .db-rule-text:focus,
 .db-app .db-inline-form input:not([type="radio"], [type="checkbox"]):focus,
 .db-app .db-field textarea:focus {
   border: 0;
@@ -3325,4 +3058,69 @@
   .db-login {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Today preview: a small tag so sample data is never mistaken for real data */
+.db-preview-tag {
+  position: fixed;
+  top: calc(var(--title-bar, 0px) + 22px);
+  right: 28px;
+  z-index: 5;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--amber-soft, #f6ead2);
+  color: var(--amber, #8a5a12);
+  font-size: 0.78rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Where the new matches are: the bar sits under the name, so a long place
+   name never runs into it */
+.db-app .db-bars li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "place count"
+    "bar bar";
+  gap: 5px 10px;
+}
+.db-app .db-bars li > .db-place {
+  grid-area: place;
+  min-width: 0;
+}
+.db-app .db-bars li > .db-bar {
+  grid-area: bar;
+}
+.db-app .db-bars li > b {
+  grid-area: count;
+}
+
+/* Usage card: small labels between the subscription limits and the credits */
+.db-usage-label {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.db-meters + .db-usage-label {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* Today, middle column: Applications and Sources keep their size, the place
+   bars take whatever height is left */
+.db-fit > .db-fit-mid > .db-panel,
+.db-fit > .db-fit-mid > .db-panel:last-child {
+  flex: none;
+}
+.db-fit > .db-fit-mid > .db-where-card {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.db-fit > .db-fit-mid > .db-where-card .db-bars {
+  flex: 1;
+  align-content: space-evenly;
 }

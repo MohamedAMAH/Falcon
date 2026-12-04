@@ -301,7 +301,7 @@ function settingsPatch(patch: Partial<Settings>) {
     patch.step !== ONBOARDING_COMPLETE
   )
     throw new Error(
-      "Setup is already complete. You can make changes in Settings.",
+      "Setup is already complete. Use the sidebar to make changes.",
     );
   const updated = { ...current, ...patch };
   if (patch.jev) {

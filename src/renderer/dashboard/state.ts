@@ -7,28 +7,18 @@ export type Screen =
   | "jobs"
   | "applications"
   | "profile"
-  | "tailoring"
-  | "preferences"
+  | "search"
+  | "workflow"
   | "sources"
   | "connections"
   | "activity"
-  | "settings";
+  | "today-preview";
 
-export type SettingsTab =
-  | "search"
-  | "sources"
-  | "answers"
-  | "documents"
-  | "ai"
-  | "browser"
-  | "gmail"
-  | "apify"
-  | "jev"
-  | "sites"
-  | "background";
+export type ConnectionTab =
+  "ai" | "browser" | "gmail" | "apify" | "jev" | "sites";
 
 export interface Dash extends ScreenProps, ReturnType<typeof fromSnapshot> {
-  go: (screen: Screen, settingsTab?: SettingsTab) => void;
+  go: (screen: Screen, connectionTab?: ConnectionTab) => void;
   openJob: (id: number, section?: "drafts" | "application") => void;
   selected: number | null;
   select: (id: number) => void;
@@ -38,7 +28,7 @@ export interface Dash extends ScreenProps, ReturnType<typeof fromSnapshot> {
   markSeen: () => void;
   browseSource: (source: string) => void;
   sourceFilter: string | null;
-  settingsTab: SettingsTab;
+  connectionTab: ConnectionTab;
   error: string;
 }
 

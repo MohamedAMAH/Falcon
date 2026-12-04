@@ -777,19 +777,21 @@ try {
     );
     await screenshot(page, "sources");
 
-    await button(page, "Settings").click();
-    await heading(page, "Settings");
-    await button(page, "Application answers").click();
+    await expect(button(page, "Settings")).toHaveCount(0);
+    await button(page, "Profile").click();
+    await heading(page, "Profile");
     await expect(
       page.getByRole("combobox", { name: "CV language" }),
     ).toHaveText("English");
-    await button(page, "Background work").click();
+    await button(page, "Workflow").click();
+    await heading(page, "Workflow");
+    await expect(page.getByText("Start date", { exact: true })).toBeVisible();
     await expect(
       page
-        .getByRole("region", { name: "Running in the background" })
+        .getByRole("region", { name: "Background work" })
         .getByRole("switch", { checked: false }),
     ).toHaveCount(3);
-    await screenshot(page, "settings");
+    await screenshot(page, "workflow");
 
     await desktop.close();
     desktop = await launch();

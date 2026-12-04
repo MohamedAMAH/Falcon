@@ -11,15 +11,15 @@ import {
   Briefcase,
   ClipboardList,
   FileUser,
+  Gauge,
   Pause,
   Play,
   Plug,
   Radio,
   RefreshCw,
-  Settings as SettingsIcon,
-  SlidersHorizontal,
+  Search,
   Sun,
-  WandSparkles,
+  FlaskConical,
 } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
 import { ErrorMessage, stamp, type ScreenProps } from "../ui";
@@ -29,14 +29,15 @@ import {
   DashContext,
   type Dash,
   type Screen,
-  type SettingsTab,
+  type ConnectionTab,
 } from "./state";
 import { Today } from "./today";
+import { TodayPreview } from "./today-preview";
 import { Jobs } from "./jobs";
 import { Applications } from "./applications";
 import { Activity, Sources } from "./system";
-import { SettingsScreen } from "./settings";
-import { PreferencesScreen, ProfileScreen, TailoringScreen } from "./you";
+import { ConnectionsScreen } from "./connections";
+import { ProfileScreen, SearchScreen, WorkflowScreen } from "./you";
 
 const nav = [
   { id: "today", label: "Today", icon: Sun, group: "WORK" },
@@ -47,23 +48,18 @@ const nav = [
     icon: ClipboardList,
     group: "WORK",
   },
-  { id: "profile", label: "Profile and CV", icon: FileUser, group: "YOU" },
-  {
-    id: "tailoring",
-    label: "Tailoring rules",
-    icon: WandSparkles,
-    group: "YOU",
-  },
-  {
-    id: "preferences",
-    label: "Preferences",
-    icon: SlidersHorizontal,
-    group: "YOU",
-  },
+  { id: "profile", label: "Profile", icon: FileUser, group: "YOU" },
+  { id: "search", label: "Search", icon: Search, group: "YOU" },
+  { id: "workflow", label: "Workflow", icon: Gauge, group: "YOU" },
   { id: "sources", label: "Sources", icon: Radio, group: "SYSTEM" },
   { id: "connections", label: "Connections", icon: Plug, group: "SYSTEM" },
   { id: "activity", label: "Activity", icon: ActivityIcon, group: "SYSTEM" },
-  { id: "settings", label: "Settings", icon: SettingsIcon, group: "SYSTEM" },
+  {
+    id: "today-preview",
+    label: "Today preview",
+    icon: FlaskConical,
+    group: "PREVIEW",
+  },
 ] as const;
 
 const order = (screen: Screen) => nav.findIndex((item) => item.id === screen);
@@ -130,7 +126,7 @@ export function Dashboard({
   const [selected, setSelected] = useState<number | null>(null);
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
   const [jobSection, setJobSection] = useState<Dash["jobSection"]>();
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("search");
+  const [connectionTab, setConnectionTab] = useState<ConnectionTab>("ai");
   const [route, setRoute] = useState(0);
   const [direction, setDirection] = useState(1);
   const navRef = useRef<HTMLElement>(null);
@@ -194,14 +190,14 @@ export function Dashboard({
     job: number | null = null,
     source: string | null = null,
     section?: Dash["jobSection"],
-    tab: SettingsTab = nextScreen === "connections" ? "ai" : "search",
+    tab: ConnectionTab = "ai",
   ) {
     setDirection(order(nextScreen) >= order(screen) ? 1 : -1);
     setScreen(nextScreen);
     setSelected(job);
     setJobSection(section);
     setSourceFilter(source);
-    setSettingsTab(tab);
+    setConnectionTab(tab);
     setRoute((value) => value + 1);
   }
 
@@ -222,7 +218,7 @@ export function Dashboard({
     markSeen,
     browseSource: (source) => navigate("jobs", null, source),
     sourceFilter,
-    settingsTab,
+    connectionTab,
     error,
   };
 
@@ -347,15 +343,15 @@ export function Dashboard({
         >
           {error && <ErrorMessage message={error} />}
           {screen === "today" && <Today />}
+          {screen === "today-preview" && <TodayPreview />}
           {screen === "jobs" && <Jobs />}
           {screen === "applications" && <Applications />}
           {screen === "sources" && <Sources />}
-          {screen === "connections" && <SettingsScreen connections />}
+          {screen === "connections" && <ConnectionsScreen />}
           {screen === "activity" && <Activity />}
           {screen === "profile" && <ProfileScreen />}
-          {screen === "tailoring" && <TailoringScreen />}
-          {screen === "preferences" && <PreferencesScreen />}
-          {screen === "settings" && <SettingsScreen />}
+          {screen === "search" && <SearchScreen />}
+          {screen === "workflow" && <WorkflowScreen />}
         </main>
         <footer className="db-statusbar">
           <span className="db-status-item">

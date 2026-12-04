@@ -12,7 +12,7 @@ import {
 import { ago, stages, type Attention, type DashboardJob } from "./data";
 import { cx, useDash } from "./state";
 import { Empty, NewDot, Panel, PlaceTag, VerdictTag } from "./ui";
-import { SubscriptionUse, WeeklyPace } from "./metrics";
+import { SubscriptionUse, WeeklyPace, type Credits } from "./metrics";
 
 const attentionIcon = {
   draft: FileText,
@@ -164,6 +164,7 @@ function FitRow({ job }: { job: DashboardJob }) {
 }
 
 /* Dates that are coming up, taken from the tracked applications */
+/* Follow-ups card, set aside for now.
 function ComingUp() {
   const { jobs, data, openJob } = useDash();
   const rows = jobs.filter((job) => data.reminders.includes(job.id));
@@ -193,6 +194,7 @@ function ComingUp() {
     </Panel>
   );
 }
+*/
 
 function WhereNew() {
   const { jobs, rankedPlaces: places } = useDash();
@@ -205,7 +207,11 @@ function WhereNew() {
     ...places.map((_, i) => fresh.filter((j) => j.place === i).length),
   );
   return (
-    <Panel title="Where the new matches are" note="In your place order">
+    <Panel
+      title="Where the new matches are"
+      note="In your place order"
+      className="db-where-card"
+    >
       <ul className="db-bars db-scroll">
         {places.map((place, index) => {
           const count = fresh.filter((job) => job.place === index).length;
@@ -338,7 +344,7 @@ function ActivityCard() {
   );
 }
 
-export function Today() {
+export function Today({ credits }: { credits?: Credits } = {}) {
   const {
     jobs,
     data,
@@ -465,12 +471,12 @@ export function Today() {
           </div>
           <div className="db-col db-fit-mid">
             <Pipeline />
+            <WhereNew />
             <SourcesCard />
-            <ComingUp />
+            {/* <ComingUp /> */}
           </div>
           <div className="db-col db-fit-side">
-            <SubscriptionUse />
-            <WhereNew />
+            <SubscriptionUse credits={credits} />
             <ActivityCard />
           </div>
         </div>
