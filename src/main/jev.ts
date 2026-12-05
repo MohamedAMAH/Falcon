@@ -37,7 +37,11 @@ export function confidentChoice(answer?: Answer): string | undefined {
     : undefined;
 }
 
-export function jevClient(key: string, transport: typeof fetch = fetch): Jev {
+export function jevClient(
+  key: string,
+  transport: typeof fetch = fetch,
+  onInputTokens?: (tokens: number) => void,
+): Jev {
   return async (state, questions) => {
     const response = await transport("https://api.typesafe.ai/v1/systemone", {
       method: "POST",
@@ -52,7 +56,15 @@ export function jevClient(key: string, transport: typeof fetch = fetch): Jev {
     if (!response.ok) throw new Error("Jev could not complete the request.");
     const result = (await response.json()) as {
       answers?: Record<string, Answer>;
+      usage?: { input_tokens?: unknown };
     } | null;
+    const inputTokens = result?.usage?.input_tokens;
+    if (
+      typeof inputTokens === "number" &&
+      Number.isSafeInteger(inputTokens) &&
+      inputTokens > 0
+    )
+      onInputTokens?.(inputTokens);
     if (
       !result?.answers ||
       typeof result.answers !== "object" ||

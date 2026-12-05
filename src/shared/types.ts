@@ -315,6 +315,12 @@ export interface QuotaWindow {
   resetsAt: string | null;
 }
 
+export interface ApifyUsage {
+  usedUsd: number;
+  limitUsd: number | null;
+  cycleEndsAt: string | null;
+}
+
 export interface SourceResult {
   source: string;
   state:
@@ -389,6 +395,8 @@ export interface Snapshot {
   providers: Partial<Record<Provider, Detection>>;
   browser: BrowserStatus | null;
   quota: QuotaWindow[] | null;
+  apifyUsage?: ApifyUsage | null;
+  jevInputTokens?: number;
   activity: { message: string; at: string; error: boolean }[];
   sessions: SessionLog[];
   searches: SearchRun[];

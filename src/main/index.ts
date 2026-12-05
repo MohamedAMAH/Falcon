@@ -17,6 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  ApifyUsage,
   Command,
   Connection,
   Detection,
@@ -71,6 +72,7 @@ import {
 import { publicAddress } from "./sources.js";
 import { loadTestFixture } from "./test-fixture.js";
 import { jevClient } from "./jev.js";
+import { readApifyUsage } from "./apify-usage.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const project = resolve(here, "../../..");
@@ -103,6 +105,7 @@ let background: ReturnType<typeof setInterval>;
 let maintenanceRunning = false;
 let nextMail = 0;
 let nextQuota = 0;
+let nextApifyUsage = 0;
 
 function present() {
   if (!window) return;
@@ -150,7 +153,31 @@ function decrypt(id: string) {
 
 function configuredJev() {
   const key = testRoot ? null : decrypt("typesafe");
-  return key ? jevClient(key) : undefined;
+  return key ? jevClient(key, fetch, recordJevUsage) : undefined;
+}
+
+const usageMonth = () => now().slice(0, 7);
+
+function recordJevUsage(tokens: number) {
+  if (quitting) return;
+  const month = usageMonth();
+  const previous = store.get<{ month: string; tokens: number } | null>(
+    "jev-usage",
+    null,
+  );
+  store.set("jev-usage", {
+    month,
+    tokens: (previous?.month === month ? previous.tokens : 0) + tokens,
+  });
+}
+
+async function refreshApifyUsage() {
+  const encrypted = store.secret("apify");
+  if (!encrypted) return;
+  const token = decrypt("apify");
+  const usage = token ? await readApifyUsage(token) : null;
+  if (quitting || !store.secret("apify")?.equals(encrypted)) return;
+  store.set("apify-usage", usage);
 }
 
 function setupSecretKey(kind: SetupSecretKind) {
@@ -215,6 +242,15 @@ function detectConnections() {
 }
 
 async function maintain() {
+  if (
+    !testRoot &&
+    !quitting &&
+    Date.now() >= nextApifyUsage &&
+    store.settings().step === ONBOARDING_COMPLETE
+  ) {
+    nextApifyUsage = Date.now() + 5 * 60_000;
+    void refreshApifyUsage();
+  }
   if (maintenanceRunning || quitting) return;
   maintenanceRunning = true;
   try {
@@ -792,8 +828,11 @@ async function run(command: Command) {
     }
     case "connection":
       connect(command.kind, command.label, command.secret, command.identity);
-      if (command.kind === "apify")
+      if (command.kind === "apify") {
         store.run("DELETE FROM kv WHERE key=?", setupSecretKey("apify"));
+        store.set("apify-usage", null);
+        nextApifyUsage = 0;
+      }
       return;
     case "save-portal-login": {
       const identity = command.identity.trim();
@@ -859,6 +898,7 @@ async function run(command: Command) {
     case "disconnect":
       store.atomic(() => {
         store.run("DELETE FROM connections WHERE id=?", command.id);
+        if (command.id === "apify") store.set("apify-usage", null);
         if (command.id === "typesafe") {
           store.set("settings", {
             ...store.settings(),
@@ -965,8 +1005,19 @@ async function initialize() {
   ipcMain.handle("falcon:snapshot", (event, jobsVersion?: number) => {
     requireMainFrame(event);
     const snapshot = engine.snapshot([], jobsVersion);
+    const apifyUsage = store.get<ApifyUsage | null>("apify-usage", null);
+    const jevUsage = store.get<{ month: string; tokens: number } | null>(
+      "jev-usage",
+      null,
+    );
     return {
       ...snapshot,
+      apifyUsage:
+        apifyUsage?.cycleEndsAt &&
+        Date.parse(apifyUsage.cycleEndsAt) < Date.now()
+          ? null
+          : apifyUsage,
+      jevInputTokens: jevUsage?.month === usageMonth() ? jevUsage.tokens : 0,
       reminders: dueReminders(snapshot.applications).map((item) => item.jobId),
       ...attachmentDrafts.snapshot(),
       setupDrafts: store.setupDrafts(),
