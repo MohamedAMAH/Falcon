@@ -69,7 +69,7 @@ export function FieldPicker({
     if (!open || !button || !popup) return;
     const position = (event?: Event) => {
       if (event?.target instanceof Node && popup.contains(event.target)) return;
-      if (!positionDropdown(button, popup, 410)) close();
+      if (!positionDropdown(button, popup, 350)) close();
     };
     const closeOutside = (event: Event) => {
       if (
@@ -196,7 +196,7 @@ export function FieldPicker({
             </label>
             <div
               id={`${id}-list`}
-              className="occupation-options"
+              className="occupation-options picker-scroll"
               role="listbox"
               aria-label="Fields of work"
               aria-multiselectable="true"

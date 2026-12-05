@@ -62,6 +62,25 @@ body {
   border-radius: 10px;
   background: var(--rule);
 }
+.picker-scroll {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.picker-scroll::-webkit-scrollbar {
+  width: 9px;
+}
+.picker-scroll::-webkit-scrollbar-track {
+  margin-block: 6px;
+}
+.picker-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: var(--rule);
+  background-clip: padding-box;
+}
+.picker-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--sage);
+}
 :focus-visible {
   outline: 2px solid var(--moss);
   outline-offset: 3px;
@@ -1170,15 +1189,16 @@ button.save-button:hover:not(:disabled) svg {
 }
 .sp-picker-trigger {
   width: 100%;
-  min-height: 40px;
+  min-height: 35px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 11px 0 13px;
-  border-radius: 10px;
+  gap: 8px;
+  padding: 0 9px 0 11px;
+  border-radius: 8px;
   border: 1px solid var(--rule);
   background: #fcfcf7;
+  font-size: 0.84rem;
   text-align: left;
   transition:
     border-color 160ms,
@@ -1209,9 +1229,15 @@ button.save-button:hover:not(:disabled) svg {
   gap: 8px;
   min-width: 0;
 }
+.sp-picker-trigger > .sp-picker-value {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .sp-picker-value strong,
 .sp-picker-text strong {
-  font-size: 0.9rem;
+  font-size: inherit;
   font-weight: 560;
   white-space: nowrap;
   overflow: hidden;
@@ -1235,9 +1261,9 @@ button.save-button:hover:not(:disabled) svg {
   right: 0;
   top: calc(100% + 6px);
   margin: 0;
-  padding: 5px;
+  padding: 4px;
   list-style: none;
-  border-radius: 14px;
+  border-radius: 11px;
   background: var(--card);
   box-shadow:
     0 0 0 1px var(--line),
@@ -1256,9 +1282,11 @@ button.save-button:hover:not(:disabled) svg {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 9px 10px 9px 11px;
-  border-radius: 10px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  line-height: 1.35;
   cursor: pointer;
   transition: background 120ms;
 }
@@ -1275,6 +1303,7 @@ button.save-button:hover:not(:disabled) svg {
   display: grid;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .sp-picker-text small {
   color: var(--muted);
@@ -1282,8 +1311,8 @@ button.save-button:hover:not(:disabled) svg {
 }
 .sp-picker-check {
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: 17px;
+  height: 17px;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -1703,7 +1732,7 @@ code {
 .sp-place-search input {
   min-width: 0;
   width: 100%;
-  height: 36px;
+  height: 31px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -1741,8 +1770,6 @@ code {
 }
 .sp-place-options {
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 .sp-place-category {
   padding: 9px 10px 4px;
@@ -1759,9 +1786,9 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 36px;
-  padding: 7px 10px;
-  border-radius: 8px;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: 7px;
   color: var(--ink);
   overflow-wrap: anywhere;
   cursor: pointer;

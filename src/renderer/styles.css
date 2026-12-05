@@ -191,8 +191,11 @@ input.short {
   min-width: 0;
   max-width: 100%;
   justify-content: space-between;
-  gap: 12px;
-  font-size: inherit;
+  gap: 8px;
+  min-height: 35px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 0.84rem;
   text-align: left;
 }
 .field .dropdown-trigger {
@@ -222,29 +225,32 @@ input.short {
   position: fixed;
   z-index: 10;
   margin: 0;
-  padding: 5px;
+  padding: 4px;
   list-style: none;
-  border-radius: 12px;
+  border-radius: 11px;
   background: var(--card);
   box-shadow:
     0 3px 8px #1d231812,
     0 12px 32px #1d231822;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.dropdown-menu::-webkit-scrollbar-thumb {
-  border-color: var(--card);
 }
 .dropdown-option {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 16px;
-  min-height: 36px;
+  display: flex;
+  justify-content: space-between;
+  min-height: 32px;
   align-items: center;
-  gap: 10px;
-  border-radius: 8px;
-  padding: 7px 10px;
+  gap: 6px;
+  border-radius: 7px;
+  padding: 5px 8px;
+  font-size: 0.84rem;
+  line-height: 1.35;
   overflow-wrap: anywhere;
   cursor: pointer;
+}
+.dropdown-option > span {
+  min-width: 0;
+}
+.dropdown-option > svg {
+  flex: none;
 }
 .dropdown-option[data-active] {
   background: var(--well);

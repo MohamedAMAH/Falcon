@@ -32,11 +32,12 @@
   z-index: 35;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  padding: 6px;
+  padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 11px;
   background: var(--card);
   box-shadow: 0 12px 30px -12px #1d231845;
+  overflow: hidden;
 }
 .occupation-search {
   display: flex;
@@ -54,7 +55,7 @@
 .occupation-search input {
   width: 100%;
   min-width: 0;
-  min-height: 34px;
+  min-height: 30px;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -67,19 +68,15 @@
   outline: 0;
   box-shadow: none;
 }
-.occupation-options {
-  overflow: auto;
-  overscroll-behavior: contain;
-}
 .occupation-options [role="option"] {
   display: flex;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
   align-items: center;
-  padding: 6px 10px;
-  border-radius: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
   color: var(--ink);
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   cursor: pointer;
 }
 .occupation-options [role="option"] small {

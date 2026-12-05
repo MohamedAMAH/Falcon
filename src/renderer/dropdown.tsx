@@ -15,12 +15,12 @@ type Option<Value> = { value: Value; label: string; disabled?: boolean };
 export function positionDropdown(
   button: HTMLElement,
   menu: HTMLElement,
-  maxHeight = 312,
+  maxHeight = 254,
 ) {
   const rect = button.getBoundingClientRect();
   const viewport = document.documentElement;
   if (rect.bottom <= 0 || rect.top >= viewport.clientHeight) return false;
-  const gap = 6;
+  const gap = 5;
   const edge = 8;
   menu.style.width = `${rect.width}px`;
   menu.style.left = `${rect.left}px`;
@@ -114,8 +114,10 @@ export function Dropdown<Value extends string | number>({
     if (!menu || active === null) return;
     const row = menu.children[active] as HTMLElement | undefined;
     if (!row) return;
-    const top = row.offsetTop - menu.scrollTop;
-    const bottom = top + row.offsetHeight;
+    const style = getComputedStyle(menu);
+    const offset = row.offsetTop - menu.scrollTop;
+    const top = offset - parseFloat(style.paddingTop);
+    const bottom = offset + row.offsetHeight + parseFloat(style.paddingBottom);
     if (top < 0) menu.scrollTop += top;
     else if (bottom > menu.clientHeight)
       menu.scrollTop += bottom - menu.clientHeight;
@@ -223,14 +225,18 @@ export function Dropdown<Value extends string | number>({
         <span className={setup ? "sp-picker-value" : undefined}>
           {items[selected]?.label ?? items[first]?.label ?? placeholder}
         </span>
-        <ChevronDown size={16} aria-hidden="true" />
+        <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open &&
         createPortal(
           <ul
             ref={list}
             id={listId}
-            className={setup ? "sp-picker-menu sp-live-menu" : "dropdown-menu"}
+            className={
+              setup
+                ? "sp-picker-menu sp-live-menu picker-scroll"
+                : "dropdown-menu picker-scroll"
+            }
             role="listbox"
             aria-label={label}
             aria-labelledby={labelId}
@@ -253,15 +259,14 @@ export function Dropdown<Value extends string | number>({
                 <span className={setup ? "sp-picker-text" : undefined}>
                   {item.label}
                 </span>
-                {setup ? (
-                  <span className="sp-picker-check" aria-hidden="true">
-                    {selected === index && (
-                      <Check size={15} strokeWidth={2.6} />
-                    )}
-                  </span>
-                ) : (
-                  selected === index && <Check size={16} aria-hidden="true" />
-                )}
+                {selected === index &&
+                  (setup ? (
+                    <span className="sp-picker-check" aria-hidden="true">
+                      <Check size={12} strokeWidth={2.6} />
+                    </span>
+                  ) : (
+                    <Check size={14} aria-hidden="true" />
+                  ))}
               </li>
             ))}
           </ul>,

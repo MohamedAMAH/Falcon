@@ -86,7 +86,7 @@ export function PlacePicker({
 
     const position = (event?: Event) => {
       if (event?.target instanceof Node && menu.contains(event.target)) return;
-      if (!positionDropdown(button, menu, 390)) close();
+      if (!positionDropdown(button, menu, 344)) close();
     };
     const closeOutside = (event: Event) => {
       if (
@@ -211,7 +211,7 @@ export function PlacePicker({
         <span className="sp-picker-value">
           {selected?.label ?? "Choose a place"}
         </span>
-        <ChevronDown size={16} aria-hidden="true" />
+        <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open &&
         createPortal(
@@ -245,7 +245,7 @@ export function PlacePicker({
               id={`${id}-list`}
               role="listbox"
               aria-label="Places"
-              className="sp-place-options"
+              className="sp-place-options picker-scroll"
             >
               {searching && matches.map(renderOption)}
               {nationalMatch && renderOption(nationalMatch, 0)}
