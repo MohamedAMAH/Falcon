@@ -4,13 +4,6 @@ import { SaveActions, SaveButton, stamp } from "../ui";
 import { cx, useDash } from "./state";
 import { Panel } from "./ui";
 
-/* Bought credits for the paid services. They do not renew; they run down
-   until you add more. Leave out Jev when it is off. */
-export interface Credits {
-  apify?: { usedUsd: number; totalUsd: number };
-  jev?: { used: number; total: number };
-}
-
 const usd = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -43,17 +36,23 @@ function Meter({
   );
 }
 
-/* Everything Falcon spends: the AI subscription limits, then the credits
-   bought for Apify and Jev. */
-export function SubscriptionUse({ credits }: { credits?: Credits } = {}) {
+export function SubscriptionUse() {
   const { go, data } = useDash();
-  const provider = data.settings.provider === "codex" ? "Codex" : "Claude Code";
-  const apify = credits?.apify;
-  const jev = credits?.jev;
+  const codex = data.settings.provider === "codex";
+  const provider = codex ? "Codex" : "Claude Code";
+  const quota =
+    codex && data.providers.codex?.signIn === "subscription"
+      ? data.quota
+      : null;
+  const apifyConnected = data.connections.some(({ kind }) => kind === "apify");
+  const jevEnabled = data.settings.jev?.sorting || data.settings.jev?.inbox;
+  const apify = data.apifyUsage;
+  const jevTokens = data.jevInputTokens ?? 0;
   return (
     <Panel
       title="Usage"
-      note={[provider, apify && "Apify", jev && "Jev"]
+      className="db-usage-card"
+      note={[provider, apifyConnected && "Apify", jevEnabled && "Jev"]
         .filter(Boolean)
         .join(" · ")}
       action={
@@ -66,49 +65,66 @@ export function SubscriptionUse({ credits }: { credits?: Credits } = {}) {
         </button>
       }
     >
-      <h3 className="db-usage-label">{provider} subscription</h3>
-      {data.quota?.length ? (
-        <ul className="db-meters">
-          {data.quota.map((limit) => (
-            <Meter
-              key={limit.label}
-              label={limit.label}
-              value={`${Math.round(limit.usedPercent)}%`}
-              used={limit.usedPercent / 100}
-              note={
-                limit.resetsAt ? `Resets ${stamp(limit.resetsAt)}` : undefined
-              }
-            />
-          ))}
-        </ul>
-      ) : (
-        <p className="db-metric-note">
-          <Gauge size={14} /> Usage limits unavailable.
-        </p>
-      )}
-      {(apify || jev) && (
-        <>
-          <h3 className="db-usage-label">Credits</h3>
-          <ul className="db-meters">
-            {apify && (
-              <Meter
-                label="Apify"
-                value={`${usd.format(apify.usedUsd)} of ${usd.format(apify.totalUsd)}`}
-                used={apify.usedUsd / Math.max(apify.totalUsd, 0.01)}
-                note={`${usd.format(Math.max(0, apify.totalUsd - apify.usedUsd))} left for LinkedIn, Indeed and StepStone`}
-              />
+      <div className="db-usage-body db-scroll">
+        <div className="db-usage-group">
+          <h3 className="db-usage-label">{provider} subscription</h3>
+          {quota?.length ? (
+            <ul className="db-meters">
+              {quota.map((limit) => (
+                <Meter
+                  key={limit.label}
+                  label={limit.label}
+                  value={`${Math.round(limit.usedPercent)}%`}
+                  used={limit.usedPercent / 100}
+                  note={
+                    limit.resetsAt
+                      ? `Resets ${stamp(limit.resetsAt)}`
+                      : undefined
+                  }
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="db-metric-note">
+              <Gauge size={14} />
+              {codex
+                ? "Usage limits unavailable."
+                : "Check plan limits with /usage in Claude Code."}
+            </p>
+          )}
+        </div>
+        {apifyConnected && (
+          <div className="db-usage-group">
+            <h3 className="db-usage-label">Apify</h3>
+            {apify && apify.limitUsd !== null ? (
+              <ul className="db-meters">
+                <Meter
+                  label="Monthly spend"
+                  value={`${usd.format(apify.usedUsd)} of ${usd.format(apify.limitUsd)}`}
+                  used={apify.usedUsd / Math.max(apify.limitUsd, 0.01)}
+                  note={`${usd.format(Math.max(0, apify.limitUsd - apify.usedUsd))} until the spending cap${apify.cycleEndsAt ? ` · Cycle ends ${stamp(apify.cycleEndsAt)}` : ""}`}
+                />
+              </ul>
+            ) : (
+              <p className="db-metric-note">
+                {apify
+                  ? `${usd.format(apify.usedUsd)} spent this cycle.`
+                  : "Monthly usage unavailable."}
+              </p>
             )}
-            {jev && (
-              <Meter
-                label="Jev"
-                value={`${count.format(jev.used)} of ${count.format(jev.total)}`}
-                used={jev.used / Math.max(jev.total, 1)}
-                note={`${count.format(Math.max(0, jev.total - jev.used))} credits left for sorting and email matching`}
-              />
-            )}
-          </ul>
-        </>
-      )}
+          </div>
+        )}
+        {jevEnabled && (
+          <div className="db-usage-group">
+            <h3 className="db-usage-label">Jev</h3>
+            <p className="db-metric-note">
+              {jevTokens
+                ? `${count.format(jevTokens)} billable tokens used by Falcon this month.`
+                : "No usage recorded by Falcon this month."}
+            </p>
+          </div>
+        )}
+      </div>
     </Panel>
   );
 }

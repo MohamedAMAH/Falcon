@@ -12,7 +12,9 @@ export type Screen =
   | "sources"
   | "connections"
   | "activity"
-  | "today-preview";
+  | "profile-preview"
+  | "search-preview"
+  | "automation-preview";
 
 export type ConnectionTab =
   "ai" | "browser" | "gmail" | "apify" | "jev" | "sites";

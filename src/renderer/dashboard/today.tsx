@@ -12,7 +12,7 @@ import {
 import { ago, stages, type Attention, type DashboardJob } from "./data";
 import { cx, useDash } from "./state";
 import { Empty, NewDot, Panel, PlaceTag, VerdictTag } from "./ui";
-import { SubscriptionUse, WeeklyPace, type Credits } from "./metrics";
+import { SubscriptionUse, WeeklyPace } from "./metrics";
 
 const attentionIcon = {
   draft: FileText,
@@ -344,7 +344,7 @@ function ActivityCard() {
   );
 }
 
-export function Today({ credits }: { credits?: Credits } = {}) {
+export function Today() {
   const {
     jobs,
     data,
@@ -476,7 +476,7 @@ export function Today({ credits }: { credits?: Credits } = {}) {
             {/* <ComingUp /> */}
           </div>
           <div className="db-col db-fit-side">
-            <SubscriptionUse credits={credits} />
+            <SubscriptionUse />
             <ActivityCard />
           </div>
         </div>

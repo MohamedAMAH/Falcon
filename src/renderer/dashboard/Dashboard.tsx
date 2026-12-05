@@ -19,7 +19,9 @@ import {
   RefreshCw,
   Search,
   Sun,
-  FlaskConical,
+  MapPinned,
+  Workflow,
+  FileSearch,
 } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
 import { ErrorMessage, stamp, type ScreenProps } from "../ui";
@@ -32,12 +34,13 @@ import {
   type ConnectionTab,
 } from "./state";
 import { Today } from "./today";
-import { TodayPreview } from "./today-preview";
+import { AutomationPreview, ProfilePreview, SearchPreview } from "./previews";
 import { Jobs } from "./jobs";
 import { Applications } from "./applications";
 import { Activity, Sources } from "./system";
 import { ConnectionsScreen } from "./connections";
-import { ProfileScreen, SearchScreen, WorkflowScreen } from "./you";
+import { ProfileScreen } from "./profile";
+import { SearchScreen, WorkflowScreen } from "./you";
 
 const nav = [
   { id: "today", label: "Today", icon: Sun, group: "WORK" },
@@ -55,15 +58,27 @@ const nav = [
   { id: "connections", label: "Connections", icon: Plug, group: "SYSTEM" },
   { id: "activity", label: "Activity", icon: ActivityIcon, group: "SYSTEM" },
   {
-    id: "today-preview",
-    label: "Today preview",
-    icon: FlaskConical,
+    id: "profile-preview",
+    label: "Profile preview",
+    icon: FileSearch,
+    group: "PREVIEW",
+  },
+  {
+    id: "search-preview",
+    label: "Search preview",
+    icon: MapPinned,
+    group: "PREVIEW",
+  },
+  {
+    id: "automation-preview",
+    label: "Automation preview",
+    icon: Workflow,
     group: "PREVIEW",
   },
 ] as const;
 
 const order = (screen: Screen) => nav.findIndex((item) => item.id === screen);
-const groups = [...new Set(nav.map((item) => item.group))];
+const groups = ["WORK", "YOU", "SYSTEM", "PREVIEW"] as const;
 
 function useVisibleClock(interval: number | null) {
   const [time, setTime] = useState(Date.now);
@@ -283,55 +298,57 @@ export function Dashboard({
               </div>
             ))}
           </nav>
-          <div className="db-searchcard">
-            <p>
-              <i
-                className={cx(
-                  "db-live",
-                  searching ? "is-running" : data.paused.sorting && "is-paused",
-                )}
-              />
-              <span>
-                {searching
-                  ? "Searching"
-                  : data.paused.sorting
-                    ? "Paused"
-                    : "Live"}
-              </span>
-              <small>{searchStatus}</small>
-            </p>
-            {searching ? (
-              <span className="db-progress">
-                <span
-                  style={{
-                    width: `${(completed / Math.max(1, latest.results.length)) * 100}%`,
-                  }}
+          {latest && (
+            <div className="db-searchcard">
+              <p>
+                <i
+                  className={cx(
+                    "db-live",
+                    searching
+                      ? "is-running"
+                      : data.paused.sorting && "is-paused",
+                  )}
                 />
-              </span>
-            ) : (
-              !data.paused.sorting && (
-                <SearchCountdown at={data.nextSearchAt} interval={interval} />
-              )
-            )}
-            <button
-              type="button"
-              className="db-primary db-wide"
-              onClick={search}
-              disabled={searching || data.paused.sorting}
-            >
+                <span>
+                  {searching
+                    ? "Searching"
+                    : data.paused.sorting
+                      ? "Paused"
+                      : "Live"}
+                </span>
+                <small>{searchStatus}</small>
+              </p>
               {searching ? (
-                <RefreshCw size={15} className="db-spin" />
+                <span className="db-progress">
+                  <span
+                    style={{
+                      width: `${(completed / Math.max(1, latest.results.length)) * 100}%`,
+                    }}
+                  />
+                </span>
               ) : (
-                <RefreshCw size={15} />
+                !data.paused.sorting && (
+                  <SearchCountdown at={data.nextSearchAt} interval={interval} />
+                )
               )}
-              <span>{searching ? "Searching…" : "Search now"}</span>
-            </button>
-            <small className="db-searchcard-foot">
-              {latest
-                ? `Last search ${stamp(latest.started)}`
-                : "No search yet"}
-            </small>
-          </div>
+              <button
+                type="button"
+                className="db-primary db-wide"
+                onClick={search}
+                disabled={searching || data.paused.sorting}
+              >
+                {searching ? (
+                  <RefreshCw size={15} className="db-spin" />
+                ) : (
+                  <RefreshCw size={15} />
+                )}
+                <span>{searching ? "Searching…" : "Search now"}</span>
+              </button>
+              <small className="db-searchcard-foot">
+                Last search {stamp(latest.started)}
+              </small>
+            </div>
+          )}
         </aside>
         <main
           id="workspace"
@@ -343,12 +360,14 @@ export function Dashboard({
         >
           {error && <ErrorMessage message={error} />}
           {screen === "today" && <Today />}
-          {screen === "today-preview" && <TodayPreview />}
           {screen === "jobs" && <Jobs />}
           {screen === "applications" && <Applications />}
           {screen === "sources" && <Sources />}
           {screen === "connections" && <ConnectionsScreen />}
           {screen === "activity" && <Activity />}
+          {screen === "profile-preview" && <ProfilePreview />}
+          {screen === "search-preview" && <SearchPreview />}
+          {screen === "automation-preview" && <AutomationPreview />}
           {screen === "profile" && <ProfileScreen />}
           {screen === "search" && <SearchScreen />}
           {screen === "workflow" && <WorkflowScreen />}

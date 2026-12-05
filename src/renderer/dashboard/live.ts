@@ -168,7 +168,9 @@ function activityMessage(message: string) {
   if (/could not reach Google/i.test(text)) return gmailActivity.network;
   if (/Gmail API/i.test(text)) return gmailActivity.apiDisabled;
   if (
-    /^Reconnect needed|rejected the (?:saved Gmail sign-in|OAuth client)|refused Gmail access|permission to read Gmail|Gmail credentials are incomplete/i.test(text)
+    /^Reconnect needed|rejected the (?:saved Gmail sign-in|OAuth client)|refused Gmail access|permission to read Gmail|Gmail credentials are incomplete/i.test(
+      text,
+    )
   )
     return gmailActivity.reconnect;
   return gmailActivity.failed;
@@ -274,15 +276,10 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
       state,
       found: postings.length,
       fresh: postings.filter((job) => job.isNew).length,
-      lastRun: last ? stamp(last.started) : "Not run yet",
-      note:
-        (result &&
-          "Last search: " +
-            result.count +
-            " results · " +
-            result.pages +
-            " pages") ||
-        "",
+      lastRun: last ? stamp(last.started) : null,
+      note: result
+        ? `${result.count} ${result.count === 1 ? "result" : "results"} · ${result.pages} ${result.pages === 1 ? "page" : "pages"}`
+        : "",
       error: result?.message || undefined,
     };
   });
@@ -294,7 +291,8 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
         id: "source-" + source.id,
         kind: "source",
         title: source.name + " failed",
-        detail: source.error ?? source.lastRun,
+        detail:
+          source.error ?? source.lastRun ?? "No search details available.",
         action: "View source",
         problem: true,
       });

@@ -374,7 +374,7 @@ function EntryText({
   );
 }
 
-function Sections({
+export function ResumeSectionsEditor({
   original,
   value,
   change,
@@ -586,6 +586,51 @@ const cvDetails = [
   ["location", "City and country", "address-level2", "text"],
 ] as const;
 
+export function ResumeContactEditor({
+  original,
+  value,
+  change,
+}: {
+  original: Resume;
+  value: Resume;
+  change: (resume: Resume) => void;
+}) {
+  return (
+    <>
+      <div className="cv-person">
+        {cvDetails
+          .filter(([key]) => original[key]?.trim())
+          .map(([key, label, autoComplete, type]) => (
+            <Detail
+              key={key}
+              label={label}
+              value={value[key] ?? ""}
+              autoComplete={autoComplete}
+              type={type}
+              change={(text) => change({ ...value, [key]: text })}
+            />
+          ))}
+      </div>
+      <LinkRows
+        value={value.links}
+        change={(links) => change({ ...value, links })}
+        label="Profile links"
+      />
+    </>
+  );
+}
+
+export const cleanResume = (resume: Resume): Resume => ({
+  ...resume,
+  sections: resume.sections.map((section) => ({
+    ...section,
+    entries: section.entries.map((entry) => ({
+      ...entry,
+      bullets: entry.bullets.map((bullet) => bullet.trim()),
+    })),
+  })),
+});
+
 export function MasterEditor({
   value,
   draft,
@@ -609,16 +654,6 @@ export function MasterEditor({
     onDraft?.(next);
   }
   const language = languageName[value.language];
-  const clean = (resume: Resume): Resume => ({
-    ...resume,
-    sections: resume.sections.map((section) => ({
-      ...section,
-      entries: section.entries.map((entry) => ({
-        ...entry,
-        bullets: entry.bullets.map((bullet) => bullet.trim()),
-      })),
-    })),
-  });
   return (
     <section className="master cv-display">
       <header className="panel-heading">
@@ -635,29 +670,11 @@ export function MasterEditor({
         className="stack"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!disabled) void onSave(clean(form), true);
+          if (!disabled) void onSave(cleanResume(form), true);
         }}
       >
-        <div className="cv-person">
-          {cvDetails
-            .filter(([key]) => value[key]?.trim())
-            .map(([key, label, autoComplete, type]) => (
-              <Detail
-                key={key}
-                label={label}
-                value={form[key] ?? ""}
-                autoComplete={autoComplete}
-                type={type}
-                change={(text) => set({ ...form, [key]: text })}
-              />
-            ))}
-        </div>
-        <LinkRows
-          value={form.links}
-          change={(links) => set({ ...form, links })}
-          label="Profile links"
-        />
-        <Sections
+        <ResumeContactEditor original={value} value={form} change={set} />
+        <ResumeSectionsEditor
           original={value.sections}
           value={form.sections}
           change={(sections) => set({ ...form, sections })}
@@ -677,7 +694,7 @@ export function MasterEditor({
             <SaveButton
               type="button"
               disabled={disabled}
-              onClick={() => void onSave(clean(form), false)}
+              onClick={() => void onSave(cleanResume(form), false)}
             >
               Save for review
             </SaveButton>

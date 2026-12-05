@@ -11,10 +11,10 @@ import {
 } from "react";
 import {
   CircleAlert,
-  FileText,
   Inbox,
   LoaderCircle,
   RefreshCw,
+  Save,
 } from "lucide-react";
 import type { Command, Snapshot } from "../shared/types";
 
@@ -56,9 +56,11 @@ export function SaveActions({ children }: { children: ReactNode }) {
 export function SaveReveal({
   show,
   children,
+  collapse = false,
 }: {
   show: boolean;
   children: ReactNode;
+  collapse?: boolean;
 }) {
   const [mounted, setMounted] = useState(show);
   const last = useRef(children);
@@ -71,13 +73,19 @@ export function SaveReveal({
     const timer = window.setTimeout(() => setMounted(false), 220);
     return () => window.clearTimeout(timer);
   }, [show]);
-  if (!show && !mounted) return null;
+  if (!show && !mounted && !collapse) return null;
+  const content = show ? children : mounted ? last.current : null;
   return (
     <div
-      className={`save-reveal ${show ? "is-in" : "is-out"}`}
+      className={`save-reveal ${show ? "is-in" : "is-out"}${collapse ? " can-collapse" : ""}`}
       aria-hidden={show ? undefined : true}
+      inert={collapse && !show ? true : undefined}
     >
-      {show ? children : last.current}
+      {collapse ? (
+        <div className="save-reveal-content">{content}</div>
+      ) : (
+        content
+      )}
     </div>
   );
 }
@@ -87,13 +95,15 @@ export function SaveButton({
   className = "",
   saving = false,
   ...props
-}: ComponentPropsWithoutRef<"button"> & { saving?: boolean }) {
+}: ComponentPropsWithoutRef<"button"> & {
+  saving?: boolean;
+}) {
   return (
     <button className={`save-button ${className}`} {...props}>
       {saving ? (
         <RefreshCw size={15} className="sp-spin" aria-hidden="true" />
       ) : (
-        <FileText size={15} aria-hidden="true" />
+        <Save size={15} aria-hidden="true" />
       )}
       {children}
     </button>

@@ -145,34 +145,46 @@ function SourceCard({ source }: { source: Source }) {
   return (
     <article className={cx("db-source-card", `is-${current}`)}>
       <header>
-        <strong>{source.name}</strong>
-        <span className={cx("db-health", `is-${current}`)}>
-          <i className={cx("db-health-dot", `is-${current}`)} />
-          {healthWord[current]}
-        </span>
+        <h2>{source.name}</h2>
+        <div className="db-source-meta">
+          <small>{source.kind}</small>
+          <span className={cx("db-health", `is-${current}`)}>
+            <i className={cx("db-health-dot", `is-${current}`)} />
+            {healthWord[current]}
+          </span>
+        </div>
       </header>
-      <small className="db-source-kind">{source.kind}</small>
       <div className="db-source-figures">
         <span>
           <b className="is-fresh">+{source.fresh}</b>
-          <small>new postings</small>
+          <small>New</small>
         </span>
         <span>
           <b>{source.found}</b>
-          <small>collected postings</small>
+          <small>Collected</small>
         </span>
       </div>
-      <p className="db-source-run">{source.lastRun}</p>
-      {source.error && (
-        <p
-          className={
-            current === "failed" ? "db-source-error" : "db-source-note"
-          }
-        >
-          {source.error}
+      {source.lastRun && (
+        <p className="db-source-note">
+          Last search {source.lastRun}
+          {source.note && ` · ${source.note}`}
         </p>
       )}
-      {source.note && <p className="db-source-note">{source.note}</p>}
+      {current === "failed" ? (
+        <div className="db-source-error">
+          {source.error && <p>{source.error}</p>}
+          <button
+            type="button"
+            className="db-button db-button-small"
+            disabled={searching || data.paused.sorting}
+            onClick={() => void run({ type: "retry-source", id: source.id })}
+          >
+            <RefreshCw size={13} /> Retry
+          </button>
+        </div>
+      ) : (
+        source.error && <p className="db-source-note">{source.error}</p>
+      )}
       {source.paid && (
         <form
           className="db-inline-form"
@@ -224,16 +236,6 @@ function SourceCard({ source }: { source: Source }) {
         >
           Browse jobs <ArrowRight size={14} />
         </button>
-        {current === "failed" && (
-          <button
-            type="button"
-            className="db-button db-button-small"
-            disabled={searching || data.paused.sorting}
-            onClick={() => void run({ type: "retry-source", id: source.id })}
-          >
-            <RefreshCw size={13} /> Retry
-          </button>
-        )}
         <label className="db-switch-label">
           <span>{on ? "On" : "Off"}</span>
           <button

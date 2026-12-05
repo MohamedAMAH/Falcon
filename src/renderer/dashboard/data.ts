@@ -49,7 +49,7 @@ export interface Source {
   state: "ok" | "failed" | "off" | "running" | "waiting" | "limited";
   found: number;
   fresh: number;
-  lastRun: string;
+  lastRun: string | null;
   note: string;
   error?: string;
   budget: number;

@@ -619,10 +619,12 @@ try {
     );
   } else {
     await screenshot(page, "first-search");
-    await button(page.locator(".db-side"), "Search now").click();
+    await expect(button(page.locator(".db-side"), "Search now")).toHaveCount(0);
+    await button(page.getByRole("main"), "Search now").click();
     await expect(
       page.getByText("Newest Data Engineer", { exact: true }),
     ).toBeVisible({ timeout: 20_000 });
+    await expect(button(page.locator(".db-side"), "Search now")).toBeVisible();
     await screenshot(page, "overview");
     await button(page, "Pause all").click();
     await expect(button(page, "Resume all")).toBeVisible();
@@ -781,8 +783,10 @@ try {
     await button(page, "Profile").click();
     await heading(page, "Profile");
     await expect(
-      page.getByRole("combobox", { name: "CV language" }),
-    ).toHaveText("English");
+      page
+        .getByRole("group", { name: "CV language", exact: true })
+        .getByRole("button", { name: "English", pressed: true }),
+    ).toBeVisible();
     await button(page, "Workflow").click();
     await heading(page, "Workflow");
     await expect(page.getByText("Start date", { exact: true })).toBeVisible();
