@@ -16,6 +16,7 @@ import type {
   Application,
   JobSummary,
   QueueItem,
+  SessionLog,
   Snapshot,
 } from "../../shared/types";
 import { stamp } from "../ui";
@@ -140,16 +141,26 @@ const sessionPhrases: Record<string, [done: string, doing: string]> = {
 const sessionKey = (task: string) =>
   task.replaceAll("-", " ").trim().toLowerCase();
 
-function sessionSentence(task: string, model: string | null, outcome: string) {
+function sessionSentence(session: SessionLog, job?: JobSummary) {
+  const { task, model, outcome } = session;
+  if (sessionKey(task) === "sort posting") {
+    const posting = job
+      ? [job.title, job.company].filter(Boolean).join(" at ")
+      : session.jobId
+        ? `Posting #${session.jobId}`
+        : "Posting";
+    if (/^accepted$/i.test(outcome)) {
+      if (session.verdict) return `${session.verdict} · ${posting}`;
+      const current = job?.decision?.verdict;
+      return `Sorted ${posting}.${current ? ` Current fit is “${current}”.` : ""}`;
+    }
+    return `${posting} · ${outcome}.`;
+  }
   const [done, doing] = sessionPhrases[sessionKey(task)];
   if (/^accepted$/i.test(outcome)) {
     const result = `Falcon ${done}.`;
     return model ? `${result} It used ${model}.` : result;
   }
-  if (outcome === "Invalid posting passage reference")
-    return "The sorting response cited an invalid posting passage.";
-  if (outcome === "Invalid sorting verdict or reason")
-    return "The sorting response had an invalid verdict or reason.";
   if (/malformed|invalid json/i.test(outcome))
     return `The model returned an invalid answer. Falcon could not finish ${doing}.`;
   if (/limit/i.test(outcome))
@@ -186,6 +197,7 @@ function activityMessage(message: string) {
 }
 
 function activityLane(text: string): ActivityItem["lane"] {
+  if (text.startsWith("Sorting · ")) return "Sorting";
   if (/\binbox\b|\bmail\b|gmail/i.test(text)) return "Inbox";
   if (/tailor|draft/i.test(text)) return "Tailoring";
   if (/application|submission|applying|receipt/i.test(text)) return "Applying";
@@ -370,6 +382,7 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
       });
   }
 
+  const jobsById = new Map(data.jobs.map((job) => [job.id, job]));
   const activity: ActivityItem[] = [
     ...data.activity.map(({ at, message, error }) => {
       const text = activityMessage(message);
@@ -381,7 +394,7 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
       .map((session) => ({
         at: session.at,
         jobId: session.jobId ?? undefined,
-        text: sessionSentence(session.task, session.model, session.outcome),
+        text: sessionSentence(session, jobsById.get(session.jobId ?? -1)),
         error: !/^accepted$/i.test(session.outcome),
         lane: /\bmail|inbox/i.test(session.task)
           ? ("Inbox" as const)

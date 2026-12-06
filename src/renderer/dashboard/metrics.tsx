@@ -3,6 +3,7 @@ import { ArrowRight, Gauge } from "lucide-react";
 import { SaveActions, SaveButton, stamp } from "../ui";
 import { cx, useDash } from "./state";
 import { Panel } from "./ui";
+import { displayQuotaLabel } from "../../shared/quota";
 
 const usd = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -73,8 +74,8 @@ export function SubscriptionUse() {
               {quota.map((limit) => (
                 <Meter
                   key={limit.label}
-                  label={limit.label}
-                  value={`${Math.round(limit.usedPercent)}%`}
+                  label={displayQuotaLabel(limit.label)}
+                  value={`${Math.round(limit.usedPercent)}% used`}
                   used={limit.usedPercent / 100}
                   note={
                     limit.resetsAt

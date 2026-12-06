@@ -10,8 +10,10 @@ import type {
   SessionResult,
   Settings,
   Usage,
+  Verdict,
 } from "../shared/types.js";
 import { appInfo } from "./app-info.js";
+import { quotaLabel, quotaPeriod } from "../shared/quota.js";
 import { now, type Store } from "./store.js";
 
 type Json = Record<string, unknown>;
@@ -204,25 +206,36 @@ function codexRequest(method: string, params?: Json): Promise<Json | null> {
 }
 
 export async function codexQuota(): Promise<QuotaWindow[] | null> {
-  const result = await codexRequest("account/rateLimits/read");
+  return parseCodexQuota(await codexRequest("account/rateLimits/read"));
+}
+
+export function parseCodexQuota(result: Json | null): QuotaWindow[] | null {
   if (!result) return null;
-  const byLimit = Object.values(object(result.rateLimitsByLimitId));
-  const buckets = byLimit.length ? byLimit : [result.rateLimits];
-  const windows: QuotaWindow[] = [];
-  for (const bucket of buckets.map(object)) {
+  const buckets: [string, unknown][] = [
+    ["codex", result.rateLimits],
+    ...Object.entries(object(result.rateLimitsByLimitId)),
+  ];
+  const windows = new Map<string, QuotaWindow>();
+  for (const [fallbackId, entry] of buckets) {
+    const bucket = object(entry);
+    const id = string(bucket.limitId) || fallbackId;
     for (const name of ["primary", "secondary"]) {
       const window = object(bucket[name]);
       const usedPercent = number(window.usedPercent);
       if (usedPercent === null) continue;
       const reset = number(window.resetsAt);
-      windows.push({
-        label: `${string(bucket.limitName) ?? string(bucket.limitId) ?? "Codex"} · ${window.windowDurationMins ?? name} minutes`,
+      const minutes = number(window.windowDurationMins);
+      windows.set(`${id}/${minutes ?? name}`, {
+        label: quotaLabel(
+          string(bucket.limitName) || id,
+          quotaPeriod(minutes, name),
+        ),
         usedPercent,
         resetsAt: reset === null ? null : new Date(reset * 1000).toISOString(),
       });
     }
   }
-  return windows.length ? windows : null;
+  return windows.size ? [...windows.values()] : null;
 }
 
 export async function detectProvider(provider: Provider): Promise<Detection> {
@@ -553,6 +566,7 @@ export async function requestModel<T>(
   schema: Json,
   validate: (value: unknown) => T,
   runner: SessionRunner = subscription,
+  acceptedVerdict?: (value: T) => Verdict,
 ): Promise<T> {
   if (prompt.length > settings.contextChars)
     throw new Error(
@@ -563,7 +577,7 @@ export async function requestModel<T>(
     "Return valid JSON and satisfy every stated validation rule.";
   for (const attempt of [1, 2]) {
     let session: SessionResult | undefined;
-    const record = (outcome: string) =>
+    const record = (outcome: string, verdict?: Verdict) =>
       store.addSession({
         task,
         provider: settings.provider,
@@ -573,6 +587,7 @@ export async function requestModel<T>(
         sessionId: session?.id ?? null,
         usage: session?.usage ?? unknownUsage,
         outcome,
+        verdict,
         at: now(),
       });
     try {
@@ -627,7 +642,7 @@ export async function requestModel<T>(
       record(issue);
       continue;
     }
-    record("Accepted");
+    record("Accepted", acceptedVerdict?.(validated));
     return validated;
   }
   throw new Error(

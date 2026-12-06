@@ -194,6 +194,9 @@ export async function sortJob(
         evidence: [],
         method: "jev",
       });
+      store.event(
+        `Sorting · Filtered out · ${job.title}${job.company ? " at " + job.company : ""}`,
+      );
       return;
     }
   }
@@ -240,6 +243,7 @@ export async function sortJob(
       };
     },
     runner,
+    (decision) => decision.verdict,
   );
   if (store.job(id).decision?.method === "user") return;
   store.decide(id, result);

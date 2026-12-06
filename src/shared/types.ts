@@ -330,6 +330,7 @@ export interface SessionLog {
   sessionId: string | null;
   usage: Usage;
   outcome: string;
+  verdict?: Verdict;
   at: string;
 }
 

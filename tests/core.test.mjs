@@ -29,6 +29,8 @@ import {
   parseApify,
 } from "../dist/desktop/main/sources.js";
 import { sortJob, sortingPrompt } from "../dist/desktop/main/decisions.js";
+import { parseCodexQuota } from "../dist/desktop/main/subscription.js";
+import { displayQuotaLabel } from "../dist/desktop/shared/quota.js";
 import { jevClient } from "../dist/desktop/main/jev.js";
 import {
   applicantAnswer,
@@ -67,6 +69,36 @@ import {
   placeOption,
   searchPlaces,
 } from "../dist/desktop/shared/places.js";
+
+test("Codex usage displays each reported period once, including weekly-only accounts", () => {
+  const window = (windowDurationMins) => ({
+    windowDurationMins,
+    usedPercent: 12,
+    resetsAt: 1800000000,
+  });
+  const weekly = { primary: window(10080) };
+  assert.deepEqual(parseCodexQuota({ rateLimits: weekly }), [
+    {
+      label: "Weekly limit",
+      usedPercent: 12,
+      resetsAt: "2027-01-15T08:00:00.000Z",
+    },
+  ]);
+  const limits = parseCodexQuota({
+    rateLimits: { primary: window(300), secondary: window(10080) },
+    rateLimitsByLimitId: {
+      codex: weekly,
+      spark: { limitName: "Spark", secondary: window(1440) },
+    },
+  });
+  assert.deepEqual(
+    limits.map((limit) => limit.label),
+    ["5-hour limit", "Weekly limit", "Spark · Daily limit"],
+  );
+  assert.equal(displayQuotaLabel("codex · 10080 minutes"), "Weekly limit");
+  assert.equal(displayQuotaLabel("codex · 300 minutes"), "5-hour limit");
+  assert.equal(parseCodexQuota({}), null);
+});
 
 const model = (output, id = "session") => ({
   id,
@@ -2039,6 +2071,8 @@ test("long postings are intact, malformed evidence is retried and unknown usage 
     ],
   );
   assert.deepEqual(store.job(id).decision.evidence, [long.decisive]);
+  assert.equal(store.sessions()[0].verdict, "Filtered out");
+  assert.equal(store.sessions()[1].verdict, undefined);
   await assert.rejects(
     sortJob(
       store,
