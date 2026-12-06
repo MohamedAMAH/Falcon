@@ -62,7 +62,6 @@ export class Store {
   private readonly textVersions = new Map<number, number>();
   private readonly summaries = new Map<number, JobSummary>();
   private snapshotRevision = 0;
-  private catalogRevision = 0;
   private transactionChanged: boolean | undefined;
 
   constructor(filename: string) {
@@ -76,6 +75,7 @@ export class Store {
       CREATE INDEX IF NOT EXISTS jobs_route ON jobs(route);
       CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint);
       CREATE TABLE IF NOT EXISTS origins (source TEXT NOT NULL, external_id TEXT NOT NULL, job_id INTEGER NOT NULL REFERENCES jobs(id), data TEXT NOT NULL, PRIMARY KEY(source, external_id));
+      CREATE INDEX IF NOT EXISTS origins_job_source ON origins(job_id,source);
       CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, lane TEXT NOT NULL, job_id INTEGER NOT NULL REFERENCES jobs(id), state TEXT NOT NULL, payload TEXT NOT NULL, message TEXT NOT NULL, available_at TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS task_active ON tasks(lane,job_id) WHERE state IN ('queued','running','waiting');
       CREATE TABLE IF NOT EXISTS drafts (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id), task_id INTEGER UNIQUE, data TEXT NOT NULL);
@@ -480,6 +480,24 @@ export class Store {
         this.db.exec("PRAGMA user_version=21");
       });
     }
+    // This connection owns the live feed. SQLite rolls its journal back with the write.
+    this.db.exec(`
+      CREATE TEMP TABLE live_changes (version INTEGER PRIMARY KEY, job_id INTEGER, task_id INTEGER);
+      CREATE TEMP TRIGGER live_job_insert AFTER INSERT ON jobs BEGIN
+        INSERT INTO live_changes(job_id) VALUES (NEW.id); END;
+      CREATE TEMP TRIGGER live_job_update AFTER UPDATE ON jobs
+        WHEN NEW.data IS NOT OLD.data OR NEW.posted IS NOT OLD.posted
+          OR NEW.decision IS NOT OLD.decision OR NEW.review IS NOT OLD.review BEGIN
+        INSERT INTO live_changes(job_id) VALUES (NEW.id); END;
+      CREATE TEMP TRIGGER live_origin AFTER INSERT ON origins BEGIN
+        INSERT INTO live_changes(job_id) VALUES (NEW.job_id); END;
+      CREATE TEMP TRIGGER live_task_insert AFTER INSERT ON tasks BEGIN
+        INSERT INTO live_changes(task_id) VALUES (NEW.id); END;
+      CREATE TEMP TRIGGER live_task_update AFTER UPDATE ON tasks BEGIN
+        INSERT INTO live_changes(task_id) VALUES (NEW.id); END;
+      CREATE TEMP TRIGGER trim_live_changes AFTER INSERT ON live_changes WHEN NEW.version % 256 = 0 BEGIN
+        DELETE FROM live_changes WHERE version <= NEW.version - 4096; END;
+    `);
   }
   atomic<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -502,7 +520,55 @@ export class Store {
     return this.snapshotRevision;
   }
   get jobsVersion() {
-    return this.catalogRevision;
+    return Number(
+      this.row("SELECT max(version) AS version FROM live_changes")?.version ??
+        0,
+    );
+  }
+  liveChanges(since: number | undefined) {
+    const version = this.jobsVersion;
+    if (
+      since === undefined ||
+      !Number.isSafeInteger(since) ||
+      since < 0 ||
+      since > version ||
+      (since < version &&
+        since + 1 <
+          Number(
+            this.row("SELECT min(version) AS first FROM live_changes")?.first,
+          ))
+    )
+      return {
+        jobs: this.jobSummaries(),
+        jobSources: this.jobSources(),
+        queues: this.queues(),
+      };
+    const rows = this.rows(
+      "SELECT DISTINCT job_id,task_id FROM live_changes WHERE version>?",
+      since,
+    );
+    const jobs = rows.flatMap((row) =>
+      row.job_id === null ? [] : [Number(row.job_id)],
+    );
+    const tasks = rows.flatMap((row) =>
+      row.task_id === null ? [] : [Number(row.task_id)],
+    );
+    return {
+      ...(jobs.length && {
+        changedJobs: this.jobSummaries(jobs),
+        jobSources: this.jobSources(jobs),
+      }),
+      ...(tasks.length && {
+        changedTasks: this.rows(
+          "SELECT * FROM tasks WHERE id IN (SELECT value FROM json_each(?))",
+          encode(tasks),
+        ).map((row) => this.task(row)),
+        oldestRecentTask: Number(
+          this.row("SELECT id FROM tasks ORDER BY id DESC LIMIT 1 OFFSET 299")
+            ?.id ?? 0,
+        ),
+      }),
+    };
   }
   onChange(listener: (revision: number) => void) {
     this.changeListeners.add(listener);
@@ -606,7 +672,6 @@ export class Store {
     const id = Number(origin?.job_id ?? duplicate?.id ?? 0);
     let jobId = id;
     const normalized = { ...posting, route, url };
-    if (!origin) this.catalogRevision++;
     if (!id) {
       jobId = Number(
         this.run(
@@ -625,7 +690,6 @@ export class Store {
         (current.source === posting.source &&
           (posting.complete || current.externalId === posting.externalId))
       ) {
-        this.catalogRevision++;
         this.summaries.delete(id);
         if (
           current.description !== posting.description ||
@@ -637,14 +701,15 @@ export class Store {
           posting.postedAt,
           route ?? current.route ?? url,
           encode({ ...normalized, route: route ?? current.route }),
+          id,
         );
       } else if (!current.route && route) {
-        this.catalogRevision++;
         this.summaries.delete(id);
         this.run(
           "UPDATE jobs SET route=?,data=? WHERE id=?",
           route,
           encode({ ...current, route }),
+          id,
         );
       }
     }
@@ -678,24 +743,27 @@ export class Store {
       "SELECT * FROM jobs ORDER BY posted DESC NULLS LAST, first_seen DESC, id DESC",
     ).map((row) => this.readJob(row));
   }
-  jobSummaries(): JobSummary[] {
+  jobSummaries(changed?: number[]): JobSummary[] {
     const summaries =
       this.transactionChanged === undefined
         ? this.summaries
         : new Map<number, JobSummary>();
-    const ids = this.rows(
-      "SELECT id FROM jobs ORDER BY posted DESC NULLS LAST, first_seen DESC, id DESC",
-    ).map(({ id }) => Number(id));
+    const ids =
+      changed ??
+      this.rows(
+        "SELECT id FROM jobs ORDER BY posted DESC NULLS LAST, first_seen DESC, id DESC",
+      ).map(({ id }) => Number(id));
     const missing = ids.filter((id) => !summaries.has(id));
     if (missing.length) {
       for (const row of this.rows(
-        `SELECT id,first_seen,decision,review,json_remove(data,'$.description','$.sourceText') AS summary
+        `SELECT id,posted,first_seen,decision,review,json_remove(data,'$.description','$.sourceText') AS summary
          FROM jobs WHERE id IN (SELECT value FROM json_each(?))`,
         encode(missing),
       )) {
         const meta = this.jobMetadata(row);
         summaries.set(meta.id, {
           ...decode<Omit<Posting, keyof JobText>>(row.summary),
+          postedAt: row.posted === null ? null : String(row.posted),
           ...meta,
           textVersion: this.textVersions.get(meta.id) ?? 0,
         });
@@ -703,14 +771,19 @@ export class Store {
     }
     return ids.map((id) => summaries.get(id)!);
   }
-  jobSources() {
+  jobSources(ids?: number[]) {
     const sources: Record<number, string[]> = {};
-    for (const row of this.rows("SELECT DISTINCT job_id,source FROM origins"))
+    const query = "SELECT DISTINCT job_id,source FROM origins";
+    for (const row of ids
+      ? this.rows(
+          query + " WHERE job_id IN (SELECT value FROM json_each(?))",
+          encode(ids),
+        )
+      : this.rows(query))
       (sources[Number(row.job_id)] ??= []).push(String(row.source));
     return sources;
   }
   decide(id: number, decision: Decision | null, review: string | null = null) {
-    this.catalogRevision++;
     this.summaries.delete(id);
     this.run(
       "UPDATE jobs SET decision=?,review=? WHERE id=?",

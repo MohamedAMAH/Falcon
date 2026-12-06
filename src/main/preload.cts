@@ -3,8 +3,8 @@ import type { CvProgress, DesktopApi } from "../shared/types.js";
 
 const bridge: DesktopApi = {
   snapshot: () => ipcRenderer.invoke("falcon:snapshot"),
-  snapshotUpdate: (jobsVersion) =>
-    ipcRenderer.invoke("falcon:snapshot", jobsVersion),
+  snapshotUpdate: (jobsVersion, revision) =>
+    ipcRenderer.invoke("falcon:snapshot", jobsVersion, revision),
   onSnapshotChanged: (listener) => {
     const changed = (_event: unknown, revision: number) => listener(revision);
     ipcRenderer.on("falcon:snapshot-changed", changed);

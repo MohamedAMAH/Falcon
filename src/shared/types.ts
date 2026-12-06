@@ -444,9 +444,15 @@ export interface Snapshot {
   launchAtLogin?: boolean;
 }
 
-export type SnapshotUpdate = Omit<Snapshot, "jobs"> & {
+export type SnapshotUpdate = Omit<Snapshot, "jobs" | "queues"> & {
   jobs?: JobSummary[];
+  queues?: QueueItem[];
+  changedJobs?: JobSummary[];
+  changedTasks?: QueueItem[];
+  oldestRecentTask?: number;
 };
+export type LiveUpdate = Partial<SnapshotUpdate> &
+  Pick<Snapshot, "revision" | "jobsVersion">;
 
 export type Command =
   | { type: "settings"; patch: Partial<Settings> }
@@ -546,7 +552,7 @@ export type CvProgress =
 
 export interface DesktopApi {
   snapshot(): Promise<Snapshot>;
-  snapshotUpdate(jobsVersion: number): Promise<SnapshotUpdate>;
+  snapshotUpdate(jobsVersion: number, revision: number): Promise<LiveUpdate>;
   onSnapshotChanged(listener: (revision: number) => void): () => void;
   jobText(id: number): Promise<JobText>;
   run(command: Command): Promise<void | boolean>;

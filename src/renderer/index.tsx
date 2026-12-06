@@ -15,6 +15,7 @@ import { Dashboard } from "./dashboard/Dashboard";
 import { TitleBar } from "./title-bar";
 import type { Command, Settings, Snapshot } from "../shared/types";
 import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
+import { mergeLiveUpdate } from "../shared/live-update";
 import { ErrorMessage, Loading } from "./ui";
 import { ConnectionSetup, SetupWelcome } from "./setup-connections";
 import { Setup, setupStepNames } from "./setup/Setup";
@@ -50,12 +51,11 @@ function App() {
   const readSnapshot = useCallback(async (): Promise<Snapshot> => {
     const previous = current.current;
     if (!previous) return window.falcon.snapshot();
-    const update = await window.falcon.snapshotUpdate(previous.jobsVersion);
-    return {
-      ...update,
-      jobs: update.jobs ?? previous.jobs,
-      jobSources: update.jobs ? update.jobSources : previous.jobSources,
-    };
+    const update = await window.falcon.snapshotUpdate(
+      previous.jobsVersion,
+      previous.revision,
+    );
+    return mergeLiveUpdate(previous, update);
   }, []);
   const applySnapshot = useCallback((snapshot: Snapshot) => {
     if (current.current && current.current.revision > snapshot.revision) return;

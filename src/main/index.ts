@@ -1219,30 +1219,59 @@ async function initialize() {
       return window.isMaximized();
     },
   );
-  ipcMain.handle("falcon:snapshot", (event, jobsVersion?: number) => {
-    requireMainFrame(event);
-    const snapshot = engine.snapshot([], jobsVersion);
-    const apifyUsage = store.get<ApifyUsage | null>("apify-usage", null);
-    const jevUsage = store.get<{ month: string; tokens: number } | null>(
-      "jev-usage",
-      null,
-    );
-    return {
-      ...snapshot,
-      apifyUsage:
-        apifyUsage?.cycleEndsAt &&
-        Date.parse(apifyUsage.cycleEndsAt) < Date.now()
-          ? null
-          : apifyUsage,
-      jevInputTokens: jevUsage?.month === usageMonth() ? jevUsage.tokens : 0,
-      reminders: dueReminders(snapshot.applications).map((item) => item.jobId),
-      ...attachmentDrafts.snapshot(),
-      setupDrafts: store.setupDrafts(),
-      ...(process.platform === "win32" && app.isPackaged
-        ? { launchAtLogin: app.getLoginItemSettings().openAtLogin }
-        : {}),
-    };
-  });
+  let lastSnapshotRevision: number | undefined;
+  const metadata = new Map<string, string | undefined>();
+  const rowFields = new Set([
+    "jobs",
+    "queues",
+    "jobSources",
+    "changedJobs",
+    "changedTasks",
+    "oldestRecentTask",
+    "revision",
+    "jobsVersion",
+  ]);
+  ipcMain.handle(
+    "falcon:snapshot",
+    (event, jobsVersion?: number, revision?: number) => {
+      requireMainFrame(event);
+      const snapshot = engine.snapshot([], jobsVersion);
+      const apifyUsage = store.get<ApifyUsage | null>("apify-usage", null);
+      const jevUsage = store.get<{ month: string; tokens: number } | null>(
+        "jev-usage",
+        null,
+      );
+      const snapshotFields = {
+        ...snapshot,
+        apifyUsage:
+          apifyUsage?.cycleEndsAt &&
+          Date.parse(apifyUsage.cycleEndsAt) < Date.now()
+            ? null
+            : apifyUsage,
+        jevInputTokens: jevUsage?.month === usageMonth() ? jevUsage.tokens : 0,
+        reminders: dueReminders(snapshot.applications).map(
+          (item) => item.jobId,
+        ),
+        ...attachmentDrafts.snapshot(),
+        setupDrafts: store.setupDrafts(),
+        ...(process.platform === "win32" && app.isPackaged
+          ? { launchAtLogin: app.getLoginItemSettings().openAtLogin }
+          : {}),
+      };
+      const incremental =
+        revision !== undefined && revision === lastSnapshotRevision;
+      lastSnapshotRevision = snapshot.revision;
+      return Object.fromEntries(
+        Object.entries(snapshotFields).filter(([key, value]) => {
+          if (rowFields.has(key)) return true;
+          const encoded = JSON.stringify(value);
+          const changed = encoded !== metadata.get(key);
+          metadata.set(key, encoded);
+          return !incremental || changed;
+        }),
+      );
+    },
+  );
   ipcMain.handle("falcon:job-text", (event, id: number) => {
     requireMainFrame(event);
     if (!Number.isSafeInteger(id) || id < 1)
@@ -1336,7 +1365,7 @@ async function initialize() {
     snapshotNotice = setTimeout(() => {
       snapshotNotice = undefined;
       sendSnapshotNotice();
-    }, 750);
+    }, 150);
   });
   desktop.on("show", sendSnapshotNotice);
   desktop.on("restore", sendSnapshotNotice);

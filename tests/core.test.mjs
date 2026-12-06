@@ -6,6 +6,7 @@ import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
+import { mergeLiveUpdate } from "../dist/desktop/shared/live-update.js";
 import {
   ONBOARDING_COMPLETE,
   SETUP_STEP,
@@ -2271,21 +2272,75 @@ test("dashboard snapshots omit posting text and reuse unchanged job lists", (t) 
 
   store.ingest({ ...post, sourceText: "<p>Refreshed posting</p>" });
   const changed = engine.snapshot([], first.jobsVersion);
-  assert.equal(changed.jobs[0].textVersion, first.jobs[0].textVersion + 1);
-  assert.equal(changed.jobs[0].id, id);
+  assert.equal(store.job(id).sourceText, "<p>Refreshed posting</p>");
+  assert.equal(changed.jobs, undefined);
+  assert.equal(
+    changed.changedJobs[0].textVersion,
+    first.jobs[0].textVersion + 1,
+  );
+  assert.equal(changed.changedJobs[0].id, id);
+  assert.deepEqual(mergeLiveUpdate(first, changed), engine.snapshot([]));
 
   const beforeRollback = store.revision;
   assert.throws(
     () =>
       store.atomic(() => {
         store.set("jobs-seen-through", 0);
+        store.enqueue("sorting", id);
         throw new Error("Rollback");
       }),
     /Rollback/,
   );
   assert.equal(store.revision, beforeRollback);
+  assert.equal(store.jobsVersion, changed.jobsVersion);
   assert.equal(revisions.at(-1), beforeRollback);
   unsubscribe();
+});
+
+test("live batches recover missed updates and prune completed tasks outside recent history", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const engine = new Engine(store, {}, { paid: false, credential: () => null });
+  const old = store.ingest(posting()).jobId;
+  const first = engine.snapshot([]);
+  store.atomic(() => {
+    for (let i = 0; i < 302; i++) {
+      const { jobId } = store.ingest(
+        posting({
+          title: "Role " + i,
+          externalId: String(i),
+          url: "https://example.test/" + i,
+          postedAt: null,
+        }),
+      );
+      store.enqueue("sorting", jobId);
+    }
+    store.ingest(posting({ source: "other", externalId: "same-role" }));
+  });
+  const middle = mergeLiveUpdate(first, engine.snapshot([], first.jobsVersion));
+  assert.deepEqual(middle, engine.snapshot([]));
+  const oldest = middle.queues.at(-1);
+  store.settle(oldest.id, "done");
+  store.decide(old, {
+    verdict: "Possible match",
+    reason: "Match.",
+    method: "user",
+    evidence: [],
+  });
+  const delta = engine.snapshot([], middle.jobsVersion);
+  assert.equal(delta.changedJobs.length, 1);
+  assert.equal(delta.changedTasks.length, 1);
+  assert.deepEqual(mergeLiveUpdate(middle, delta), engine.snapshot([]));
+  assert.deepEqual(
+    mergeLiveUpdate(first, engine.snapshot([], first.jobsVersion)),
+    engine.snapshot([]),
+  );
+  store.atomic(() => {
+    for (let i = 0; i < 4500; i++) store.settle(oldest.id, "done", String(i));
+  });
+  const reset = engine.snapshot([], first.jobsVersion);
+  assert.ok(reset.jobs && reset.queues);
+  assert.deepEqual(mergeLiveUpdate(first, reset), engine.snapshot([]));
 });
 
 test("search schedules from collection completion and saves the criteria for each run", async () => {
