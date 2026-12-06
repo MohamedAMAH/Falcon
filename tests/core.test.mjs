@@ -6,6 +6,10 @@ import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
+import {
+  ONBOARDING_COMPLETE,
+  SETUP_STEP,
+} from "../dist/desktop/shared/types.js";
 import { xingSearchPlan } from "../dist/desktop/main/xing.js";
 import { agencyQueries } from "../dist/desktop/main/agency.js";
 import {
@@ -442,11 +446,11 @@ test("saved Falcon 1.0.0 workspaces keep their place across setup revisions", as
   const root = await mkdtemp(join(tmpdir(), "falcon-setup-"));
   for (const [previous, current] of [
     [0, 0],
-    [1, 1],
-    [2, 4],
-    [3, 5],
-    [4, 6],
-    [5, 7],
+    [1, SETUP_STEP.documents],
+    [2, SETUP_STEP.search],
+    [3, SETUP_STEP.sources],
+    [4, SETUP_STEP.inbox],
+    [5, ONBOARDING_COMPLETE],
   ]) {
     const filename = join(root, `${previous}.sqlite`);
     const old = new Store(filename);
@@ -462,6 +466,31 @@ test("saved Falcon 1.0.0 workspaces keep their place across setup revisions", as
     const reopened = new Store(filename);
     assert.equal(reopened.settings().step, current);
     reopened.db.close();
+  }
+});
+
+test("saved applying choices resume at the approach or AI appropriately", async () => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-approach-step-"));
+  try {
+    for (const [confirmed, step] of [
+      [false, SETUP_STEP.approach],
+      [true, SETUP_STEP.ai],
+    ]) {
+      const path = join(root, `${confirmed}.sqlite`);
+      const old = new Store(path);
+      old.set("settings", { ...old.settings(), step: 0, setupStarted: true });
+      old.saveSetupDraft({
+        applying: { mode: "as-is", coverLetter: false, confirmed },
+      });
+      old.db.exec("PRAGMA user_version=18");
+      old.db.close();
+      const current = new Store(path);
+      assert.equal(current.settings().step, step);
+      assert.equal(current.setupDrafts().applying.coverLetter, false);
+      current.db.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -512,7 +541,7 @@ test("removing the CV review model choice preserves other saved choices", async 
 
   const current = new Store(filename);
   assert.equal("cvModels" in current.settings(), false);
-  assert.equal(current.settings().step, 3);
+  assert.equal(current.settings().step, SETUP_STEP.answers);
   assert.equal(current.settings().tailoringModels.codex, "custom-tailoring");
   current.db.close();
 });
@@ -520,13 +549,13 @@ test("removing the CV review model choice preserves other saved choices", async 
 test("workspaces resume at the correct step after tailoring setup and rules are removed", async () => {
   const root = await mkdtemp(join(tmpdir(), "falcon-shorter-setup-"));
   for (const [previous, expected] of [
-    [3, 3],
-    [4, 3],
-    [5, 3],
-    [6, 4],
-    [7, 5],
-    [8, 6],
-    [9, 7],
+    [3, SETUP_STEP.answers],
+    [4, SETUP_STEP.answers],
+    [5, SETUP_STEP.answers],
+    [6, SETUP_STEP.search],
+    [7, SETUP_STEP.sources],
+    [8, SETUP_STEP.inbox],
+    [9, ONBOARDING_COMPLETE],
   ]) {
     const filename = join(root, `${previous}.sqlite`);
     const old = new Store(filename);
@@ -2125,7 +2154,7 @@ test("search schedules from collection completion and saves the criteria for eac
   const setTerm = (term, intervalMinutes) =>
     store.set("settings", {
       ...settings,
-      step: 7,
+      step: ONBOARDING_COMPLETE,
       sources: [settings.sources[0]],
       preferences: {
         ...settings.preferences,

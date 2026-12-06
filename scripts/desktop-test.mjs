@@ -5,6 +5,7 @@ import { _electron, expect } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { appInfo } from "../dist/desktop/main/app-info.js";
 import { Store } from "../dist/desktop/main/store.js";
+import { SETUP_STEP } from "../dist/desktop/shared/types.js";
 import { posting, sampleProfile } from "../tests/samples.mjs";
 
 const packaged = process.argv.includes("--packaged");
@@ -139,6 +140,25 @@ const heading = (page, name) =>
     page.getByRole("heading", { name, level: 1, exact: true }),
   ).toBeVisible({ timeout: 15_000 });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
+async function chooseApproach(page, mode, letter) {
+  await heading(page, "How should Falcon apply?");
+  await expect(page.locator(".sp-count")).toContainText("Step 1 of 8");
+  await page.getByRole("radio", { name: mode }).click();
+  await page.getByRole("radio", { name: letter }).click();
+  await button(page, "Continue").click();
+  await heading(page, "Choose your AI");
+  await expect(page.locator(".sp-count")).toContainText("Step 2 of 8");
+}
+
+async function changeApproachFromDocuments(page, mode, letter) {
+  await button(page, "Back").click();
+  await heading(page, "Choose your AI");
+  await button(page, "Back").click();
+  await chooseApproach(page, mode, letter);
+  await button(page, "Continue").click();
+  await heading(page, "Bring your CV");
+}
+
 const today = (page) =>
   expect(
     page.getByRole("heading", {
@@ -153,7 +173,12 @@ try {
   await heading(page, "Welcome to Falcon");
   await screenshot(page, "welcome");
   await button(page, "Get started").click();
-  await heading(page, "Choose your AI");
+  await expect(button(page, "Continue")).toBeDisabled();
+  await chooseApproach(
+    page,
+    /Tailor it for each job/,
+    /Write one for each job/,
+  );
   await desktop.close();
   desktop = await launch();
   page = await start();
@@ -281,26 +306,16 @@ try {
     0,
   );
   await button(page, "Continue").click();
-  await heading(page, "Connect the browser");
-  await expect(page.getByText("BrowserOS Neo was not detected")).toBeVisible();
-  await button(page, "Get BrowserOS").click();
-  await expect
-    .poll(() => desktop.evaluate(() => globalThis.falconOpenedSetupUrl))
-    .toBe("https://browseros.com/download/");
-  await screenshot(page, "browser-setup");
-  await button(page, "Check again").click();
-  await expect(button(page, "Check again")).toBeEnabled({ timeout: 12_000 });
+  await heading(page, "Bring your CV");
   await button(page, "Back").click();
   await heading(page, "Choose your AI");
   await expect(picker).toHaveText("Other model");
   await expect(tailorPicker).toHaveText("Extra model 1");
   await button(page, "Continue").click();
-  await heading(page, "Connect the browser");
+  await heading(page, "Bring your CV");
   await desktop.close();
   desktop = await launch();
   page = await start();
-  await heading(page, "Connect the browser");
-  await button(page, "Skip").click();
   await heading(page, "Bring your CV");
   assert.deepEqual(
     await page.evaluate(async () => {
@@ -323,6 +338,11 @@ try {
     }),
     ["other-model", "extra-1", "gpt-6.2-sol", "gpt-6-luna", 3, 170000],
   );
+  await changeApproachFromDocuments(
+    page,
+    /Send my CV as it is/,
+    /No cover letter/,
+  );
   await desktop.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({
       canceled: false,
@@ -331,12 +351,13 @@ try {
   }, blankPath);
   await expect(button(page, "Continue")).toBeDisabled();
   const cvStatus = page.locator(".sp-cv-status");
-  await expect(cvStatus).toHaveText("Upload your CV as a PDF to continue.");
+  await expect(cvStatus).toHaveCount(0);
   await assert.rejects(
-    page.evaluate(() =>
-      window.falcon.run({ type: "settings", patch: { step: 3 } }),
+    page.evaluate(
+      (step) => window.falcon.run({ type: "settings", patch: { step } }),
+      SETUP_STEP.answers,
     ),
-    /Upload your CV as a PDF/,
+    /Upload your PDF CV/,
   );
   await page.getByRole("button", { name: /Upload your CV/ }).click();
   await expect(page.getByText("image-only.pdf", { exact: true })).toBeVisible();
@@ -368,99 +389,83 @@ try {
     input.remove();
   });
   await expect(page.locator(".sp-cv-file")).toContainText("sample-cv.pdf");
-  let review = page.locator(".sp-document-editor");
-  await expect(
-    review.getByRole("heading", { name: "Review your CV" }),
-  ).toBeVisible();
-  await expect(page.locator(".sp-master")).toHaveCount(0);
-  await expect(button(page, "Close review")).toHaveCount(0);
-  await expect(review.getByRole("button")).toHaveText(["Save"]);
-  await expect(page.getByLabel("First name", { exact: true })).toHaveValue(
-    "Alex",
+  const previews = page.getByRole("region", { name: "CV previews" });
+  await expect(button(page, "Continue")).toBeEnabled();
+  await expect(previews).toHaveCount(0);
+
+  await button(page, "Continue").click();
+  await heading(page, "Set up your applications");
+  const originalProfile = (await page.evaluate(() => window.falcon.snapshot()))
+    .settings.profile;
+  assert.equal(originalProfile.cvMode, "original-pdf");
+  assert.equal(originalProfile.coverLetter, false);
+  await expect(page.getByRole("combobox", { name: "CV language" })).toHaveCount(
+    0,
   );
-  await expect(page.getByLabel("Last name", { exact: true })).toHaveValue(
-    "Example",
+  await button(page, "Back").click();
+  await heading(page, "Bring your CV");
+  await changeApproachFromDocuments(
+    page,
+    /Tailor it for each job/,
+    /Write one for each job/,
   );
-  await expect(page.getByLabel("Professional title")).toHaveValue(
-    "Software Engineer",
+  await expect(cvStatus).toHaveText("Upload your LaTeX CV to continue.");
+  await expect(button(page, "Continue")).toBeDisabled();
+
+  const invalidTex = join(sandbox, "invalid-cv.tex");
+  await writeFile(invalidTex, "This is not a LaTeX document.");
+  await desktop.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [file],
+    });
+  }, invalidTex);
+  await page
+    .getByRole("button", { name: /Upload your CV as a .tex file/ })
+    .click();
+  await expect(page.getByRole("alert")).toContainText("self-contained .tex");
+  await expect(button(page, "Continue")).toBeDisabled();
+
+  const texFile = join(sandbox, "custom-cv.tex");
+  await writeFile(
+    texFile,
+    String.raw`\documentclass{article}
+\begin{document}
+\parindent=0pt
+Alex Example\par
+Software Engineer\par
+alex@example.test\par
+WORK EXPERIENCE\par
+Data Engineering Intern\par
+\textbullet{} Built a public dashboard in Python.\par
+Profile\par
+Builds data products with Python.\par
+Education\par
+Example University\par
+M.Sc. in Data Science, 2024.\par
+\textbullet{} Database Systems coursework.\par
+Graduated with distinction.\par
+\end{document}
+`,
   );
-  await expect(page.getByLabel("Email", { exact: true })).toHaveValue(
-    "alex@example.test",
-  );
-  const [experience, profile, education] = await review
-    .locator(".cv-section")
-    .all();
-  await expect(experience.getByLabel("Heading", { exact: true })).toHaveValue(
-    "WORK EXPERIENCE",
-  );
-  await expect(experience.getByLabel("Heading", { exact: true })).toHaveCSS(
-    "text-transform",
-    "none",
-  );
-  await expect(experience.getByText("Bullets", { exact: true })).toBeVisible();
-  await expect(experience.locator("li textarea")).toHaveValue(
-    "Built a public dashboard in Python.",
-  );
-  await expect(profile.getByRole("list")).toHaveCount(0);
-  await expect(profile.getByText("Bullets", { exact: true })).toHaveCount(0);
-  await expect(profile.getByLabel("Paragraph 1")).toHaveValue(
-    "Builds data products with Python.",
-  );
-  await expect(education.locator(".cv-body-group textarea")).toHaveCount(3);
-  await expect(education.getByLabel("Paragraph 1")).toHaveValue(
-    "M.Sc. in Data Science, 2024.",
-  );
-  await expect(education.locator("li textarea")).toHaveValue(
-    "Database Systems coursework.",
-  );
-  await expect(education.getByText("Bullets", { exact: true })).toHaveCount(1);
-  await expect(review.getByLabel("Phone", { exact: true })).toHaveCount(0);
-  await expect(education.getByLabel("Paragraph 3")).toHaveValue(
-    "Graduated with distinction.",
-  );
-  await screenshot(page, "cv-review");
-  await education.getByLabel("Paragraph 3").fill("Graduated with honors.");
-  await review.locator(".cv-review-actions").scrollIntoViewIfNeeded();
-  await screenshot(page, "cv-review-footer");
-  await experience.getByLabel("Title", { exact: true }).fill("Data Engineer");
-  await experience.getByLabel("Title", { exact: true }).clear();
-  await experience.getByLabel("Title", { exact: true }).fill("Data Engineer");
-  await experience.getByLabel("Lock wording").check();
-  await expect(cvStatus).toHaveText(
-    "Review and save your CV details to continue.",
-  );
-  await desktop.close();
-  desktop = await launch();
-  page = await start();
-  review = page.locator(".sp-document-editor");
-  await expect(
-    review.getByRole("heading", { name: "Review your CV" }),
-  ).toBeVisible();
-  await expect(review.getByLabel("Title", { exact: true }).first()).toHaveValue(
-    "Data Engineer",
-  );
-  await expect(review.getByLabel("Paragraph 3")).toHaveValue(
-    "Graduated with honors.",
-  );
-  await button(page, "Save").click();
-  await expect(
-    review.getByRole("heading", { name: "Review the German translation" }),
-  ).toBeVisible();
-  await expect(review.getByLabel("Professional title")).toHaveValue(
-    "Softwareentwickler",
-  );
-  await expect(review.getByLabel("Paragraph 1").first()).toHaveValue(
-    "Entwickelt Datenprodukte mit Python.",
-  );
-  await review.getByLabel("Professional title").fill("Softwareentwicklung");
-  await button(page, "Save").click();
-  await expect(
-    page.getByRole("heading", { name: "CV versions" }),
-  ).toBeVisible();
-  const versions = page.getByRole("region", { name: "CV versions" });
-  await expect(button(versions, "Review English CV")).toBeVisible();
-  await expect(button(versions, "Review German CV")).toBeVisible();
-  await expect(versions.getByText("Saved", { exact: true })).toHaveCount(2);
+  await desktop.evaluate(({ dialog }, file) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: false,
+      filePaths: [file],
+    });
+  }, texFile);
+  await page
+    .getByRole("button", { name: /Upload your CV as a .tex file/ })
+    .click();
+  await expect(page.getByText("custom-cv.tex")).toBeVisible({
+    timeout: 180_000,
+  });
+  await expect(previews.locator("canvas")).toHaveCount(2, { timeout: 15_000 });
+  await expect(button(previews, "Approve CVs")).toBeEnabled();
+  await expect(button(page, "Continue")).toBeDisabled();
+  await button(previews, "Approve CVs").click();
+  await expect(previews.getByText("CVs approved")).toBeVisible();
+  await screenshot(page, "cv-pdf-previews");
   const originals = await page.evaluate(async () => {
     const { settings, documents } = await window.falcon.snapshot();
     return {
@@ -470,7 +475,7 @@ try {
   });
   assert.equal(
     originals.profile.masters.en.sections[0].entries[0].title,
-    "Data Engineer",
+    "Data Engineering Intern",
   );
   assert.equal(originals.profile.masters.en.firstName, "Alex");
   assert.equal(originals.profile.masters.en.lastName, "Example");
@@ -480,13 +485,16 @@ try {
   );
   assert.equal(
     originals.profile.masters.en.sections[2].entries[0].bullets[2],
-    "Graduated with honors.",
+    "Graduated with distinction.",
   );
   assert.equal(
     originals.profile.masters.de.sections[0].heading,
     "Berufserfahrung",
   );
-  assert.equal(originals.profile.masters.de.headline, "Softwareentwicklung");
+  assert.equal(originals.profile.masters.de.headline, "Softwareentwickler");
+  assert.deepEqual(originals.profile.cvLayout.pages, { en: 1, de: 1 });
+  assert.equal(originals.profile.cvLayout.uploadedSource, "custom-cv.tex");
+  assert.deepEqual(originals.profile.approved, { en: true, de: true });
   assert.equal(
     originals.profile.masters.en.layout.textRuns[0].text,
     "Alex Example",
@@ -511,9 +519,9 @@ try {
     });
   }, cvPath);
   await expect(additional.getByText("No file selected")).toBeVisible();
-  await button(additional, "Upload PDF").click();
+  await button(additional, "Upload").click();
   await expect(button(additional, "Open sample-cv.pdf")).toBeVisible();
-  await expect(button(additional, "Choose another file")).toBeVisible();
+  await expect(button(additional, "Remove")).toBeVisible();
   const pending = await page.evaluate(() => window.falcon.snapshot());
   assert.equal(pending.documents.filter(({ kind }) => kind !== "cv").length, 0);
   assert.equal(pending.stagedAttachments[0].filename, "sample-cv.pdf");
@@ -525,21 +533,29 @@ try {
     name: "Additional documents",
   });
   await expect(button(restoredDocuments, "Open sample-cv.pdf")).toBeVisible();
+  await expect(page.getByText("CVs approved")).toBeVisible();
+  await expect(page.getByText("custom-cv.tex")).toBeVisible();
+  await expect(page.locator(".sp-cv-pdf-pages canvas")).toHaveCount(2);
   await screenshot(page, "documents-setup");
   await button(page, "Continue").click();
   await heading(page, "Set up your applications");
   const uploaded = await page.evaluate(() => window.falcon.snapshot());
   assert.equal(uploaded.documents[0].kind, "recommendation");
+  assert.equal(uploaded.settings.profile.cvMode, "latex");
+  assert.equal(uploaded.settings.profile.coverLetter, true);
   assert.equal(uploaded.stagedAttachments.length, 0);
   await expect(page.locator(".db-side")).toHaveCount(0);
   const documents = uploaded.sessions.filter(
     ({ task }) => task === "Extract CV" || task === "Translate CV details",
   );
-  assert.equal(documents.length, 2);
+  assert.equal(documents.length, 3);
   assert.ok(documents[0].sessionId);
   assert.equal(documents[0].sessionId, documents[1].sessionId);
   assert.ok(documents.every(({ model }) => model === "gpt-6.2-sol"));
-  assert.equal(uploaded.sessions.length, 2);
+  assert.equal(uploaded.sessions.length, 4);
+  assert.ok(
+    uploaded.sessions.some(({ task }) => task === "Translate CV LaTeX"),
+  );
   const cvLanguage = page.getByRole("combobox", { name: "CV language" });
   await expect(cvLanguage).toHaveText("Match the posting");
   await screenshot(page, "setup-answers");
@@ -562,8 +578,10 @@ try {
     name: "Working student / part-time roles",
   });
   const yearly = page.getByRole("region", { name: "Full-time roles" });
-  await button(hourly, "Set hourly rate").click();
-  await button(yearly, "Set yearly salary").click();
+  await expect(hourly.locator("output")).toHaveText("14 € per hour");
+  await expect(yearly.locator("output")).toHaveText("46,000 €");
+  await button(hourly, "More hourly rate").click();
+  await button(yearly, "Less yearly salary").click();
   await button(page, "Continue").click();
   await heading(page, "What are you looking for?");
   await screenshot(page, "setup-search");
@@ -590,20 +608,36 @@ try {
     .getByRole("switch", { name: "Bundesagentur für Arbeit", exact: true })
     .click();
   await button(page, "Continue").click();
+  await heading(page, "Connect the browser");
+  await expect(page.locator(".sp-count")).toContainText("Step 7 of 8");
+  await desktop.evaluate(({ shell }) => {
+    shell.openExternal = async (url) => {
+      globalThis.falconOpenedSetupUrl = url;
+    };
+  });
+  await expect(page.getByText("BrowserOS Neo was not detected")).toBeVisible();
+  await button(page, "Get BrowserOS").click();
+  await expect
+    .poll(() => desktop.evaluate(() => globalThis.falconOpenedSetupUrl))
+    .toBe("https://browseros.com/download/");
+  await screenshot(page, "browser-setup");
+  await button(page, "Check again").click();
+  await expect(button(page, "Check again")).toBeEnabled({ timeout: 12_000 });
+  await button(page, "Skip").click();
   await heading(page, "Follow the replies");
   await screenshot(page, "setup-inbox");
   await button(page, "Finish setup").click();
   await heading(page, "Setup complete");
   assert.equal(
     (await page.evaluate(() => window.falcon.snapshot())).settings.step,
-    6,
+    SETUP_STEP.inbox,
   );
   await button(page, "Go to dashboard").click();
   await today(page);
   const configured = (await page.evaluate(() => window.falcon.snapshot()))
     .settings;
-  assert.equal(configured.answers.hourlySalary, 16);
-  assert.equal(configured.answers.annualSalary, 55000);
+  assert.equal(configured.answers.hourlySalary, 15);
+  assert.equal(configured.answers.annualSalary, 45000);
   assert.equal(configured.answers.relativeWeeks, 1);
   assert.deepEqual(configured.preferences.occupations, [
     "software-engineering",
@@ -615,7 +649,7 @@ try {
     page = await start();
     await today(page);
     console.log(
-      "Seven-step setup passed through CV review, application settings, and restart.",
+      "Eight-step setup passed through CV review, application settings, and restart.",
     );
   } else {
     await screenshot(page, "first-search");
