@@ -378,6 +378,7 @@ export class Engine {
       searches,
       reminders,
       jobsSeenThrough: this.store.get("jobs-seen-through", 0),
+      jobsSeenByType: this.store.get("jobs-seen-by-type", {}),
       weeklyApplicationGoal: this.store.get("weekly-application-goal", 10),
       nextSearchAt: this.nextSearchAt(searches[0]),
     };

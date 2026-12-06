@@ -16,6 +16,7 @@ export interface DashboardJob {
   place: number;
   mode: string | null;
   kind: string;
+  kinds: string[];
   source: string;
   sourceIds: string[];
   hoursAgo: number;

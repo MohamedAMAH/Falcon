@@ -665,6 +665,14 @@ async function run(command: Command) {
       return engine.pauseAll(command.paused);
     case "mark-jobs-seen": {
       store.job(command.through);
+      const selected = store.settings().preferences.opportunities;
+      if (selected.length) {
+        const seen = store.get<Record<string, number>>("jobs-seen-by-type", {});
+        for (const kind of selected)
+          seen[kind] = Math.max(seen[kind] ?? 0, command.through);
+        store.set("jobs-seen-by-type", seen);
+        return;
+      }
       store.set(
         "jobs-seen-through",
         Math.max(command.through, store.get("jobs-seen-through", 0)),

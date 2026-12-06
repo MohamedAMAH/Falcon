@@ -5,7 +5,12 @@ import {
   placeLabel,
   stateCityNames,
 } from "../../shared/places";
-import { opportunityLabel } from "../../shared/opportunities";
+import {
+  classifyOpportunities,
+  opportunityLabel,
+  preferredOpportunityTypes,
+  primaryOpportunity,
+} from "../../shared/opportunities";
 import { gmailActivity } from "../../shared/gmail-activity";
 import type {
   Application,
@@ -186,6 +191,9 @@ function activityLane(text: string): ActivityItem["lane"] {
 }
 
 export function fromSnapshot(data: Snapshot, now = Date.now()) {
+  const preferredKinds = preferredOpportunityTypes(
+    data.settings.preferences.opportunities,
+  ).map(opportunityLabel);
   const choices = preparePlaces(data.settings.preferences.places);
   const places = choices.map(({ place }, index) => ({
     name: placeLabel(place),
@@ -213,6 +221,14 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   const jobs: DashboardJob[] = data.jobs.map((job) => {
     const draft = drafts.get(job.id);
     const application = applications.get(job.id);
+    const types = preferredOpportunityTypes([
+      ...new Set([
+        ...(job.opportunity ? [job.opportunity] : []),
+        ...(job.opportunityTypes ?? classifyOpportunities(job.title)),
+      ]),
+    ]);
+    const kinds = types.map(opportunityLabel);
+    const primary = primaryOpportunity(types);
     const entry: DashboardJob = {
       id: job.id,
       title: job.title,
@@ -220,14 +236,15 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
       city: job.places.join(" · "),
       place: matchingPlace(job, choices),
       mode: job.mode ? modes[job.mode] : null,
-      kind: job.opportunity
-        ? opportunityLabel(job.opportunity)
-        : "Type unspecified",
+      kind: primary ? opportunityLabel(primary) : "Type unspecified",
+      kinds: kinds.length ? kinds : ["Type unspecified"],
       source: sourceNames.get(job.source) ?? job.source,
       sourceIds: data.jobSources?.[job.id] ?? [job.source],
       hoursAgo: hoursSince(job.firstSeen, now),
       postedHoursAgo: hoursSince(job.postedAt ?? job.firstSeen, now),
-      isNew: job.id > (data.jobsSeenThrough ?? 0),
+      isNew:
+        job.id > (data.jobsSeenThrough ?? 0) &&
+        types.every((type) => job.id > (data.jobsSeenByType?.[type] ?? 0)),
       verdict: job.decision ? verdicts[job.decision.verdict] : "pending",
       reason: job.decision?.reason ?? job.review ?? "Waiting for sorting.",
       draft: tailoring.has(job.id)
@@ -374,5 +391,19 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
       at: timeFormat.format(new Date(item.at)),
     }));
 
-  return { jobs, sources, activity, attention, places, rankedPlaces };
+  const preferredJobs = preferredKinds.length
+    ? jobs.filter((job) =>
+        job.kinds.some((kind) => preferredKinds.includes(kind)),
+      )
+    : jobs;
+  return {
+    jobs,
+    preferredJobs,
+    preferredKinds,
+    sources,
+    activity,
+    attention,
+    places,
+    rankedPlaces,
+  };
 }

@@ -437,6 +437,7 @@ export interface Snapshot {
   searches: SearchRun[];
   reminders: number[];
   jobsSeenThrough?: number;
+  jobsSeenByType?: Partial<Record<Opportunity, number>>;
   jobSources?: Record<number, string[]>;
   weeklyApplicationGoal?: number;
   nextSearchAt?: string | null;

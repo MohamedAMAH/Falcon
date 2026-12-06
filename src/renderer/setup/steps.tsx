@@ -665,7 +665,10 @@ export function OpportunityChoices({
   onChange: (selected: Opportunity[]) => void;
 }) {
   return (
-    <Group label="Preferred opportunity types">
+    <Group
+      label="Preferred opportunity types"
+      hint="Today and Jobs show these types by default. Falcon also saves and sorts other postings it finds."
+    >
       <div className="sp-type-groups">
         {opportunityGroups.map((group) => (
           <div

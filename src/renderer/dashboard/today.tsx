@@ -197,7 +197,7 @@ function ComingUp() {
 */
 
 function WhereNew() {
-  const { jobs, rankedPlaces: places } = useDash();
+  const { preferredJobs: jobs, rankedPlaces: places } = useDash();
   const fresh = jobs.filter(
     (job) =>
       job.isNew && (job.verdict === "strong" || job.verdict === "possible"),
@@ -346,7 +346,7 @@ function ActivityCard() {
 
 export function Today() {
   const {
-    jobs,
+    preferredJobs: jobs,
     data,
     go,
     markSeen,

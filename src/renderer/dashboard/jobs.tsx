@@ -122,7 +122,8 @@ function Option({
 
 export function Jobs() {
   const {
-    jobs,
+    jobs: catalog,
+    preferredKinds,
     data,
     run,
     rankedPlaces: places,
@@ -158,13 +159,31 @@ export function Jobs() {
   const [sort, setSort] = useState<"best" | "newest">("best");
   const [fitFilter, setFitFilter] = useState<Verdict[]>([]);
   const [placeFilter, setPlaceFilter] = useState<number[]>([]);
-  const [kindFilter, setKindFilter] = useState<string[]>([]);
+  const [kindFilter, setKindFilter] = useState<string[]>(() =>
+    sourceFilter || selected !== null ? [] : preferredKinds,
+  );
   const [sourceList, setSourceList] = useState<string[]>(
     sourceFilter ? [sourceFilter] : [],
   );
   const [allSources, setAllSources] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const empty = !jobs.length;
+  const empty = !catalog.length;
+  const jobs = useMemo(
+    () =>
+      kindFilter.length
+        ? catalog.filter((job) =>
+            job.kinds.some((kind) => kindFilter.includes(kind)),
+          )
+        : catalog,
+    [catalog, kindFilter],
+  );
+  const kindCounts = useMemo(() => {
+    const counts = new Map(preferredKinds.map((kind) => [kind, 0]));
+    for (const job of catalog)
+      for (const kind of job.kinds)
+        counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    return counts;
+  }, [catalog, preferredKinds]);
 
   const visible = useMemo(() => {
     if (empty) return [];
@@ -173,7 +192,6 @@ export function Jobs() {
       .filter((job) => inView(job, view))
       .filter((job) => !fitFilter.length || fitFilter.includes(job.verdict))
       .filter((job) => !placeFilter.length || placeFilter.includes(job.place))
-      .filter((job) => !kindFilter.length || kindFilter.includes(job.kind))
       .filter(
         (job) =>
           !sourceList.length ||
@@ -198,7 +216,6 @@ export function Jobs() {
     sort,
     fitFilter,
     placeFilter,
-    kindFilter,
     sourceList,
     empty,
   ]);
@@ -208,21 +225,18 @@ export function Jobs() {
   const counts = useMemo(() => {
     const verdicts = new Map<Verdict, number>();
     const places = new Map<number, number>();
-    const kinds = new Map<string, number>();
     const sources = new Map<string, number>();
     let unseen = 0;
     for (const job of jobs) {
       if (job.isNew) unseen++;
       verdicts.set(job.verdict, (verdicts.get(job.verdict) ?? 0) + 1);
       places.set(job.place, (places.get(job.place) ?? 0) + 1);
-      kinds.set(job.kind, (kinds.get(job.kind) ?? 0) + 1);
       for (const source of job.sourceIds)
         sources.set(source, (sources.get(source) ?? 0) + 1);
     }
     return {
       verdicts,
       places,
-      kinds,
       sources,
       views: {
         new: unseen,
@@ -238,7 +252,7 @@ export function Jobs() {
     placeFilter.length +
     kindFilter.length +
     sourceList.length;
-  const kinds = [...counts.kinds.keys()].sort();
+  const kinds = [...kindCounts.keys()].sort();
   const rankedSources = useMemo(
     () =>
       [
@@ -383,7 +397,7 @@ export function Jobs() {
                 onClick={() => setKindFilter(toggle(kindFilter, kind))}
                 dot={<i className="db-fdot is-source" />}
                 label={kind}
-                count={counts.kinds.get(kind) ?? 0}
+                count={kindCounts.get(kind) ?? 0}
               />
             ))}
           </Group>

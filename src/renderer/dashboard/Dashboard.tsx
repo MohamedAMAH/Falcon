@@ -172,7 +172,7 @@ export function Dashboard({
 
   const time = useVisibleClock(60_000);
   const view = useMemo(() => fromSnapshot(data, time), [data, time]);
-  const { jobs, sources, attention } = view;
+  const { preferredJobs, sources, attention } = view;
   const latest = data.searches[0];
   const searching = latest?.finished === null;
   const paused = Object.values(data.paused).every(Boolean);
@@ -195,7 +195,10 @@ export function Dashboard({
   );
   const search = () => void run({ type: "search" });
   const markSeen = () => {
-    const through = jobs.reduce((last, job) => Math.max(last, job.id), 0);
+    const through = preferredJobs.reduce(
+      (last, job) => Math.max(last, job.id),
+      0,
+    );
     if (through > (data.jobsSeenThrough ?? 0))
       void run({ type: "mark-jobs-seen", through });
   };
@@ -239,7 +242,7 @@ export function Dashboard({
 
   const badge: Partial<Record<Screen, string | number>> = {
     today: attention.length || "",
-    jobs: jobs.filter((job) => job.isNew).length || "",
+    jobs: preferredJobs.filter((job) => job.isNew).length || "",
     sources: failed ? "!" : "",
   };
 
