@@ -516,6 +516,7 @@ function Reader({
     ({ id, kind }) => kind === "cv" && id === data.settings.profile.source,
   );
   const canApplyWithOriginal =
+    data.settings.profile.cvMode !== "latex" &&
     !!originalCv &&
     job.verdict !== "filtered" &&
     (!application ||
@@ -644,7 +645,15 @@ function Reader({
         <header>
           <h3>Application documents</h3>
         </header>
-        <Drafts job={job} />
+        {data.settings.profile.cvMode === "original-pdf" ? (
+          <p>
+            {data.settings.profile.coverLetter
+              ? "Falcon sends your original CV with a cover letter for each job."
+              : "Falcon uses your original PDF for every application."}
+          </p>
+        ) : (
+          <Drafts job={job} />
+        )}
       </section>
 
       <section className="db-docs" ref={applySection} tabIndex={-1}>
@@ -687,7 +696,13 @@ function Reader({
         {application && (
           <p className="db-stage-note">
             {applicationLabels[application.state]}
-            {application.originalCvId && " · Original CV"}
+            {application.originalCvId &&
+              (data.documents.some(
+                ({ id, cvInput }) =>
+                  id === application.originalCvId && cvInput === "translation",
+              )
+                ? " · Translated CV"
+                : " · Original CV")}
           </p>
         )}
         {(application || showApplication) && (
@@ -793,6 +808,7 @@ function PostingText({ id, version }: { id: number; version: number }) {
 
 function Drafts({ job }: { job: DashboardJob }) {
   const { data, run } = useDash();
+  const writeLetter = data.settings.profile.coverLetter !== false;
   const [draftId, setDraftId] = useState<number>();
   const [note, setNote] = useState("");
   const [preview, setPreview] = useState("");
@@ -838,7 +854,9 @@ function Drafts({ job }: { job: DashboardJob }) {
               {tailoring ? "Tailoring in progress" : "No documents yet"}
             </strong>
             <small>
-              Falcon tailors your CV and cover letter for this posting.
+              {writeLetter
+                ? "Falcon tailors your CV and cover letter for this posting."
+                : "Falcon tailors your CV for this posting."}
             </small>
           </span>
           <button
@@ -852,7 +870,11 @@ function Drafts({ job }: { job: DashboardJob }) {
             ) : (
               <Sparkles size={15} />
             )}
-            {tailoring || pending ? "Tailoring…" : "Tailor CV and letter"}
+            {tailoring || pending
+              ? "Tailoring…"
+              : writeLetter
+                ? "Tailor CV and letter"
+                : "Tailor CV"}
           </button>
         </div>
       )}
@@ -962,7 +984,9 @@ function Drafts({ job }: { job: DashboardJob }) {
               <button
                 type="button"
                 className="db-button"
-                onClick={() => open(draft, "editable-cv.html")}
+                onClick={() =>
+                  open(draft, draft.editableCv ?? "editable-cv.html")
+                }
               >
                 Open editable source
               </button>

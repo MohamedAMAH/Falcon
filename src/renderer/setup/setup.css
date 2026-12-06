@@ -846,9 +846,23 @@ input::placeholder {
 }
 .sp-gmail-guide ol {
   display: grid;
-  gap: 5px;
-  margin: 10px 0 0;
+  gap: 14px;
+  margin: 0;
   padding-inline-start: 23px;
+}
+/* The form fields inside a step, one per line */
+.sp-gmail-guide ol ul {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding-inline-start: 18px;
+  list-style: disc;
+}
+.sp-gmail-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
 }
 .sp-signal-orb {
   position: relative;

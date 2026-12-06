@@ -11,7 +11,7 @@ import {
 import { MAX_CONCURRENT_JOBS } from "../../shared/types";
 import type { Settings, Snapshot } from "../../shared/types";
 import { Dropdown } from "../dropdown";
-import { modelChoices, selectedModels } from "../model-choices";
+import { modelChoices, queueLimits, selectedModels } from "../model-choices";
 import {
   authLabels,
   authState,
@@ -231,12 +231,6 @@ function connectionState(
     return data.connections.some(({ kind }) => kind === "apify") ? "ok" : "off";
   return null;
 }
-
-const queueLimits = [
-  { field: "concurrency", label: "Jobs sorted at once" },
-  { field: "tailoringConcurrency", label: "Jobs tailored at once" },
-  { field: "applyingConcurrency", label: "Applications at once" },
-] as const;
 
 function hasAiChanges(
   saved: Settings,

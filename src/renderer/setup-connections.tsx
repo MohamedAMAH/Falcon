@@ -1,7 +1,7 @@
 import { useId, useState, type Ref } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
+  ChevronLeft,
   Check,
   ChevronRight,
   ExternalLink,
@@ -9,23 +9,35 @@ import {
   X,
 } from "lucide-react";
 import logo from "../../assets/falcon.svg";
+import {
+  MAX_CONCURRENT_JOBS,
+  ONBOARDING_COMPLETE,
+  SETUP_STEP,
+} from "../shared/types";
 import type {
   AttachmentChanges,
   BrowserStatus,
+  CvProgress,
   Detection,
   Settings,
   Snapshot,
 } from "../shared/types";
 import { Dropdown } from "./dropdown";
-import { modelChoices, selectedModels } from "./model-choices";
+import { modelChoices, queueLimits, selectedModels } from "./model-choices";
 import {
   emptyAttachmentRow,
   initialAttachmentRows,
   SetupDocuments,
 } from "./setup-documents";
-import { cvSetupIssue } from "../shared/setup-cv";
+import {
+  cvSetupIssue,
+  setupApplying,
+  setupCvDocuments,
+} from "../shared/setup-cv";
 import type { Run } from "./ui";
 import { useSetupDraft } from "./setup-draft";
+import { ApplyingChoice, applyingChosen } from "./setup-applying";
+import { Section, Stepper } from "./setup/steps";
 
 export const providers = {
   codex: { name: "Codex", account: "ChatGPT", login: "codex login" },
@@ -68,10 +80,7 @@ export function SetupWelcome({
             <h1 id="sp-title" tabIndex={-1}>
               <span>Welcome</span> <span>to</span> <span>Falcon</span>
             </h1>
-            <p>
-              Nine short steps, about ten minutes. Every answer can be changed
-              later.
-            </p>
+            <p>{ONBOARDING_COMPLETE} short steps, about ten minutes.</p>
             {error && <small role="alert">{error}</small>}
             <button
               type="button"
@@ -198,7 +207,7 @@ export function ConnectionSetup({
   data,
   run,
   dropCv,
-  onCvSelected,
+  onCvProgress,
   error,
   steps,
   main,
@@ -218,7 +227,7 @@ export function ConnectionSetup({
   >;
   run: Run;
   dropCv?: (file: File) => Promise<boolean>;
-  onCvSelected?: (listener: () => void) => () => void;
+  onCvProgress?: (listener: (stage: CvProgress) => void) => () => void;
   error: string;
   steps: readonly string[];
   main: Ref<HTMLElement>;
@@ -249,6 +258,11 @@ export function ConnectionSetup({
     data.setupDrafts?.cv ?? {},
     run,
   );
+  const [applying, setApplying] = useSetupDraft(
+    "applying",
+    data.setupDrafts?.applying ?? {},
+    run,
+  );
   const draft = { ...data.settings, ...providerDraft };
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -269,8 +283,9 @@ export function ConnectionSetup({
     removed,
   };
   const hints = useId();
-  const browser = data.settings.step === 1;
-  const documents = data.settings.step === 2;
+  const choosing = data.settings.step === SETUP_STEP.approach;
+  const browser = data.settings.step === SETUP_STEP.browser;
+  const documents = data.settings.step === SETUP_STEP.documents;
   const { profile } = data.settings;
   const step = data.settings.step + 1;
   const provider = draft.provider;
@@ -279,18 +294,37 @@ export function ConnectionSetup({
   const auth = authState(detection);
   const ready = auth === "subscription";
   const models = modelChoices(draft, detection);
+  // Without tailoring, its model and queue limit are left out of setup.
+  const { mode } = setupApplying(profile, applying);
+  const tailored = mode === "tailored";
+  const shownModels = models.filter(
+    ({ key }) => tailored || key !== "tailoringModels",
+  );
+  const shownLimits = queueLimits.filter(
+    ({ field }) => tailored || field !== "tailoringConcurrency",
+  );
+  const { concurrency, tailoringConcurrency, applyingConcurrency } = draft;
+  const total = shownLimits.reduce((sum, { field }) => sum + draft[field], 0);
   const busy = checking || saving || !!documentBusy;
   const cvIssue = documents
-    ? cvSetupIssue(data.documents, profile, cvDraft)
+    ? cvSetupIssue(data.documents, profile, cvDraft, mode)
     : "";
-  const blocked = documents
-    ? Boolean(cvIssue || documentBusy)
-    : !browser && (checking || !ready);
-  const title = documents
-    ? "Bring your CV"
-    : browser
-      ? "Connect the browser"
-      : "Choose your AI";
+  const showCvIssue =
+    cvIssue &&
+    !documentBusy &&
+    (tailored || setupCvDocuments(data.documents, profile, mode).length > 0);
+  const blocked = choosing
+    ? !applyingChosen(applying)
+    : documents
+      ? Boolean(cvIssue || documentBusy)
+      : !browser && (checking || !ready);
+  const title = choosing
+    ? "How should Falcon apply?"
+    : documents
+      ? "Bring your CV"
+      : browser
+        ? "Connect the browser"
+        : "Choose your AI";
 
   async function recheck() {
     setChecking(true);
@@ -311,11 +345,14 @@ export function ConnectionSetup({
     setSaving(true);
     try {
       if (documents) await finishDocuments(attachmentChanges);
-      else if (browser) await advance();
+      else if (choosing || browser) await advance();
       else
         await advance({
           provider,
-          ...selectedModels(draft, models),
+          ...selectedModels(draft, shownModels),
+          concurrency,
+          ...(tailored && { tailoringConcurrency }),
+          applyingConcurrency,
         });
     } finally {
       setSaving(false);
@@ -355,7 +392,13 @@ export function ConnectionSetup({
           <span className="sp-count">
             Step <b>{step}</b> of {steps.length}
             <span className="sp-count-name">
-              {documents ? "Documents" : browser ? "Browser" : "Assistant"}
+              {choosing
+                ? "Approach"
+                : documents
+                  ? "Documents"
+                  : browser
+                    ? "Browser"
+                    : "Assistant"}
             </span>
           </span>
           <ol className="sp-pips" aria-label="Setup progress">
@@ -401,11 +444,15 @@ export function ConnectionSetup({
                 {title}
               </h1>
               <p>
-                {documents
-                  ? "Upload your CV as a PDF and check the details Falcon will use in applications."
-                  : browser
-                    ? "Falcon opens application pages in BrowserOS Neo."
-                    : "Falcon uses your own subscription to read postings and write documents."}
+                {choosing
+                  ? "Choose once. Falcon sets up the rest around your choice."
+                  : documents
+                    ? mode === "as-is"
+                      ? "Upload the PDF Falcon sends with every application."
+                      : "Upload your LaTeX CV and approve how it looks in English and German."
+                    : browser
+                      ? "Falcon opens application pages in BrowserOS Neo."
+                      : "Falcon uses your own subscription to read postings and write documents."}
               </p>
             </div>
             {error && (
@@ -414,17 +461,20 @@ export function ConnectionSetup({
                 <span>{error}</span>
               </div>
             )}
-            {cvIssue && !documentBusy && (
+            {showCvIssue && (
               <p className="sp-cv-status" role="status">
                 {cvIssue}
               </p>
             )}
-            {documents ? (
+            {choosing ? (
+              <ApplyingChoice value={applying} onChange={setApplying} />
+            ) : documents ? (
               <SetupDocuments
                 data={data}
                 run={run}
+                mode={mode}
                 dropCv={dropCv}
-                onCvSelected={onCvSelected}
+                onCvProgress={onCvProgress}
                 busy={saving ? "Saving documents" : documentBusy}
                 setBusy={setDocumentBusy}
                 cvDraft={cvDraft}
@@ -436,10 +486,14 @@ export function ConnectionSetup({
                     rows: update(attachmentChanges.rows),
                   })
                 }
-                removeAttachments={(ids) => {
+                removeAttachments={(ids, replacement) => {
                   editAttachments({
-                    rows: attachmentChanges.rows.filter(
-                      ({ id }) => !ids.includes(id),
+                    rows: attachmentChanges.rows.flatMap((row) =>
+                      ids.includes(row.id)
+                        ? replacement
+                          ? [replacement]
+                          : []
+                        : [row],
                     ),
                     removed: [...attachmentChanges.removed, ...ids],
                   });
@@ -561,7 +615,7 @@ export function ConnectionSetup({
                   <Recheck checking={checking} onClick={() => void recheck()} />
                 </div>
                 <div className="sp-pair">
-                  {models.map(
+                  {shownModels.map(
                     ({ key, label, hint, value, options, placeholder }) => (
                       <div className="sp-field" key={key}>
                         <span className="sp-field-label">{label}</span>
@@ -598,6 +652,39 @@ export function ConnectionSetup({
                     </span>
                   </div>
                 )}
+                <Section
+                  title="Jobs at once"
+                  note={
+                    <span aria-live="polite">
+                      Up to <strong>{total} jobs at once</strong> across{" "}
+                      {tailored
+                        ? "sorting, tailoring and applying"
+                        : "sorting and applying"}
+                      .
+                    </span>
+                  }
+                >
+                  <div className="sp-ai-limits">
+                    {shownLimits.map(({ field, label }) => (
+                      <div className="sp-field" key={field}>
+                        <span className="sp-field-label">{label}</span>
+                        <Stepper
+                          label={label}
+                          value={draft[field]}
+                          min={1}
+                          max={MAX_CONCURRENT_JOBS}
+                          unit={draft[field] === 1 ? "job" : "jobs"}
+                          onChange={(value) =>
+                            setDraft((current) => ({
+                              ...current,
+                              [field]: value,
+                            }))
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </Section>
               </div>
             )}
           </section>
@@ -610,7 +697,7 @@ export function ConnectionSetup({
           disabled={busy}
           onClick={() => back()}
         >
-          <ArrowLeft size={16} aria-hidden="true" /> Back
+          <ChevronLeft size={16} aria-hidden="true" /> Back
         </button>
         <button
           type="button"

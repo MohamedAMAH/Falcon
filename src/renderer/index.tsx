@@ -14,7 +14,7 @@ import "./dashboard/dashboard.css";
 import { Dashboard } from "./dashboard/Dashboard";
 import { TitleBar } from "./title-bar";
 import type { Command, Settings, Snapshot } from "../shared/types";
-import { ONBOARDING_COMPLETE } from "../shared/types";
+import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
 import { ErrorMessage, Loading } from "./ui";
 import { ConnectionSetup, SetupWelcome } from "./setup-connections";
 import { Setup, setupStepNames } from "./setup/Setup";
@@ -39,7 +39,10 @@ function App() {
   const flushChanges = useRef<(() => void) | null>(null);
   const main = useRef<HTMLElement>(null);
   const movingStep = useRef(false);
-  const connectionSetup = data !== null && data.settings.step < 3;
+  const connectionSetup =
+    data !== null &&
+    (data.settings.step <= SETUP_STEP.documents ||
+      data.settings.step === SETUP_STEP.browser);
   const onboarding = data !== null && data.settings.step < ONBOARDING_COMPLETE;
   useLayoutEffect(() => {
     workspaceStyles.media = onboarding ? "not all" : "all";
@@ -114,7 +117,7 @@ function App() {
     async (command: Command, direction?: Slide) => {
       if (direction && movingStep.current) return false;
       if (direction) movingStep.current = true;
-      setError("");
+      if (command.type !== "open-gmail-setup") setError("");
       try {
         if ((await window.falcon.run(command)) === false) return false;
         if (direction) {
@@ -168,7 +171,7 @@ function App() {
     const settings = { ...data.settings, ...patch };
     const { providers } = data;
     if (
-      index === 0 &&
+      index === SETUP_STEP.ai &&
       providers[settings.provider]?.signIn !== "subscription"
     ) {
       setError(
@@ -182,7 +185,7 @@ function App() {
     );
   }
   if (connectionSetup) {
-    if (index === 0 && !data.settings.setupStarted) {
+    if (index === SETUP_STEP.approach && !data.settings.setupStarted) {
       return (
         <SetupWelcome
           main={main}
@@ -199,7 +202,7 @@ function App() {
     return (
       <ConnectionSetup
         {...props}
-        onCvSelected={window.falcon.onCvSelected}
+        onCvProgress={window.falcon.onCvProgress}
         dropCv={async (file) => {
           setError("");
           try {

@@ -3,6 +3,12 @@ import { modelKeys, type Detection, type Settings } from "../shared/types";
 
 type ModelKey = (typeof modelKeys)[number];
 
+export const queueLimits = [
+  { field: "concurrency", label: "Jobs sorted at once" },
+  { field: "tailoringConcurrency", label: "Jobs tailored at once" },
+  { field: "applyingConcurrency", label: "Applications at once" },
+] as const;
+
 const fields: Record<ModelKey, { label: string; hint: string }> = {
   models: {
     label: "Sorting",
@@ -41,8 +47,7 @@ export function modelChoices(settings: Settings, detection?: Detection) {
       options,
       value: selected?.value ?? saved,
       placeholder:
-        selected?.label ??
-        (saved === preferred.id ? preferred.label : saved),
+        selected?.label ?? (saved === preferred.id ? preferred.label : saved),
     };
   });
 }

@@ -5,26 +5,48 @@ import {
   LoaderCircle,
   Plus,
   RefreshCw,
+  Save,
   Trash2,
   Upload,
 } from "lucide-react";
 import type {
+  ApplyingMode,
   AttachmentChoice,
+  CvProgress,
   Language,
-  Resume,
   SetupDrafts,
   Snapshot,
 } from "../shared/types";
 import { ATTACHMENT_KINDS, currentDocuments } from "../shared/documents";
 import { Dropdown } from "./dropdown";
-import { MasterEditor } from "./settings";
-import { languageName, type Run } from "./ui";
+import { setupCvDocuments, uploadedCvLayout } from "../shared/setup-cv";
+import { CvSetupPreviews } from "./setup-cv-preview";
+import type { Run } from "./ui";
 
-const ANALYZING = "Analyzing your CV";
-const IMPORTING_CV = "Uploading your CV";
-const CHECKING_FORMAT = "Preparing CV review";
+const cvStages: Record<CvProgress, [title: string, detail: string]> = {
+  importing: ["Uploading your CV", "Adding your PDF to Falcon."],
+  reading: ["Reading your CV", "Reading the text and page images in your PDF."],
+  analyzing: [
+    "Analyzing your CV",
+    "Extracting your contact details, experience and education.",
+  ],
+  saving: [
+    "Saving your CV details",
+    "Adding the extracted details to your profile.",
+  ],
+  "preparing-compiler": ["Preparing LaTeX", "Getting the PDF compiler ready."],
+  compiling: ["Compiling your LaTeX", "Turning your .tex file into a PDF."],
+  translating: [
+    "Translating your CV",
+    "Preparing the other language using your LaTeX layout.",
+  ],
+  "rendering-previews": [
+    "Preparing PDF previews",
+    "Getting the English and German versions ready to review.",
+  ],
+};
 const UPLOADING_ATTACHMENT = "Uploading document";
-const SAVING_CV = "Saving your CV";
+const SAVING_CV = "Approving your CVs";
 
 type CvDraft = NonNullable<SetupDrafts["cv"]>;
 
@@ -49,60 +71,12 @@ export function initialAttachmentRows({
   return [...rows.values()];
 }
 
-function CvVersionSummary({
-  resume,
-  approved,
-  disabled,
-  action,
-  onReview,
-}: {
-  resume: Resume;
-  approved: boolean;
-  disabled: boolean;
-  action: string;
-  onReview: () => void;
-}) {
-  return (
-    <div className="sp-master sp-cv-version">
-      <div className="sp-master-head">
-        <span>
-          <h3 tabIndex={-1}>{languageName[resume.language]} CV</h3>
-          {resume.headline && <small>{resume.headline}</small>}
-        </span>
-        {approved && (
-          <small className="sp-cv-saved">
-            <Check size={14} aria-hidden="true" /> Saved
-          </small>
-        )}
-      </div>
-      <ul>
-        {resume.sections.map((section, index) => (
-          <li key={index}>
-            <span>{section.heading}</span>
-            <small>
-              {section.entries.length}{" "}
-              {section.entries.length === 1 ? "entry" : "entries"}
-            </small>
-          </li>
-        ))}
-      </ul>
-      <button
-        type="button"
-        className="sp-ghost sp-compact-action"
-        disabled={disabled}
-        onClick={onReview}
-      >
-        {action}
-      </button>
-    </div>
-  );
-}
-
 export function SetupDocuments({
   data,
   run,
-  dropCv,
-  onCvSelected,
+  mode,
+  dropCv: dropPdf,
+  onCvProgress,
   busy,
   setBusy,
   cvDraft,
@@ -113,8 +87,11 @@ export function SetupDocuments({
 }: {
   data: Pick<Snapshot, "settings" | "documents" | "stagedAttachments">;
   run: Run;
+  /* How Falcon applies, chosen at the start of setup: "as-is" sends the PDF,
+     "tailored" adapts an uploaded LaTeX CV to each job. */
+  mode: ApplyingMode;
   dropCv?: (file: File) => Promise<boolean>;
-  onCvSelected?: (listener: () => void) => () => void;
+  onCvProgress?: (listener: (stage: CvProgress) => void) => () => void;
   busy: string;
   setBusy: (value: string) => void;
   cvDraft: CvDraft;
@@ -123,58 +100,55 @@ export function SetupDocuments({
   setAttachmentRows: (
     update: (rows: AttachmentChoice[]) => AttachmentChoice[],
   ) => void;
-  removeAttachments: (ids: string[]) => void;
+  removeAttachments: (ids: string[], replacement?: AttachmentChoice) => void;
 }) {
   const { profile } = data.settings;
+  const tailored = mode === "tailored";
+  // Only the PDF path accepts a dropped file; LaTeX goes through the dialog.
+  const dropCv = tailored ? undefined : dropPdf;
   const [readFailed, setReadFailed] = useState(false);
-  const [translateFailed, setTranslateFailed] = useState(false);
-  const { review } = cvDraft;
+  const [visiblePreviews, setVisiblePreviews] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const [dropError, setDropError] = useState("");
   const choosingCv = useRef(false);
-  const cvWorkflow = useRef<HTMLDivElement>(null);
-  const refocusReview = useRef(false);
+  const focusUpload = useRef<string | null>(null);
+  const focusRemove = useRef<string | null>(null);
+  const addDocument = useRef<HTMLButtonElement>(null);
+  useEffect(() => onCvProgress?.(setBusy), [onCvProgress, setBusy]);
   const attachments = currentDocuments(data.documents).filter(
     (item) => item.kind !== "cv",
   );
   const [uploadingRow, setUploadingRow] = useState<string>();
-  const cvs = data.documents.filter((item) => item.kind === "cv");
+  const cvs = setupCvDocuments(data.documents, profile, mode);
   const cvId =
     cvDraft.selectedId === null
       ? cvs[0]?.id
       : (cvDraft.selectedId ?? profile.source);
   const cv = cvs.find((item) => item.id === cvId) ?? cvs[0];
-  const loadingCv = busy === IMPORTING_CV || busy === ANALYZING;
-  const original = profile.originalLanguage;
-  const second: Language = original === "en" ? "de" : "en";
+  const cvProgress = cvStages[busy as CvProgress];
+  const loadingCv = Boolean(cvProgress);
   const details =
-    cv && (!profile.source || cv.id === profile.source)
-      ? profile.masters[original]
-      : undefined;
-  const approved = Boolean(profile.approved[original]);
-  const canTranslate = approved && Boolean(details);
-  const translation = profile.masters[second];
-  const reviewed = review === "translation" ? translation : details;
-  const translating = `Translating your CV into ${languageName[second]}`;
-  const cvProgress = busy === SAVING_CV || busy === translating ? busy : "";
-  const bothSaved =
-    approved && Boolean(translation && profile.approved[second]);
+    cv && cv.id === profile.source && profile.masters[profile.originalLanguage];
+  const layout =
+    cv?.id === profile.source ? uploadedCvLayout(profile) : undefined;
+  const approved = Boolean(profile.approved.en && profile.approved.de);
+  const visible = Boolean(
+    layout &&
+    ["en", "de"].every((language) =>
+      visiblePreviews.includes(layout.id + ":" + language),
+    ),
+  );
 
   function selectCv(id: string | null) {
     setCvDraft(() => ({ selectedId: id }));
   }
 
-  function setReview(review: CvDraft["review"]) {
-    setCvDraft(({ selectedId }) => ({ selectedId, review }));
+  function markPreviewReady(id: string, language: Language) {
+    const version = id + ":" + language;
+    setVisiblePreviews((current) =>
+      current.includes(version) ? current : [...current, version],
+    );
   }
-
-  useEffect(() => {
-    if (busy || !refocusReview.current) return;
-    refocusReview.current = false;
-    cvWorkflow.current
-      ?.querySelector<HTMLElement>("h2, h3")
-      ?.focus({ preventScroll: true });
-  }, [busy]);
 
   async function perform(label: string, action: () => Promise<boolean>) {
     if (busy) return false;
@@ -187,29 +161,38 @@ export function SetupDocuments({
     }
   }
 
-  /* Reads the CV into its fields as soon as it is uploaded. Without an id the
-     main process reads the newest CV, and skips one it has already read. */
   async function analyze(id?: string) {
     setReadFailed(false);
-    const read = await perform(ANALYZING, () =>
-      run({ type: "extract", ...(id ? { id } : {}) }),
+    setReadFailed(
+      !(await perform("reading", () =>
+        run({ type: "extract", ...(id ? { id } : {}) }),
+      )),
     );
-    setReadFailed(!read);
-    if (read) setReview("original");
   }
 
   async function chooseCv() {
     if (busy || choosingCv.current) return;
     choosingCv.current = true;
     setDropError("");
-    const unsubscribe = onCvSelected?.(() => setBusy(IMPORTING_CV));
     try {
       if (await run({ type: "import", kind: "cv" })) {
         selectCv(null);
         await analyze();
       }
     } finally {
-      unsubscribe?.();
+      choosingCv.current = false;
+      setBusy("");
+    }
+  }
+
+  async function chooseLatex() {
+    if (busy || choosingCv.current) return;
+    choosingCv.current = true;
+    setDropError("");
+    if (!onCvProgress) setBusy("preparing-compiler");
+    try {
+      if (await run({ type: "upload-cv-latex" })) selectCv(null);
+    } finally {
       choosingCv.current = false;
       setBusy("");
     }
@@ -224,7 +207,7 @@ export function SetupDocuments({
       setDropError("Drop one CV PDF at a time.");
       return;
     }
-    const added = await perform(IMPORTING_CV, () =>
+    const added = await perform("importing", () =>
       dropCv(event.dataTransfer.files[0]),
     );
     if (!added) return;
@@ -236,70 +219,14 @@ export function SetupDocuments({
     void run({ type: "open-file", group: "originals", id });
   }
 
-  async function prepareTranslation() {
-    setTranslateFailed(false);
-    const prepared = await run({ type: "translate" });
-    setTranslateFailed(!prepared);
-    setReview(prepared ? "translation" : undefined);
-    return prepared;
-  }
-
-  function showReviewProgress() {
-    refocusReview.current = true;
-    cvWorkflow.current?.scrollIntoView({ block: "start" });
-  }
-
-  async function saveReview(resume: Resume, nextApproved: boolean) {
-    if (busy) return;
-    showReviewProgress();
-    await perform(SAVING_CV, async () => {
-      const collapsing = matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? Promise.resolve()
-        : new Promise<void>((resolve) => window.setTimeout(resolve, 220));
-      const [saved] = await Promise.all([
-        run({ type: "save-master", resume, approved: nextApproved }),
-        collapsing,
-      ]);
-      if (!saved) return false;
-      setCvDraft(({ selectedId, review }) => ({ selectedId, review }));
-
-      if (review === "original") {
-        const changed = JSON.stringify(resume) !== JSON.stringify(details);
-        if (!translation || changed || translateFailed) {
-          setBusy(translating);
-          return prepareTranslation();
-        }
-        if (!profile.approved[second]) {
-          setReview("translation");
-          return true;
-        }
-      }
-
-      setReview(undefined);
-      return true;
-    });
-  }
-
-  async function openReview(version: "original" | "translation") {
-    if (
-      details &&
-      (details.headline === undefined ||
-        (translation && translation.headline === undefined) ||
-        details.sections.some((section) =>
-          section.entries.some((entry) => entry.paragraphIndexes === undefined),
-        ))
-    )
-      await perform(CHECKING_FORMAT, () => run({ type: "refresh-cv-format" }));
-    setReview(version);
-  }
-
   async function uploadAttachment(id: string) {
     if (busy) return;
     setUploadingRow(id);
     try {
-      await perform(UPLOADING_ATTACHMENT, () =>
+      const added = await perform(UPLOADING_ATTACHMENT, () =>
         run({ type: "stage-attachment", id }),
       );
+      if (!added && focusRemove.current === id) focusRemove.current = null;
     } finally {
       setUploadingRow(undefined);
     }
@@ -324,18 +251,53 @@ export function SetupDocuments({
         }}
         onDrop={(event) => void onDrop(event)}
       >
-        {loadingCv ? (
-          <div className="sp-drop is-loading" role="status">
+        {cvProgress ? (
+          <div className="sp-drop is-loading" role="status" aria-atomic="true">
             <span className="sp-drop-progress">
               <LoaderCircle className="sp-spin" size={22} aria-hidden="true" />
             </span>
-            <strong>{busy}…</strong>
-            <small>
-              {busy === ANALYZING
-                ? "Reading the details in your PDF."
-                : "Adding your PDF to Falcon."}
-            </small>
+            <strong>{cvProgress[0]}…</strong>
+            <small>{cvProgress[1]}</small>
           </div>
+        ) : tailored ? (
+          layout && cv ? (
+            <div className="sp-file sp-cv-file">
+              <FileText size={20} aria-hidden="true" />
+              <div className="sp-cv-name">
+                <strong>{layout.uploadedSource ?? cv.filename}</strong>
+                <small>Falcon adapts this LaTeX CV to each job.</small>
+              </div>
+              <button
+                type="button"
+                className="sp-quiet"
+                onClick={() => openOriginal(cv.id)}
+              >
+                Open PDF
+              </button>
+              <button
+                type="button"
+                className="sp-quiet"
+                disabled={!!busy}
+                onClick={() => void chooseLatex()}
+              >
+                Change .tex
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="sp-drop"
+              disabled={!!busy}
+              onClick={() => void chooseLatex()}
+            >
+              <Upload size={22} aria-hidden="true" />
+              <strong>Upload your CV as a .tex file</strong>
+              <small>
+                One self-contained LaTeX file. Falcon keeps your layout and
+                adapts the content to each job.
+              </small>
+            </button>
+          )
         ) : cv ? (
           <div
             className="sp-file sp-cv-file"
@@ -343,7 +305,7 @@ export function SetupDocuments({
           >
             <FileText size={20} aria-hidden="true" />
             <div className="sp-cv-name">
-              {cvs.length > 1 ? (
+              {cvs.length > 1 && !busy ? (
                 <Dropdown
                   appearance="setup"
                   label="Imported CV"
@@ -360,7 +322,7 @@ export function SetupDocuments({
               ) : (
                 <strong>{cv.filename}</strong>
               )}
-              <small>Original CV</small>
+              <small>Falcon sends this exact PDF with every application.</small>
             </div>
             <button
               type="button"
@@ -375,7 +337,7 @@ export function SetupDocuments({
               disabled={!!busy}
               onClick={() => void chooseCv()}
             >
-              Choose another CV
+              Choose another PDF
             </button>
           </div>
         ) : (
@@ -387,11 +349,11 @@ export function SetupDocuments({
             onClick={() => void chooseCv()}
           >
             <Upload size={22} aria-hidden="true" />
-            <strong>Upload your CV</strong>
+            <strong>Upload your CV as a PDF</strong>
             <small>
               {dropCv
-                ? "Choose or drop a PDF with selectable text."
-                : "Choose a PDF with selectable text."}
+                ? "Choose or drop the original PDF of your CV."
+                : "Choose the original PDF of your CV."}
             </small>
           </button>
         )}
@@ -400,7 +362,7 @@ export function SetupDocuments({
             {dropError}
           </p>
         )}
-        {cv && !details && !busy && (
+        {!tailored && cv && !details && !busy && (
           <div className="sp-notice is-error">
             <span>
               <strong>
@@ -426,126 +388,44 @@ export function SetupDocuments({
         )}
       </div>
 
-      {details && !loadingCv && (
-        <div className="sp-stack sp-cv-workflow" ref={cvWorkflow}>
-          {cvProgress && (
-            <div className="sp-cv-progress" role="status">
-              <span className="sp-drop-progress">
-                <LoaderCircle
-                  className="sp-spin"
-                  size={20}
-                  aria-hidden="true"
-                />
-              </span>
-              <strong>{cvProgress}…</strong>
-            </div>
-          )}
-          {review && reviewed ? (
-            <div
-              className="sp-review-collapse"
-              data-collapsed={Boolean(cvProgress)}
-              inert={Boolean(cvProgress)}
-            >
-              <div className="sp-review-collapse-body">
-                <div className="sp-document-editor">
-                  <MasterEditor
-                    key={reviewed.language + JSON.stringify(reviewed)}
-                    value={reviewed}
-                    draft={
-                      cvDraft.edits?.language === reviewed.language
-                        ? { ...cvDraft.edits, layout: reviewed.layout }
-                        : undefined
-                    }
-                    onDraft={(edits) =>
-                      setCvDraft((current) => ({
-                        ...current,
-                        edits: { ...edits, layout: undefined },
-                      }))
-                    }
-                    approved={!!profile.approved[reviewed.language]}
-                    reviewTitle={
-                      review === "original"
-                        ? "Review your CV"
-                        : `Review the ${languageName[second]} translation`
-                    }
-                    disabled={!!busy}
-                    onSave={saveReview}
-                  />
-                </div>
-              </div>
-            </div>
-          ) : (
-            !cvProgress && (
-              <section
-                className="sp-stack sp-cv-overview"
-                aria-label="CV versions"
-              >
-                {bothSaved && translation && <h2 tabIndex={-1}>CV versions</h2>}
-                <div
-                  className={
-                    bothSaved && translation ? "sp-cv-versions" : "sp-stack"
-                  }
-                >
-                  <CvVersionSummary
-                    resume={details}
-                    approved={approved}
-                    disabled={!!busy}
-                    action={
-                      busy === CHECKING_FORMAT
-                        ? "Preparing review…"
-                        : bothSaved
-                          ? `Review ${languageName[original]} CV`
-                          : "Review CV details"
-                    }
-                    onReview={() => void openReview("original")}
-                  />
-                  {bothSaved && translation && (
-                    <CvVersionSummary
-                      resume={translation}
-                      approved
-                      disabled={!!busy}
-                      action={`Review ${languageName[second]} CV`}
-                      onReview={() => void openReview("translation")}
-                    />
-                  )}
-                </div>
-                {canTranslate && !bothSaved && (
-                  <div className="sp-row">
-                    <span>
-                      <strong>{languageName[second]} version</strong>
-                      <small>
-                        {translateFailed
-                          ? "Falcon couldn’t translate your CV. Try again."
-                          : translation
-                            ? "Review and save the translation before Falcon uses it."
-                            : `For applications in ${languageName[second]}.`}
-                      </small>
-                    </span>
-                    <button
-                      type="button"
-                      className="sp-quiet"
-                      disabled={!!busy}
-                      onClick={() => {
-                        if (translation && !translateFailed)
-                          void openReview("translation");
-                        else {
-                          showReviewProgress();
-                          void perform(translating, prepareTranslation);
-                        }
-                      }}
-                    >
-                      {translateFailed
-                        ? "Try again"
-                        : translation
-                          ? "Review translation"
-                          : `Translate to ${languageName[second]}`}
-                    </button>
-                  </div>
-                )}
-              </section>
-            )
-          )}
+      {tailored && busy === SAVING_CV && (
+        <div className="sp-cv-progress" role="status">
+          <LoaderCircle className="sp-spin" size={20} aria-hidden="true" />
+          <strong>{busy}…</strong>
         </div>
+      )}
+      {tailored && layout && !loadingCv && (
+        <section className="sp-stack sp-cv-previews" aria-label="CV previews">
+          <div>
+            <h2>Review your CVs</h2>
+            <p>Check how your LaTeX CV renders in English and German.</p>
+          </div>
+          <CvSetupPreviews
+            key={layout.id}
+            layout={layout}
+            onReady={(language) => markPreviewReady(layout.id, language)}
+          />
+          <div className="sp-cv-approve">
+            {approved ? (
+              <span>
+                <Check size={16} aria-hidden="true" /> CVs approved
+              </span>
+            ) : (
+              <button
+                className="sp-primary"
+                type="button"
+                disabled={!!busy || !visible}
+                onClick={() =>
+                  void perform(SAVING_CV, () =>
+                    run({ type: "accept-cv-layout", layoutId: layout.id }),
+                  )
+                }
+              >
+                <Save size={16} aria-hidden="true" /> Approve CVs
+              </button>
+            )}
+          </div>
+        </section>
       )}
 
       <section
@@ -617,37 +497,73 @@ export function SetupDocuments({
                   )}
                 </div>
               </div>
-              <div className="sp-upload-actions">
+              <div
+                className="sp-upload-actions"
+                data-filled={!!file || undefined}
+              >
                 <button
                   type="button"
-                  className="sp-primary sp-small"
-                  disabled={!!busy}
-                  onClick={() => void uploadAttachment(row.id)}
+                  className="sp-primary sp-upload-action"
+                  disabled={!!busy || !!file}
+                  aria-hidden={!!file || undefined}
+                  ref={(button) => {
+                    if (button && focusUpload.current === row.id) {
+                      focusUpload.current = null;
+                      button.focus({ preventScroll: true });
+                    }
+                  }}
+                  onClick={(event) => {
+                    if (document.activeElement === event.currentTarget)
+                      focusRemove.current = row.id;
+                    void uploadAttachment(row.id);
+                  }}
                 >
                   {uploading ? (
                     <LoaderCircle
                       className="sp-spin"
-                      size={15}
+                      size={14}
                       aria-hidden="true"
                     />
                   ) : (
-                    <Upload size={15} aria-hidden="true" />
+                    <Upload size={14} aria-hidden="true" />
                   )}
-                  {uploading
-                    ? "Uploading…"
-                    : file
-                      ? "Choose another file"
-                      : "Upload PDF"}
+                  {uploading ? "Uploading…" : "Upload"}
                 </button>
                 <button
                   type="button"
-                  className="sp-ghost sp-remove-document"
-                  aria-label={`Delete additional document ${index + 1}`}
-                  title="Delete document"
+                  className={`sp-quiet sp-upload-remove${file ? " is-filled" : ""}`}
+                  aria-label={
+                    file ? undefined : `Delete additional document ${index + 1}`
+                  }
+                  title={file ? undefined : "Delete document"}
                   disabled={!!busy}
-                  onClick={() => removeAttachments([row.id])}
+                  ref={(button) => {
+                    if (
+                      button &&
+                      file &&
+                      !busy &&
+                      focusRemove.current === row.id
+                    ) {
+                      focusRemove.current = null;
+                      button.focus({ preventScroll: true });
+                    }
+                  }}
+                  onClick={(event) => {
+                    const focused =
+                      document.activeElement === event.currentTarget;
+                    if (!file) {
+                      if (focused)
+                        addDocument.current?.focus({ preventScroll: true });
+                      removeAttachments([row.id]);
+                      return;
+                    }
+                    const replacement = { ...row, id: crypto.randomUUID() };
+                    if (focused) focusUpload.current = replacement.id;
+                    removeAttachments([row.id], replacement);
+                  }}
                 >
-                  <Trash2 size={16} aria-hidden="true" />
+                  <Trash2 size={14} aria-hidden="true" />
+                  {file && <span>Remove</span>}
                 </button>
               </div>
             </div>
@@ -657,6 +573,7 @@ export function SetupDocuments({
           <button
             type="button"
             className="sp-ghost sp-compact-action"
+            ref={addDocument}
             disabled={!!busy}
             onClick={() => {
               const row = emptyAttachmentRow();
@@ -683,16 +600,6 @@ export function SetupDocuments({
           that kind of document.
         </small>
       </section>
-      {busy &&
-        !cvProgress &&
-        !loadingCv &&
-        busy !== UPLOADING_ATTACHMENT &&
-        busy !== CHECKING_FORMAT && (
-          <p className="sp-busy" role="status">
-            <RefreshCw size={15} className="sp-spin" aria-hidden="true" />
-            {busy}…
-          </p>
-        )}
     </div>
   );
 }

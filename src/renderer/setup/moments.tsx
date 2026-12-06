@@ -1,4 +1,4 @@
-import { ArrowRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import type { BrowserStatus, Settings } from "../../shared/types";
 import { fieldFor } from "../../shared/occupations";
 export function Complete({
@@ -53,7 +53,7 @@ export function Complete({
         </button>
         <button className="sp-primary sp-large" onClick={onFinish}>
           Go to dashboard
-          <ArrowRight size={16} />
+          <ChevronRight size={16} aria-hidden="true" />
         </button>
       </div>
     </div>

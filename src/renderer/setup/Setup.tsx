@@ -8,15 +8,17 @@ import {
 } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Check,
   RefreshCw,
 } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
+import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
+import { SETUP_STEP } from "../../shared/types";
 import type { Settings, Snapshot } from "../../shared/types";
 import type { Run } from "../ui";
-import { STEPS } from "./steps";
+import { STEPS, type StepDef } from "./steps";
 import {
   LiveAnswers,
   LiveInbox,
@@ -26,16 +28,28 @@ import {
 } from "./live-forms";
 import { Complete } from "./moments";
 
+const [answers, search, sources, inbox] = STEPS;
+const forms: Partial<Record<number, StepDef>> = {
+  [SETUP_STEP.answers]: answers,
+  [SETUP_STEP.search]: search,
+  [SETUP_STEP.sources]: sources,
+  [SETUP_STEP.inbox]: inbox,
+};
+
 export const setupStepNames = [
+  "Approach",
   "AI provider",
-  "BrowserOS Neo",
   "Documents",
-  ...STEPS.map((item) => item.short),
+  answers.short,
+  search.short,
+  sources.short,
+  "BrowserOS Neo",
+  inbox.short,
 ];
 
 const COUNT = setupStepNames.length;
 const DONE = COUNT + 1;
-const FIRST_FORM = 4;
+const FIRST_FORM = SETUP_STEP.answers + 1;
 
 interface SetupProps {
   data: Snapshot;
@@ -51,7 +65,10 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
   const content = useRef<HTMLDivElement>(null);
   const moving = useRef(false);
   const mounted = useRef(false);
-  const formId = step >= FIRST_FORM && step < COUNT ? setupFormId : undefined;
+  const formId =
+    step >= FIRST_FORM && step <= SETUP_STEP.sources + 1
+      ? setupFormId
+      : undefined;
   const props = { data, run };
 
   const changeStep = useCallback(
@@ -116,7 +133,7 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
     return () => window.removeEventListener("keydown", key);
   }, [go, step]);
 
-  const current = STEPS[step - FIRST_FORM];
+  const current = forms[step - 1];
   const onSave = (patch: Partial<Settings>) => changeStep(step + 1, patch);
 
   return (
@@ -170,12 +187,15 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
       </header>
       <main id="workspace" className="sp-main" ref={main} tabIndex={-1}>
         <div className="sp-content" key={step} ref={content}>
-          {error && (
-            <div className="sp-notice is-error" role="alert">
-              <AlertTriangle size={17} aria-hidden="true" />
-              <span>{error}</span>
-            </div>
-          )}
+          {error &&
+            !(
+              step === SETUP_STEP.inbox + 1 && error === gmailApiDisabledMessage
+            ) && (
+              <div className="sp-notice is-error" role="alert">
+                <AlertTriangle size={17} aria-hidden="true" />
+                <span>{error}</span>
+              </div>
+            )}
           {current ? (
             <section className="sp-step" aria-labelledby="sp-title">
               <div className="sp-head">
@@ -184,10 +204,18 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
                 </h1>
                 <p>{current.note}</p>
               </div>
-              {step === 4 && <LiveAnswers {...props} onSave={onSave} />}
-              {step === 5 && <LiveSearch {...props} onSave={onSave} />}
-              {step === 6 && <LiveSources {...props} onSave={onSave} />}
-              {step === 7 && <LiveInbox {...props} error={error} />}
+              {step === SETUP_STEP.answers + 1 && (
+                <LiveAnswers {...props} onSave={onSave} />
+              )}
+              {step === SETUP_STEP.search + 1 && (
+                <LiveSearch {...props} onSave={onSave} />
+              )}
+              {step === SETUP_STEP.sources + 1 && (
+                <LiveSources {...props} onSave={onSave} />
+              )}
+              {step === SETUP_STEP.inbox + 1 && (
+                <LiveInbox {...props} error={error} />
+              )}
             </section>
           ) : (
             <Complete
@@ -210,7 +238,7 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
             disabled={saving}
             onClick={() => go(step - 1)}
           >
-            <ArrowLeft size={16} /> Back
+            <ChevronLeft size={16} aria-hidden="true" /> Back
           </button>
           <button
             className="sp-primary"
@@ -230,7 +258,7 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
               </>
             ) : (
               <>
-                Continue <ArrowRight size={16} />
+                Continue <ChevronRight size={16} aria-hidden="true" />
               </>
             )}
           </button>

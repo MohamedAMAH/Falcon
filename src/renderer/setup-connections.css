@@ -78,6 +78,16 @@ html[data-setup-motion]::view-transition-new(work-area) {
 .sp-documents .sp-file[data-dragging] {
   background: var(--lime-soft);
 }
+.sp-ai-limits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 540px) {
+  .sp-ai-limits {
+    grid-template-columns: repeat(auto-fill, minmax(min(154px, 100%), 1fr));
+  }
+}
 .sp-cv-file strong {
   overflow-wrap: anywhere;
 }
@@ -110,6 +120,84 @@ html[data-setup-motion]::view-transition-new(work-area) {
   margin: 0;
   color: var(--muted);
   font-size: 0.84rem;
+}
+.sp-cv-previews h2 {
+  margin: 0;
+  font-size: 1.08rem;
+}
+.sp-cv-previews p {
+  margin: 4px 0 0;
+  color: var(--muted);
+}
+.sp-cv-pdfs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.sp-cv-pdf {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+.sp-cv-pdf figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.sp-cv-pdf figcaption small {
+  color: var(--muted);
+}
+.sp-cv-pdf p[role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sp-cv-pdf-pages {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-height: 65vh;
+  overflow: auto;
+  scrollbar-gutter: stable both-edges;
+}
+.sp-cv-pdf-pages canvas {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 62vh;
+  object-fit: contain;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.sp-cv-source {
+  flex-wrap: wrap;
+}
+.sp-cv-source > span {
+  flex: 1 1 225px;
+  overflow-wrap: anywhere;
+}
+.sp-cv-approve {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+.sp-cv-approve > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--forest);
+}
+@media (max-width: 620px) {
+  .sp-cv-pdfs {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .sp-cv-tools,
 .sp-busy {
@@ -367,37 +455,81 @@ textarea.bullets {
   flex-wrap: wrap;
   gap: 8px;
 }
-.sp-upload-actions {
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-.sp-upload-actions .sp-remove-document {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  padding: 0;
-  background: var(--rust-soft);
-  color: var(--rust);
-  box-shadow: inset 0 0 0 1px currentColor;
-}
-.sp-upload-actions .sp-remove-document:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--rust) 14%, var(--rust-soft));
-}
-
 .sp-upload-row {
+  --upload-action-height: 35px;
+  --upload-button-width: 6.75rem;
+  --upload-row-gap: 8px;
+  --empty-actions-width: calc(
+    var(--upload-button-width) + var(--upload-action-height) +
+      var(--upload-row-gap)
+  );
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns:
+    minmax(
+      0,
+      calc((100% - var(--empty-actions-width)) / 2 - var(--upload-row-gap))
+    )
+    minmax(0, 1fr) auto;
   align-items: end;
-  gap: 8px;
+  gap: var(--upload-row-gap);
 }
 .sp-upload-row > .sp-field {
   min-width: 0;
 }
-.sp-upload-row .sp-primary {
-  min-width: 10.5rem;
+.sp-upload-actions {
+  display: flex;
 }
-.sp-upload-row .sp-primary,
+.sp-upload-actions .sp-upload-action {
+  flex: none;
+  inline-size: var(--upload-button-width);
+  justify-content: center;
+  min-block-size: var(--upload-action-height);
+  margin-inline-end: var(--upload-row-gap);
+  padding: 0 11px;
+  font-size: 0.82rem;
+  transition:
+    inline-size 200ms var(--out),
+    margin-inline-end 200ms var(--out),
+    padding-inline 200ms var(--out),
+    background 160ms;
+}
+.sp-upload-actions[data-filled] .sp-upload-action {
+  inline-size: 0;
+  margin-inline-end: 0;
+  padding-inline: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.sp-upload-actions .sp-upload-remove {
+  flex: none;
+  inline-size: var(--upload-action-height);
+  interpolate-size: allow-keywords;
+  min-block-size: var(--upload-action-height);
+  justify-content: center;
+  overflow: hidden;
+  padding: 0;
+  background: var(--rust-soft);
+  color: var(--rust);
+  transition:
+    inline-size 200ms var(--out),
+    padding-inline 200ms var(--out),
+    background 160ms;
+}
+.sp-upload-remove svg {
+  flex: none;
+}
+.sp-upload-remove span {
+  overflow: hidden;
+  min-inline-size: 0;
+  white-space: nowrap;
+}
+.sp-upload-actions .sp-upload-remove.is-filled {
+  inline-size: max-content;
+  padding-inline: 11px;
+}
+.sp-upload-actions .sp-upload-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rust) 12%, var(--rust-soft));
+}
 .sp-document-editor .cv-review-actions .sp-primary {
   min-height: 40px;
   justify-content: center;
@@ -407,12 +539,13 @@ textarea.bullets {
   align-items: center;
   gap: 8px;
   width: 100%;
-  min-height: 40px;
-  padding: 0 11px 0 13px;
+  min-height: 35px;
+  padding: 0 11px;
   border: 1px solid var(--rule);
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fcfcf7;
   color: var(--ink);
+  font-size: 0.84rem;
   text-align: left;
 }
 .sp-upload-filename.is-empty {
@@ -566,4 +699,105 @@ button.sp-upload-filename:hover {
 }
 .cv-display input[type="checkbox"] {
   accent-color: var(--forest);
+}
+
+/* Setup step 1: how Falcon applies, then the cover letter question */
+/* No gap: the question below grows its own space so nothing jumps. The
+   doubled class beats .sp-stack in setup.css, which loads after this file,
+   and align-content keeps the rows from stretching to fill the page. */
+.sp-stack.sp-applying {
+  gap: 0;
+  align-content: start;
+}
+/* Both rows share one padding so icons and text line up across them. */
+.sp-choice-tiles .sp-choice-tile {
+  align-content: start;
+  gap: 6px;
+  padding: 18px;
+}
+.sp-choice-tiles.is-large .sp-choice-tile {
+  min-height: 178px;
+}
+.sp-choice-tile .sp-choice-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: var(--well);
+  color: var(--forest);
+  transition:
+    background 220ms,
+    color 220ms;
+}
+.sp-choice-tiles.is-small .sp-choice-icon {
+  width: 30px;
+  height: 30px;
+  margin-bottom: 2px;
+  border-radius: 9px;
+}
+.sp-choice-tile[aria-checked="true"] .sp-choice-icon {
+  background: var(--forest);
+  color: var(--lime);
+}
+.sp-choice-tile .sp-choice-text {
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.sp-choice-tile .sp-choice-need {
+  margin-top: auto;
+  padding-top: 10px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.sp-choice-tile .sp-choice-need b {
+  color: var(--ink);
+  font-weight: 600;
+}
+/* The cover letter question slides out from under the cards: its row grows
+   open while the content moves down from behind them. */
+.sp-letter-reveal {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.sp-letter-question {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sp-letter-reveal.is-animated {
+    animation: sp-reveal-row 900ms var(--out);
+  }
+  .sp-letter-reveal.is-animated .sp-letter-question > * {
+    animation: sp-slide-under 900ms var(--out);
+  }
+}
+.sp-letter-question h2 {
+  margin: 16px 0 0;
+  font-size: 1rem;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+}
+.sp-applying-note {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+@keyframes sp-reveal-row {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes sp-slide-under {
+  from {
+    opacity: 0;
+    translate: 0 -48px;
+  }
+  35% {
+    opacity: 0;
+  }
 }

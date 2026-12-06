@@ -12,12 +12,15 @@ import {
 } from "lucide-react";
 import type {
   Answers,
+  Command,
   Preferences,
   Settings,
   Snapshot,
 } from "../../shared/types";
 import { Dropdown } from "../dropdown";
 import { normalizeFields } from "../../shared/occupations";
+import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
+import { setupApplying } from "../../shared/setup-cv";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
 import { FieldPicker } from "../occupation-picker";
 import { useSetupDraft, useSetupSecret } from "../setup-draft";
@@ -40,7 +43,7 @@ import {
   workingStudentPayTitle,
 } from "./steps";
 
-/* Setup steps 4 to 7 in the setup style, wired to the real settings. Each
+/* Setup forms in the setup style, wired to the real settings. Each
    form keeps the id the footer submits, so Continue saves and moves on. */
 
 export const setupFormId = "setup-form";
@@ -61,6 +64,7 @@ function NumberAnswer({
   unit,
   label,
   onChange,
+  clearable,
 }: {
   title: string;
   note: string;
@@ -72,6 +76,7 @@ function NumberAnswer({
   unit: string;
   label: string;
   onChange: (value: number | null) => void;
+  clearable: boolean;
 }) {
   return (
     <div className="sp-row">
@@ -103,21 +108,23 @@ function NumberAnswer({
             unit={unit}
             label={title}
           />
-          <button
-            type="button"
-            className="sp-icon"
-            aria-label={`Clear ${label}`}
-            onClick={() => onChange(null)}
-          >
-            <X size={15} />
-          </button>
+          {clearable && (
+            <button
+              type="button"
+              className="sp-icon"
+              aria-label={`Clear ${label}`}
+              onClick={() => onChange(null)}
+            >
+              <X size={15} />
+            </button>
+          )}
         </span>
       )}
     </div>
   );
 }
 
-/* 4 · Application answers */
+/* Application answers */
 export function LiveAnswers({
   data,
   run,
@@ -131,6 +138,9 @@ export function LiveAnswers({
 }) {
   const { settings, setupDrafts } = data;
   const inSetup = settings.step < ONBOARDING_COMPLETE;
+  const { profile } = settings;
+  const tailored =
+    setupApplying(profile, setupDrafts?.applying).mode === "tailored";
   const [{ values: answers, cvLanguage, extras: extra }, update] =
     useSetupDraft(
       "answers",
@@ -154,6 +164,10 @@ export function LiveAnswers({
   const weeks = answers.relativeWeeks ?? 4;
   const values: Answers = {
     ...answers,
+    ...(inSetup && {
+      hourlySalary: answers.hourlySalary ?? 14,
+      annualSalary: answers.annualSalary ?? 46000,
+    }),
     availability: answers.availability || "immediate",
     relativeWeeks: later ? weeks : null,
     extra: Object.fromEntries(
@@ -180,14 +194,15 @@ export function LiveAnswers({
       onSubmit={(event) => {
         event.preventDefault();
         void onSave({
-          ...(inSetup && {
-            profile: { ...settings.profile, preferredLanguage: cvLanguage },
-          }),
+          ...(inSetup &&
+            tailored && {
+              profile: { ...profile, preferredLanguage: cvLanguage },
+            }),
           answers: values,
         });
       }}
     >
-      {inSetup && (
+      {inSetup && tailored && (
         <CvLanguage
           value={cvLanguage}
           onChange={(cvLanguage) =>
@@ -236,13 +251,14 @@ export function LiveAnswers({
         <NumberAnswer
           title="Hourly rate"
           note="Gross hourly pay in euros."
-          value={answers.hourlySalary}
+          value={values.hourlySalary}
           fallback={16}
           min={12}
           max={60}
           step={1}
           unit="€ per hour"
           label="hourly rate"
+          clearable={!inSetup}
           onChange={(hourlySalary) => patch({ hourlySalary })}
         />
       </Section>
@@ -250,13 +266,14 @@ export function LiveAnswers({
         <NumberAnswer
           title="Yearly salary"
           note="Gross annual pay in euros."
-          value={answers.annualSalary}
+          value={values.annualSalary}
           fallback={55000}
           min={20000}
           max={150000}
           step={1000}
           unit="€"
           label="yearly salary"
+          clearable={!inSetup}
           onChange={(annualSalary) => patch({ annualSalary })}
         />
       </Section>
@@ -648,6 +665,10 @@ export function LiveInbox({
   const inboxes = data.connections.filter(({ kind }) => kind === "gmail");
   const connected = inboxes.some((inbox) => !inbox.gmailReconnectReason);
   const needsReconnect = inboxes.some((inbox) => inbox.gmailReconnectReason);
+  const apiDisabled = failed && error === gmailApiDisabledMessage;
+  const apiRecoveryLabel = clientId.trim()
+    ? "Open Gmail API for this client"
+    : "Open Gmail API settings";
   const view = waiting
     ? [
         "is-checking",
@@ -657,8 +678,10 @@ export function LiveInbox({
     : failed
       ? [
           "is-missing",
-          "Google did not connect the inbox",
-          error || "Check the steps below, then try again.",
+          apiDisabled ? "The Gmail API is disabled" : "Gmail could not connect",
+          apiDisabled
+            ? "Open the Gmail API page, confirm the project, and click Enable. Then try again here."
+            : error || "Check the steps below, then try again.",
         ]
       : connected
         ? [
@@ -716,6 +739,18 @@ export function LiveInbox({
           <strong>{view[1]}</strong>
           {view[2] && <small>{view[2]}</small>}
         </div>
+        {apiDisabled && (
+          <button
+            type="button"
+            className="sp-ghost sp-compact-action"
+            onClick={() =>
+              void run({ type: "open-gmail-setup", page: "api", clientId })
+            }
+          >
+            {apiRecoveryLabel}
+            <ExternalLink size={14} aria-hidden="true" />
+          </button>
+        )}
       </div>
       {inboxes.length > 0 && (
         <ul className="sp-list">
@@ -770,49 +805,62 @@ export function LiveInbox({
       )}
       {!connected && (
         <Section
-          title="Google sign in"
-          note="Gmail needs a small Google Cloud project of your own. It takes about five minutes, once."
+          title="Connect Gmail"
+          note="Google’s Personal mode makes a sign-in that works only for your own account. No publishing, test users or verification."
         >
           <div className="sp-gmail-guide">
-            <button
-              type="button"
-              className="sp-ghost sp-compact-action"
-              onClick={() => void run({ type: "open-gmail-personal-setup" })}
-            >
-              Open Google Cloud <ExternalLink size={14} aria-hidden="true" />
-            </button>
             <ol>
               <li>
-                <strong>Create the app.</strong> Choose your project or{" "}
-                <strong>Create a new project</strong>, pick{" "}
-                <strong>Desktop app</strong> as the client type, name it{" "}
-                <strong>falcon-personal</strong> and click{" "}
-                <strong>Create</strong>.
+                <strong>Open Google Cloud.</strong> Sign in with the Gmail
+                account Falcon should read. The page{" "}
+                <strong>Personal mode onboarding</strong> opens.
+                <div className="sp-gmail-guide-actions">
+                  <GmailSetupLink run={run} page="personal">
+                    Open Google Cloud
+                  </GmailSetupLink>
+                </div>
               </li>
               <li>
-                <strong>Copy both values.</strong> Copy the{" "}
-                <strong>Client ID</strong> and the{" "}
-                <strong>Client secret</strong> before you close the dialog.
-                Google shows the full secret only once.
+                <strong>Fill in the form.</strong>
+                <ul>
+                  <li>
+                    <strong>Select Project:</strong> leave{" "}
+                    <strong>Create a new project</strong>. Google names it{" "}
+                    <strong>personal-mode-app</strong>.
+                  </li>
+                  <li>
+                    <strong>Application type:</strong> leave{" "}
+                    <strong>Desktop app</strong>.
+                  </li>
+                  <li>
+                    <strong>Name:</strong> replace{" "}
+                    <strong>personal-mode-app</strong> with{" "}
+                    <strong>Falcon</strong>.
+                  </li>
+                  <li>
+                    Leave{" "}
+                    <strong>Use this client for an AI-powered agent</strong>{" "}
+                    unticked.
+                  </li>
+                  <li>
+                    Tick{" "}
+                    <strong>
+                      I agree to the Google API Services: User Data Policy
+                    </strong>{" "}
+                    and click <strong>Continue</strong>.
+                  </li>
+                </ul>
               </li>
               <li>
-                <strong>Turn on Gmail.</strong> Open{" "}
-                <strong>APIs &amp; Services → Library</strong>, search for{" "}
-                <strong>Gmail API</strong> and click <strong>Enable</strong>.
+                <strong>Copy both values.</strong> In{" "}
+                <strong>OAuth client created</strong>, use the copy buttons next
+                to <strong>Client ID</strong> and <strong>Client secret</strong>{" "}
+                and paste them below. Click <strong>OK</strong> only after that:
+                the secret is not shown again.
               </li>
               <li>
-                <strong>Publish the app.</strong> Open{" "}
-                <strong>Google Auth Platform → Audience</strong> and click{" "}
-                <strong>Publish app</strong>. While an app stays in Testing,
-                Google signs Falcon out of Gmail after 7 days and only allows
-                accounts listed under <strong>Test users</strong>.
-              </li>
-              <li>
-                <strong>Connect.</strong> Paste both values below and click{" "}
-                <strong>Connect Gmail</strong>. Sign in with the same Google
-                account. Google warns that it has not verified the app, because
-                it is your own: click <strong>Advanced</strong>, then{" "}
-                <strong>Go to falcon-personal</strong>, and allow read access.
+                <strong>Connect.</strong> Click <strong>Connect Gmail</strong>,
+                choose the same Google account and click <strong>Allow</strong>.
               </li>
             </ol>
           </div>
@@ -845,5 +893,26 @@ export function LiveInbox({
         </Section>
       )}
     </div>
+  );
+}
+
+function GmailSetupLink({
+  run,
+  page,
+  children,
+}: {
+  run: Run;
+  page: Extract<Command, { type: "open-gmail-setup" }>["page"];
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      className="sp-ghost sp-compact-action"
+      onClick={() => void run({ type: "open-gmail-setup", page })}
+    >
+      {children}
+      <ExternalLink size={14} aria-hidden="true" />
+    </button>
   );
 }

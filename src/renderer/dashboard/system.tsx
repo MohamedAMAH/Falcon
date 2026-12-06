@@ -145,14 +145,14 @@ function SourceCard({ source }: { source: Source }) {
   return (
     <article className={cx("db-source-card", `is-${current}`)}>
       <header>
-        <h2>{source.name}</h2>
-        <div className="db-source-meta">
+        <div className="db-source-heading">
+          <h2>{source.name}</h2>
           <small>{source.kind}</small>
-          <span className={cx("db-health", `is-${current}`)}>
-            <i className={cx("db-health-dot", `is-${current}`)} />
-            {healthWord[current]}
-          </span>
         </div>
+        <span className={cx("db-health", `is-${current}`)}>
+          <i className={cx("db-health-dot", `is-${current}`)} />
+          {healthWord[current]}
+        </span>
       </header>
       <div className="db-source-figures">
         <span>
