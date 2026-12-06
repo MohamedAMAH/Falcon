@@ -263,7 +263,9 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
           ? "running"
           : result.state === "failed"
             ? "failed"
-            : result.state === "capped" || result.state === "budget"
+            : result.state === "capped" ||
+                result.state === "budget" ||
+                result.state === "partial"
               ? "limited"
               : "ok";
     const postings = jobs.filter((job) => matchesSource(job, source.id));

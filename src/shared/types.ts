@@ -361,6 +361,7 @@ export interface SourceResult {
     | "running"
     | "complete"
     | "catching-up"
+    | "partial"
     | "capped"
     | "budget"
     | "failed";

@@ -33,6 +33,7 @@ import { canonicalRoute } from "./store.js";
 import {
   continueStellenwerk,
   readStellenwerkPage,
+  StellenwerkPageError,
   stellenwerkDirectory,
   stellenwerkPage,
   stellenwerkPortals,
@@ -59,6 +60,12 @@ const agency = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service";
 const agencyHeaders = { "X-API-Key": "jobboerse-jobsuche" };
 const dayMs = 86_400_000;
 const maxSearchAge = 30 * dayMs;
+class SourceHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Source returned HTTP ${status}.`);
+  }
+}
+const missingPage = Symbol("missing page");
 export const actorIds = {
   linkedin: "curious_coder~linkedin-jobs-scraper",
   indeed: "misceres~indeed-scraper",
@@ -817,7 +824,7 @@ export async function collectSource(
       if (response.ok) return response.json() as Promise<unknown>;
       if (allowMissing && response.status === 404) {
         await response.body?.cancel();
-        return null;
+        return missingPage;
       }
       if (response.status === 429 && attempt < attempts) {
         const retryAfter = response.headers.get("Retry-After");
@@ -841,7 +848,8 @@ export async function collectSource(
         throw new Error(
           "The source rate-limited the search after retries (HTTP 429). Collected postings are preserved.",
         );
-      throw new Error(`Source returned HTTP ${response.status}.`);
+      await response.body?.cancel();
+      throw new SourceHttpError(response.status);
     }
     throw new Error("The source could not be reached or read.");
   }
@@ -1119,6 +1127,7 @@ export async function collectSource(
         criteria.places,
       );
       const pageBudget = 96;
+      const skipped = new Map<string, string>();
       let requested = 0;
       const progress = options.stellenwerkProgress;
       const started = Date.now();
@@ -1130,21 +1139,47 @@ export async function collectSource(
         const next = pending.slice(available);
         for (const work of pending.slice(0, available)) {
           const { portal, start, signature } = work;
-          if (requested && transport === fetch) await delay(500);
+          if (requested && transport === fetch)
+            await delay(work.serviceRetries ? 1000 * work.serviceRetries : 500);
           requested++;
-          const payload = await get(
-            stellenwerkPage(portal.slug, start, portal.remoteOnly),
-            undefined,
-            start === 0,
-          );
+          let page: ReturnType<typeof readStellenwerkPage> | null;
+          try {
+            const payload = await get(
+              stellenwerkPage(portal.slug, start, portal.remoteOnly),
+              undefined,
+              start === 0,
+            );
+            page =
+              payload === missingPage
+                ? null
+                : readStellenwerkPage(payload, portal.slug, start);
+            skipped.delete(work.key);
+          } catch (error) {
+            const unavailable =
+              error instanceof SourceHttpError && error.status === 503;
+            if (
+              !unavailable &&
+              !(error instanceof StellenwerkPageError) &&
+              !(error instanceof SyntaxError)
+            )
+              throw error;
+            const reason = unavailable
+              ? "HTTP 503"
+              : error instanceof SyntaxError
+                ? "Invalid JSON"
+                : error.message;
+            skipped.set(work.key, `${work.key} at offset ${start} (${reason})`);
+            if (unavailable && work.serviceRetries < 2)
+              next.push({ ...work, serviceRetries: work.serviceRetries + 1 });
+            continue;
+          }
           // The directory also links to city guides without a listings feed.
-          if (payload === null && start === 0) {
+          if (page === null) {
             progress?.write(work.key, {
               unavailableUntil: started + stellenwerkRefreshInterval,
             });
             continue;
           }
-          const page = readStellenwerkPage(payload, portal.slug, start);
           result.pages++;
           if (
             (signature && signature === page.signature) ||
@@ -1206,6 +1241,10 @@ export async function collectSource(
           result.state = "catching-up";
           result.message = "Still reading older listings";
         } else capped("Stellenwerk reached this run’s page limit.");
+      }
+      if (skipped.size) {
+        result.state = result.pages ? "partial" : "failed";
+        result.message = `Could not read ${[...skipped.values()].join(", ")}. Falcon will retry on the next search.`;
       }
     } else if (Object.hasOwn(actorIds, source.id)) {
       if (!options.allowPaid || !options.apify || source.budget < 1) {

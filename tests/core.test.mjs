@@ -1142,6 +1142,93 @@ test("Stellenwerk searches only matching portals and keeps unique open postings 
   );
 });
 
+test("Stellenwerk reads flat postings and isolates unavailable and unreadable boards", async () => {
+  const store = new Store(":memory:");
+  const { sources, preferences } = store.settings();
+  const cities = ["Bremen", "Hamburg", "Berlin", "Leipzig"];
+  const attempts = new Map();
+  const checkpoints = new Map();
+  const jobs = [];
+  const result = await collectSource(
+    sources.find(({ id }) => id === "stellenwerk"),
+    {
+      ...preferences,
+      places: cities.map((name) => ({
+        name,
+        kind: "municipality",
+        modes: ["on-site"],
+      })),
+    },
+    (job) => jobs.push(job),
+    noop,
+    {
+      stellenwerkProgress: {
+        read: (key) => checkpoints.get(key),
+        write: (key, value) => checkpoints.set(key, value),
+      },
+      fetch: async (href) => {
+        const url = new URL(href);
+        const portal = url.pathname.split("/")[1];
+        if (portal === "standorte")
+          return new Response(
+            `<div class="grid">${cities.map((city) => `<a data-button-root href="/${city.toLowerCase()}">${city}</a>`).join("")}</div>`,
+          );
+        const tries = (attempts.get(portal) ?? 0) + 1;
+        attempts.set(portal, tries);
+        if (portal === "bremen" || (portal === "berlin" && tries === 1))
+          return new Response(null, { status: 503 });
+        const job = {
+          id: 21,
+          slug: "student-21",
+          title: "Test position",
+          companyProfile: { name: "Example Engineering" },
+          employmentMode: { name: "Werkstudent" },
+          placeOfEmployment: { Berlin: { city: "Berlin" } },
+          remoteRate: 0,
+          description: "Maintain the production system.",
+        };
+        const rows =
+          portal === "hamburg" ? [{ id: 9 }] : portal === "berlin" ? [job] : [];
+        return Response.json({
+          nodes: [
+            {
+              data: flattenStellenwerk({
+                portal,
+                jobs: rows,
+                premiumPlusJobs: portal === "hamburg" ? [job] : [],
+                pagination: { start: 0, limit: 10, total: rows.length },
+              }),
+            },
+          ],
+        });
+      },
+    },
+  );
+  assert.equal(result.state, "partial");
+  assert.equal(result.pages, 2);
+  assert.match(result.message, /bremen\/all at offset 0 \(HTTP 503\)/);
+  assert.match(
+    result.message,
+    /hamburg\/all at offset 0 \(No readable postings/,
+  );
+  assert.doesNotMatch(result.message, /berlin/i);
+  assert.deepEqual(Object.fromEntries(attempts), {
+    bremen: 3,
+    hamburg: 1,
+    berlin: 2,
+    leipzig: 1,
+  });
+  assert.deepEqual([...checkpoints.keys()].sort(), [
+    "berlin/all",
+    "leipzig/all",
+  ]);
+  assert.deepEqual(
+    jobs.map((job) => [job.company, job.opportunity, job.places]),
+    [["Example Engineering", "Werkstudent", ["Berlin"]]],
+  );
+  store.db.close();
+});
+
 test("Stellenwerk filters nationwide remote boards and resumes reading older listings from saved board coverage", async () => {
   const store = new Store(":memory:");
   const { sources, preferences } = store.settings();

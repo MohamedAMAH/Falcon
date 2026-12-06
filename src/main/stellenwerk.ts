@@ -98,6 +98,8 @@ function workMode(rate: unknown): WorkMode | null {
   return null;
 }
 
+export class StellenwerkPageError extends Error {}
+
 // SvelteKit's data nodes store nested values as indexes in a shared table.
 export function readStellenwerkPage(
   payload: unknown,
@@ -114,7 +116,7 @@ export function readStellenwerkPage(
         )
     : undefined;
   if (!Array.isArray(table))
-    throw new Error("The source returned an unreadable Stellenwerk listing.");
+    throw new StellenwerkPageError("Unreadable listing data");
 
   const values = (reference: unknown) => {
     const value: unknown =
@@ -124,6 +126,7 @@ export function readStellenwerkPage(
   const field = (item: Json, name: string) => values(item[name]);
   const relationName = (reference: unknown) => {
     const relation = object(values(reference));
+    if (Object.hasOwn(relation, "name")) return text(field(relation, "name"));
     const data = object(field(relation, "data"));
     return text(field(object(field(data, "attributes")), "name"));
   };
@@ -144,12 +147,14 @@ export function readStellenwerkPage(
     !Number.isInteger(total) ||
     total < 0
   )
-    throw new Error("The source returned invalid Stellenwerk pagination.");
+    throw new StellenwerkPageError("Invalid pagination");
 
-  const readRows = (references: unknown[]) =>
-    references.flatMap((reference) => {
+  const readRows = (references: unknown[]) => {
+    const jobs = references.flatMap((reference) => {
       const item = object(values(reference));
-      const attributes = object(field(item, "attributes"));
+      const attributes = Object.hasOwn(item, "attributes")
+        ? object(field(item, "attributes"))
+        : item;
       const id = field(item, "id");
       const slug = text(field(attributes, "slug"));
       const title = text(field(attributes, "title"));
@@ -191,6 +196,12 @@ export function readStellenwerkPage(
         },
       ];
     });
+    if (references.length && !jobs.length)
+      throw new StellenwerkPageError(
+        "No readable postings on a populated page",
+      );
+    return jobs;
+  };
 
   const ids = items
     .map((item) => field(object(values(item)), "id"))
@@ -241,6 +252,7 @@ export function stellenwerkWork(
       head: [] as string[],
       start: 0,
       signature: "",
+      serviceRetries: 0,
     },
   ];
 }
@@ -258,7 +270,13 @@ export function continueStellenwerk(
     progress?.write(work.key, { head, nextOlder: null, scannedAt: now });
     return null;
   }
-  const next = { ...work, head, start: page.next, signature: page.signature };
+  const next = {
+    ...work,
+    head,
+    start: page.next,
+    signature: page.signature,
+    serviceRetries: 0,
+  };
   const older = work.previous.nextOlder;
   if (work.backfill || (older !== null && page.next >= older)) {
     const checkpoint = {
