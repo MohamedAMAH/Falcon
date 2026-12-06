@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import { verdictLabel, type DashboardJob, type Verdict } from "./data";
+import { ago, verdictLabel, type DashboardJob, type Verdict } from "./data";
 import { cx, useDash } from "./state";
 
 export function VerdictTag({ verdict }: { verdict: Verdict }) {
@@ -23,6 +23,29 @@ export function PlaceTag({ job }: { job: DashboardJob }) {
       <b>{job.place + 1}</b>
       {place.tone === "p-other" ? "Other" : place.name}
     </span>
+  );
+}
+
+export function PostingSummary({ job }: { job: DashboardJob }) {
+  const employerAndLocation = [job.company, job.city]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <>
+      <span className="db-posting-title">
+        {job.isNew && <i className="db-dot" aria-label="New" />}
+        <strong title={job.title}>{job.title}</strong>
+      </span>
+      {employerAndLocation && (
+        <small className="db-posting-employer" title={employerAndLocation}>
+          {employerAndLocation}
+        </small>
+      )}
+      <span className="db-posting-meta">
+        <VerdictTag verdict={job.verdict} />
+        <small title="First seen by Falcon">{ago(job.hoursAgo)}</small>
+      </span>
+    </>
   );
 }
 

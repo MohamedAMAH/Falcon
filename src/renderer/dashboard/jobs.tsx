@@ -29,7 +29,15 @@ import { ApplicationDetails, PdfPreview } from "./details";
 import { Field, languageName, stamp } from "../ui";
 import { applicationLabels, isActive, matchesSource } from "./live";
 import { cx, useDash } from "./state";
-import { Empty, NewDot, PlaceTag, Tag, VerdictTag, SegPill } from "./ui";
+import {
+  Empty,
+  NewDot,
+  PlaceTag,
+  PostingSummary,
+  Tag,
+  VerdictTag,
+  SegPill,
+} from "./ui";
 
 type View = "new" | "matches" | "all" | "filtered";
 const views: { id: View; label: string }[] = [
@@ -500,21 +508,7 @@ const ListItem = memo(function ListItem({
       )}
       onClick={() => select(job.id)}
     >
-      <span className="db-item-title">
-        {job.isNew && <i className="db-dot" aria-label="New" />}
-        <strong>{job.title}</strong>
-      </span>
-      <small>
-        {job.company} · {job.city}
-      </small>
-      <span className="db-item-reason">{job.reason}</span>
-      <span className="db-item-meta">
-        <PlaceTag job={job} />
-        <VerdictTag verdict={job.verdict} />
-        <small>
-          {sourceLabel(job.source)} · {ago(job.hoursAgo)}
-        </small>
-      </span>
+      <PostingSummary job={job} />
     </button>
   );
 });

@@ -9,9 +9,9 @@ import {
   Radio,
   RefreshCw,
 } from "lucide-react";
-import { ago, stages, type Attention, type DashboardJob } from "./data";
+import { stages, type Attention, type DashboardJob } from "./data";
 import { cx, useDash } from "./state";
-import { Empty, NewDot, Panel, PlaceTag, VerdictTag } from "./ui";
+import { Empty, Panel, PostingSummary } from "./ui";
 import { SubscriptionUse, WeeklyPace } from "./metrics";
 import { JobList } from "./job-list";
 
@@ -137,23 +137,11 @@ function Pipeline() {
   );
 }
 
-/* A denser job row for the one-view layout: title, then employer, place and
-   verdict on one line, then the reason cut to one line. */
 function FitRow({ job }: { job: DashboardJob }) {
   const { openJob } = useDash();
   return (
     <button type="button" className="db-fitrow" onClick={() => openJob(job.id)}>
-      <span className="db-fitrow-title">
-        <strong>{job.title}</strong>
-        <NewDot on={job.isNew} />
-        <small>{ago(job.hoursAgo)}</small>
-      </span>
-      <span className="db-fitrow-meta">
-        <span>{job.company}</span>
-        <PlaceTag job={job} />
-        <VerdictTag verdict={job.verdict} />
-      </span>
-      <span className="db-fitrow-reason">{job.reason}</span>
+      <PostingSummary job={job} />
     </button>
   );
 }

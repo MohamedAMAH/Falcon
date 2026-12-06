@@ -661,11 +661,6 @@
 .db-jobrows li + li {
   border-top: 1px solid var(--line);
 }
-.db-item-reason {
-  color: #3e4735;
-  font-size: 0.84rem;
-  line-height: 1.4;
-}
 
 .db-pipeline {
   display: flex;
@@ -939,12 +934,18 @@
 .db-item.is-dim strong {
   color: var(--muted);
 }
-.db-item-title {
+.db-posting-title {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
+  min-width: 0;
   gap: 8px;
 }
-.db-item-title strong {
+.db-posting-title strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-weight: 600;
   line-height: 1.3;
 }
@@ -955,20 +956,22 @@
   border-radius: 50%;
   background: var(--forest);
   box-shadow: 0 0 0 3px var(--lime);
-  transform: translateY(-2px);
+  margin-top: 0.4em;
 }
-.db-item > small {
+.db-posting-employer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 0.8rem;
 }
-.db-item-meta {
+.db-posting-meta {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
 }
-.db-item-meta small {
+.db-posting-meta small {
   margin-left: auto;
   color: var(--muted);
   font-size: 0.75rem;
@@ -1994,49 +1997,9 @@
 .db-fitrow:hover {
   background: var(--well);
 }
-.db-fitrow-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.db-fitrow-title strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 600;
-}
-.db-fitrow-title .db-new {
-  flex: none;
-  margin-left: 0;
-}
-.db-fitrow-title small {
-  margin-left: auto;
-  padding-left: 8px;
-  color: var(--muted);
-  font-size: 0.76rem;
-  white-space: nowrap;
-}
-.db-fitrow-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-.db-fitrow-meta > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.db-fitrow-reason {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: #3e4735;
-  font-size: 0.83rem;
+.db-item,
+.db-fitrow {
+  grid-template-columns: minmax(0, 1fr);
 }
 @media (max-width: 1280px) {
   .db-main:has(.db-page.is-fit) {
