@@ -899,6 +899,21 @@
   gap: 6px;
   padding: 2px 6px 12px 2px;
 }
+.db-windowed {
+  display: block;
+  min-height: 0;
+  overflow-anchor: none;
+}
+.db-window-row {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.db-window-row > button {
+  width: 100%;
+}
+.db-jobrows .db-window-row:not([data-index="0"]) {
+  border-top: 1px solid var(--line);
+}
 .db-item {
   display: grid;
   justify-content: stretch;

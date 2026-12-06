@@ -24,6 +24,7 @@ import {
 import { ago, verdictLabel, type DashboardJob, type Verdict } from "./data";
 import type { Draft, JobSummary, JobText } from "../../shared/types";
 import { Dropdown } from "../dropdown";
+import { JobList } from "./job-list";
 import { ApplicationDetails, PdfPreview } from "./details";
 import { Field, languageName, stamp } from "../ui";
 import { applicationLabels, isActive, matchesSource } from "./live";
@@ -428,16 +429,19 @@ export function Jobs() {
             )}
           </Group>
         </aside>
-        <div className="db-list" role="listbox" aria-label="Jobs">
-          {visible.length ? (
-            visible.map((job) => (
+        {visible.length ? (
+          <JobList jobs={visible} reader>
+            {(job, index) => (
               <ListItem
-                key={job.id}
                 job={job}
                 active={job.id === current?.id}
+                position={index + 1}
+                total={visible.length}
               />
-            ))
-          ) : (
+            )}
+          </JobList>
+        ) : (
+          <div className="db-list" role="listbox" aria-label="Jobs">
             <Empty
               icon={<Inbox size={18} />}
               title={empty ? "No postings yet" : "No jobs match"}
@@ -446,8 +450,8 @@ export function Jobs() {
                 ? "Run the first search and Falcon collects postings here."
                 : "Clear a filter or the search to see more."}
             </Empty>
-          )}
-        </div>
+          </div>
+        )}
         {!empty && (
           <div className="db-reader-wrap">
             {current && original ? (
@@ -473,9 +477,13 @@ export function Jobs() {
 const ListItem = memo(function ListItem({
   job,
   active,
+  position,
+  total,
 }: {
   job: DashboardJob;
   active: boolean;
+  position: number;
+  total: number;
 }) {
   const { select } = useDash();
   return (
@@ -483,6 +491,8 @@ const ListItem = memo(function ListItem({
       type="button"
       role="option"
       aria-selected={active}
+      aria-posinset={position}
+      aria-setsize={total}
       className={cx(
         "db-item",
         active && "is-active",

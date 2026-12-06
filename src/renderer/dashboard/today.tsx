@@ -13,6 +13,7 @@ import { ago, stages, type Attention, type DashboardJob } from "./data";
 import { cx, useDash } from "./state";
 import { Empty, NewDot, Panel, PlaceTag, VerdictTag } from "./ui";
 import { SubscriptionUse, WeeklyPace } from "./metrics";
+import { JobList } from "./job-list";
 
 const attentionIcon = {
   draft: FileText,
@@ -141,25 +142,19 @@ function Pipeline() {
 function FitRow({ job }: { job: DashboardJob }) {
   const { openJob } = useDash();
   return (
-    <li>
-      <button
-        type="button"
-        className="db-fitrow"
-        onClick={() => openJob(job.id)}
-      >
-        <span className="db-fitrow-title">
-          <strong>{job.title}</strong>
-          <NewDot on={job.isNew} />
-          <small>{ago(job.hoursAgo)}</small>
-        </span>
-        <span className="db-fitrow-meta">
-          <span>{job.company}</span>
-          <PlaceTag job={job} />
-          <VerdictTag verdict={job.verdict} />
-        </span>
-        <span className="db-fitrow-reason">{job.reason}</span>
-      </button>
-    </li>
+    <button type="button" className="db-fitrow" onClick={() => openJob(job.id)}>
+      <span className="db-fitrow-title">
+        <strong>{job.title}</strong>
+        <NewDot on={job.isNew} />
+        <small>{ago(job.hoursAgo)}</small>
+      </span>
+      <span className="db-fitrow-meta">
+        <span>{job.company}</span>
+        <PlaceTag job={job} />
+        <VerdictTag verdict={job.verdict} />
+      </span>
+      <span className="db-fitrow-reason">{job.reason}</span>
+    </button>
   );
 }
 
@@ -396,11 +391,7 @@ export function Today() {
       }
     >
       {fresh.length ? (
-        <ul className="db-jobrows is-fit db-scroll">
-          {fresh.map((job) => (
-            <FitRow key={job.id} job={job} />
-          ))}
-        </ul>
+        <JobList jobs={fresh}>{(job) => <FitRow job={job} />}</JobList>
       ) : (
         <Empty icon={<Inbox size={18} />} title="You have seen everything">
           New postings from the next search appear here.
