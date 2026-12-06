@@ -5,10 +5,6 @@ import type {
   Settings,
 } from "../shared/types.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
-import {
-  classifyOpportunities,
-  preferredOpportunityTypes,
-} from "../shared/opportunities.js";
 import type { Store } from "./store.js";
 import { fieldFor } from "../shared/occupations.js";
 import { areaCityNames } from "../shared/places.js";
@@ -211,27 +207,6 @@ export async function sortJob(
     },
     runner,
   );
-  const knownTypes = new Set(
-    preferredOpportunityTypes([
-      ...(job.opportunity ? [job.opportunity] : []),
-      ...(job.opportunityTypes ?? []),
-      ...classifyOpportunities(job.title),
-    ]),
-  );
-  const selected = preferredOpportunityTypes(preferences.opportunities);
-  const preferred =
-    !selected.length ||
-    !knownTypes.size ||
-    selected.some((type) => knownTypes.has(type));
   if (store.job(id).decision?.method === "user") return;
-  store.decide(
-    id,
-    result.verdict === "Strong match" && !preferred
-      ? {
-          ...result,
-          verdict: "Possible match",
-          reason: `${result.reason} The posting lists a different opportunity type.`,
-        }
-      : result,
-  );
+  store.decide(id, result);
 }

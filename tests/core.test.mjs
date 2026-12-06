@@ -232,7 +232,7 @@ test("optional Jev sorting filters confident skips and rechecks passes or failur
   }
 });
 
-test("employment type preferences keep otherwise strong postings as possible matches", async () => {
+test("employment type preferences preserve the sorting verdict for all collected jobs", async () => {
   const store = new Store(":memory:");
   const settings = store.settings();
   const prefs = { ...settings.preferences, opportunities: ["Teilzeit"] };
@@ -248,7 +248,7 @@ test("employment type preferences keep otherwise strong postings as possible mat
       evidence: ["Python"],
     });
   await sortJob(store, jobId, settings, prefs, runner);
-  assert.equal(store.job(jobId).decision.verdict, "Possible match");
+  assert.equal(store.job(jobId).decision.verdict, "Strong match");
   const second = store.ingest(
     posting({
       externalId: "part-time",
@@ -262,6 +262,59 @@ test("employment type preferences keep otherwise strong postings as possible mat
   await sortJob(store, second, settings, prefs, runner);
   assert.equal(store.job(second).decision.verdict, "Strong match");
   store.db.close();
+});
+
+test("saved type penalties are repaired without overwriting user or model judgments", async () => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-type-verdict-"));
+  const file = join(root, "store.sqlite");
+  const old = new Store(file);
+  const penalty = "The posting lists a different opportunity type.";
+  const reasons = [
+    ["subscription", "Direct experience. " + penalty],
+    ["user", "My preference. " + penalty],
+    ["subscription", "Some transferable experience."],
+    ["rules", penalty],
+  ];
+  const ids = reasons.map(([method, reason], index) => {
+    const { jobId } = old.ingest(
+      posting({
+        title: "Position " + index,
+        externalId: String(index),
+        url: "https://example.com/jobs/" + index,
+      }),
+    );
+    old.decide(jobId, {
+      method,
+      reason,
+      verdict: "Possible match",
+      evidence: ["Python"],
+    });
+    return jobId;
+  });
+  old.db.exec("PRAGMA user_version=20");
+  old.db.close();
+  const current = new Store(file);
+  try {
+    const [restored, manual, possible, pending] = ids.map(
+      (id) => current.job(id).decision,
+    );
+    assert.deepEqual(restored, {
+      method: "subscription",
+      reason: "Direct experience.",
+      verdict: "Strong match",
+      evidence: ["Python"],
+    });
+    assert.equal(manual.verdict, "Possible match");
+    assert.equal(possible.reason, reasons[2][1]);
+    assert.equal(pending, null);
+    assert.deepEqual(
+      current.queues().map((task) => [task.lane, task.jobId]),
+      [["sorting", ids[3]]],
+    );
+  } finally {
+    current.db.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("paid source queries retain bilingual type terms while BA searches the occupation", async () => {

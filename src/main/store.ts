@@ -454,6 +454,32 @@ export class Store {
         this.db.exec("PRAGMA user_version=20");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 20) {
+      this.atomic(() => {
+        const suffix = " The posting lists a different opportunity type.";
+        this.run(
+          `UPDATE jobs SET decision = json_set(decision,
+             '$.verdict', 'Strong match',
+             '$.reason', substr(json_extract(decision, '$.reason'), 1,
+                               length(json_extract(decision, '$.reason')) - length(?)))
+           WHERE json_extract(decision, '$.method') = 'subscription'
+             AND json_extract(decision, '$.verdict') = 'Possible match'
+             AND substr(json_extract(decision, '$.reason'), -length(?)) = ?`,
+          suffix,
+          suffix,
+          suffix,
+        );
+        for (const row of this.rows(
+          `SELECT id FROM jobs WHERE json_extract(decision, '$.method') = 'rules'
+           AND json_extract(decision, '$.reason') = ?`,
+          suffix.trim(),
+        )) {
+          this.decide(Number(row.id), null);
+          this.enqueue("sorting", Number(row.id));
+        }
+        this.db.exec("PRAGMA user_version=21");
+      });
+    }
   }
   atomic<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
