@@ -326,6 +326,15 @@ export class ModelFailure extends Error {
   }
 }
 
+export class ModelResponseError extends Error {
+  constructor(
+    message: string,
+    readonly correction: string,
+  ) {
+    super(message);
+  }
+}
+
 export interface SetupTurn {
   directory: string;
   resume?: string;
@@ -549,6 +558,9 @@ export async function requestModel<T>(
     throw new Error(
       "This complete request exceeds the selected model's configured capacity.",
     );
+  let issue = "Malformed output";
+  let correction =
+    "Return valid JSON and satisfy every stated validation rule.";
   for (const attempt of [1, 2]) {
     let session: SessionResult | undefined;
     const record = (outcome: string) =>
@@ -568,8 +580,7 @@ export async function requestModel<T>(
         settings,
         attempt === 1
           ? prompt
-          : prompt +
-              "\nA prior response did not match the schema. Return valid JSON and satisfy every stated validation rule.",
+          : prompt + `\nThe previous response was rejected. ${correction}`,
         schema,
       );
     } catch (error) {
@@ -599,15 +610,27 @@ export async function requestModel<T>(
       }
       throw error;
     }
+    let validated: T;
     try {
-      const validated = validate(JSON.parse(session.output));
-      record("Accepted");
-      return validated;
-    } catch {
-      record("Malformed output");
+      validated = validate(JSON.parse(session.output));
+    } catch (error) {
+      issue =
+        error instanceof ModelResponseError
+          ? error.message
+          : error instanceof SyntaxError
+            ? "Invalid JSON"
+            : "Malformed output";
+      correction =
+        error instanceof ModelResponseError
+          ? error.correction
+          : "Return a single valid JSON object that satisfies every stated validation rule.";
+      record(issue);
+      continue;
     }
+    record("Accepted");
+    return validated;
   }
   throw new Error(
-    "The subscription returned an invalid result twice. Review this item or retry it from Activity.",
+    `The second response was rejected (${issue.toLowerCase()}). Retry this item from Activity.`,
   );
 }

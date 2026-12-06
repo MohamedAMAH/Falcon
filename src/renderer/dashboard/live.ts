@@ -146,7 +146,11 @@ function sessionSentence(task: string, model: string | null, outcome: string) {
     const result = `Falcon ${done}.`;
     return model ? `${result} It used ${model}.` : result;
   }
-  if (/malformed/i.test(outcome))
+  if (outcome === "Invalid posting passage reference")
+    return "The sorting response cited an invalid posting passage.";
+  if (outcome === "Invalid sorting verdict or reason")
+    return "The sorting response had an invalid verdict or reason.";
+  if (/malformed|invalid json/i.test(outcome))
     return `The model returned an invalid answer. Falcon could not finish ${doing}.`;
   if (/limit/i.test(outcome))
     return `Falcon could not finish ${doing}. The subscription limit was reached.`;

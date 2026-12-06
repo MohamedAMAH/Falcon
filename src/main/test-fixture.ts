@@ -244,7 +244,7 @@ export async function loadTestFixture(path: string) {
         : {
             verdict: "Strong match",
             reason: "The fixture aligns with Python experience.",
-            evidence: ["Python"],
+            passages: [1],
           };
     if (
       matching

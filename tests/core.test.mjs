@@ -176,7 +176,7 @@ test("optional Jev sorting filters confident skips and rechecks passes or failur
     const reply = {
       verdict: "Strong match",
       reason: "The work matches.",
-      evidence: ["Build Python services."],
+      passages: [1],
     };
     let modelCalls = 0;
     const fallback = async () => {
@@ -246,7 +246,7 @@ test("employment type preferences preserve the sorting verdict for all collected
     model({
       verdict: "Strong match",
       reason: "The work matches.",
-      evidence: ["Python"],
+      passages: [1],
     });
   await sortJob(store, jobId, settings, prefs, runner);
   assert.equal(store.job(jobId).decision.verdict, "Strong match");
@@ -1985,7 +1985,7 @@ test("postings outside geographic preferences stay eligible and manual decisions
     model({
       verdict: "Strong match",
       reason: "The work matches.",
-      evidence: ["Python"],
+      passages: [1],
     }),
   );
   assert.equal(store.job(id).decision.verdict, "Strong match");
@@ -2014,13 +2014,16 @@ test("long postings are intact, malformed evidence is retried and unknown usage 
     settings,
     settings.preferences,
     async (_settings, prompt) => {
-      assert.ok(prompt.includes(long.posting.description));
+      const lines = long.posting.description.trim().split("\n");
+      for (const [index, line] of lines.entries())
+        assert.ok(prompt.includes(`[${index + 1}] ${line}`));
       assert.ok(prompt.indexOf(long.decisive) > 3500);
+      if (attempts) assert.match(prompt, /distinct integer passage numbers/);
       return model(
         {
           verdict: "Filtered out",
           reason: "Required clinical licence",
-          evidence: [++attempts === 1 ? "Invented evidence" : long.decisive],
+          passages: [++attempts === 1 ? lines.length + 1 : lines.length],
         },
         "session-" + attempts,
       );
@@ -2032,9 +2035,10 @@ test("long postings are intact, malformed evidence is retried and unknown usage 
       .map((item) => [item.attempt, item.outcome, item.usage.cached]),
     [
       [2, "Accepted", null],
-      [1, "Malformed output", null],
+      [1, "Invalid posting passage reference", null],
     ],
   );
+  assert.deepEqual(store.job(id).decision.evidence, [long.decisive]);
   await assert.rejects(
     sortJob(
       store,
@@ -2045,6 +2049,105 @@ test("long postings are intact, malformed evidence is retried and unknown usage 
     ),
     /capacity/,
   );
+});
+
+test("sorting distinguishes invalid JSON from invalid passage references and preserves German punctuation", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const settings = store.settings();
+  const original = "Deutschkenntnisse auf Niveau B2 – oder höher.";
+  const id = seed(store, {
+    description: "Du entwickelst Software.\r\n" + original,
+  });
+  let attempts = 0;
+  await sortJob(store, id, settings, settings.preferences, async () => {
+    if (++attempts === 1) return { ...model({}), output: "{" };
+    return model({
+      verdict: "Possible match",
+      reason: "Check the language requirement.",
+      passages: [2],
+    });
+  });
+  assert.deepEqual(store.job(id).decision.evidence, [original]);
+  assert.deepEqual(
+    store.sessions().map((row) => row.outcome),
+    ["Accepted", "Invalid JSON"],
+  );
+  for (const refs of [[], [0], [1, 1], [1.5], ["2"], [1, 2, 3, 4]]) {
+    await assert.rejects(
+      sortJob(store, id, settings, settings.preferences, async () =>
+        model({
+          verdict: "Strong match",
+          reason: "Direct experience.",
+          passages: refs,
+        }),
+      ),
+      /invalid posting passage reference/i,
+    );
+  }
+});
+
+test("sorting recovery requeues unresolved legacy failures once and preserves the paused workspace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-sort-recovery-"));
+  const file = join(root, "store.sqlite");
+  const old = new Store(file);
+  const message =
+    "The subscription returned an invalid result twice. Review this item or retry it from Activity.";
+  old.set("paused", { sorting: true, tailoring: true, applying: true });
+  const ids = [];
+  for (let index = 0; index < 4; index++) {
+    const id = seed(old, {
+      externalId: String(index),
+      title: "Job " + index,
+      url: "https://example.test/jobs/" + index,
+    });
+    ids.push(id);
+    old.enqueue("sorting", id, { runId: 12 });
+    const task = old.claim("sorting");
+    const reason = index === 1 ? "Session timed out." : message;
+    old.decide(
+      id,
+      index === 2
+        ? {
+            method: "user",
+            verdict: "Possible match",
+            reason: "My choice.",
+            evidence: [],
+          }
+        : null,
+      reason,
+    );
+    old.settle(task.id, "failed", reason);
+  }
+  old.enqueue("sorting", ids[3]);
+  old.db.exec("PRAGMA user_version=21");
+  old.db.close();
+  try {
+    for (let open = 0; open < 2; open++) {
+      const current = new Store(file);
+      try {
+        assert.deepEqual(
+          current
+            .queues()
+            .filter((t) => t.state === "queued")
+            .map((t) => t.jobId)
+            .sort((a, b) => a - b),
+          [ids[0], ids[3]],
+        );
+        assert.equal(
+          current.queues().find((t) => t.jobId === ids[0]).payload.runId,
+          12,
+        );
+        assert.equal(current.job(ids[0]).review, null);
+        assert.equal(current.job(ids[2]).decision.method, "user");
+        assert.equal(current.paused().sorting, true);
+      } finally {
+        current.db.close();
+      }
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("crash recovery, manual pause, quota reset and concurrent lane progress", async () => {
@@ -2083,7 +2186,7 @@ test("crash recovery, manual pause, quota reset and concurrent lane progress", a
         return model({
           verdict: "Strong match",
           reason: "Good fit",
-          evidence: ["Python"],
+          passages: [1],
         });
       },
     },
@@ -2141,7 +2244,7 @@ test("queue settings preserve legacy limits and schedule each lane independently
         return model({
           verdict: "Strong match",
           reason: "Good fit",
-          evidence: ["Python"],
+          passages: [1],
         });
       },
     },

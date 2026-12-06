@@ -480,6 +480,29 @@ export class Store {
         this.db.exec("PRAGMA user_version=21");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 21) {
+      this.atomic(() => {
+        const legacyError =
+          "The subscription returned an invalid result twice. Review this item or retry it from Activity.";
+        const failed = this.rows(
+          `SELECT t.id,t.job_id FROM tasks t JOIN jobs j ON j.id=t.job_id
+           JOIN (SELECT job_id,max(id) AS latest FROM tasks WHERE lane='sorting' GROUP BY job_id) s ON s.latest=t.id
+           WHERE t.state='failed' AND t.message=? AND j.decision IS NULL AND j.review=t.message`,
+          legacyError,
+        );
+        for (const task of failed) {
+          const jobId = Number(task.job_id);
+          if (this.active("sorting", jobId)) continue;
+          this.run(
+            "UPDATE tasks SET state='queued',message='',available_at=? WHERE id=?",
+            now(),
+            Number(task.id),
+          );
+          this.decide(jobId, null);
+        }
+        this.db.exec("PRAGMA user_version=22");
+      });
+    }
     // This connection owns the live feed. SQLite rolls its journal back with the write.
     this.db.exec(`
       CREATE TEMP TABLE live_changes (version INTEGER PRIMARY KEY, job_id INTEGER, task_id INTEGER);
