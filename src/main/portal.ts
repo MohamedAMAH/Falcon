@@ -181,6 +181,7 @@ async function attachment(
   version: string,
   label: string,
   originalCv: boolean,
+  coverLetterAllowed: boolean,
 ) {
   const cvRequested = /resume|résumé|lebenslauf|\bcv\b/i.test(label);
   if (
@@ -188,7 +189,10 @@ async function attachment(
       label,
     )
   ) {
-    if (originalCv) {
+    const letter = coverLetterAllowed
+      ? await fileAt(join(version, "cover-letter.pdf"))
+      : null;
+    if (!letter) {
       return cvRequested &&
         !/cover letter|anschreiben|certificat|zeugnis|complete application|vollständige bewerbung/i.test(
           label,
@@ -199,9 +203,9 @@ async function attachment(
     const path = join(version, "application.pdf");
     if (!(await fileAt(path))) {
       const combined = await PDFDocument.create();
-      for (const file of ["cv.pdf", "cover-letter.pdf"]) {
-        const source = await fileAt(join(version, file));
-        if (!source) return null;
+      const cv = await fileAt(join(version, "cv.pdf"));
+      if (!cv) return null;
+      for (const source of [cv, letter]) {
         const pdf = await PDFDocument.load(await readFile(source));
         for (const page of await combined.copyPages(pdf, pdf.getPageIndices()))
           combined.addPage(page);
@@ -216,6 +220,7 @@ async function attachment(
       label,
     )
   ) {
+    if (!coverLetterAllowed) return null;
     const coverLetter = await fileAt(join(version, "cover-letter.pdf"));
     if (coverLetter || !originalCv) return coverLetter;
   }
@@ -890,6 +895,7 @@ async function fillAndSubmit(
           version,
           upload.label,
           !!item.originalCvId,
+          settings.profile.coverLetter !== false,
         );
         if (file) {
           await browser.upload(tab, upload.ref, file);

@@ -16,6 +16,7 @@ import { canonicalRoute, folderName, type Store } from "./store.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
 import { applyingSkill } from "./skills/applying.js";
 import { applicantAnswer, applicantFacts } from "./application-facts.js";
+import { writeJobCoverLetter } from "./documents.js";
 import {
   inspectHtml,
   publicAddress,
@@ -180,8 +181,15 @@ export function queueApplication(
       "Review the existing application before starting another attempt.",
     );
   if (store.active("applying", jobId)) return;
+  const { profile } = store.settings();
   const originalCvId =
-    typeof selected === "object" ? selected.originalCvId : undefined;
+    profile.cvMode === "original-pdf"
+      ? profile.source
+      : typeof selected === "object"
+        ? selected.originalCvId
+        : undefined;
+  if (profile.cvMode === "original-pdf" && !originalCvId)
+    throw new Error("Upload a PDF CV before applying.");
   if (
     originalCvId &&
     !store
@@ -189,8 +197,17 @@ export function queueApplication(
       .some(({ id, kind }) => id === originalCvId && kind === "cv")
   )
     throw new Error("Choose an original CV in Profile and CV before applying.");
-  const draft = typeof selected === "number" ? store.draft(selected) : null;
-  if (typeof selected === "number" && (!draft || draft.jobId !== jobId))
+  const draft =
+    !originalCvId && typeof selected === "number"
+      ? store.draft(selected)
+      : null;
+  if (profile.cvMode === "latex" && !draft?.approvedAt)
+    throw new Error("Approve a tailored CV for this job before applying.");
+  if (
+    !originalCvId &&
+    typeof selected === "number" &&
+    (!draft || draft.jobId !== jobId)
+  )
     throw new Error("Choose a draft belonging to this job.");
   let revision = originalCvId ? null : store.activeTask("tailoring", jobId);
   store.atomic(() => {
@@ -256,6 +273,8 @@ export async function prepareApplication(
         ? "The requested tailoring did not produce a ready draft. Review the result and choose a version before continuing."
         : "Review a ready draft before continuing.",
     );
+  if (settings.profile.cvMode === "latex" && !draft?.approvedAt)
+    return block("Approve a tailored CV for this job before applying.");
   if (job.decision?.verdict === "Filtered out")
     return block("Review or reverse the job’s exclusion before applying.");
   const live = await recheckPosting(job, transport);
@@ -273,6 +292,7 @@ export async function prepareApplication(
   const selection = { ...app, draftId: draft?.id ?? null };
   const version = join(folder, applicationVersion(selection)!);
   await mkdir(version, { recursive: true });
+  const packetFiles: string[] = [];
   if (originalCv) {
     try {
       await copyFile(
@@ -285,21 +305,40 @@ export async function prepareApplication(
         "Falcon could not find the original CV for this application.",
       );
     }
+    if (settings.profile.coverLetter === true) {
+      const letter = await writeJobCoverLetter(
+        store,
+        settings,
+        { ...job, description: live.description || job.description },
+        runner,
+      );
+      if (letter.pages !== 1)
+        return block(
+          "Falcon could not fit the cover letter on one page. Retry the application.",
+        );
+      await writeFile(join(version, "cover-letter.pdf"), letter.buffer);
+      packetFiles.push("cv.pdf", "cover-letter.pdf");
+    }
   } else if (draft) {
+    const files = draft.files.filter(
+      (file) =>
+        file !== "cover-letter.pdf" || settings.profile.coverLetter !== false,
+    );
     await Promise.all(
-      draft.files.map((file) =>
+      files.map((file) =>
         copyFile(join(draft.folder, file), join(version, file)),
       ),
     );
+    packetFiles.push(...files);
   }
   if (
-    draft &&
+    packetFiles.length > 0 &&
     /combined pdf|single pdf|ein(?:e[rm]?)? pdf|einer datei/i.test(
       job.description,
     )
   ) {
     const combined = await PDFDocument.create();
-    for (const file of draft.files) {
+    for (const file of packetFiles) {
       const pdf = await PDFDocument.load(await readFile(join(version, file)));
       for (const page of await combined.copyPages(pdf, pdf.getPageIndices()))
         combined.addPage(page);
@@ -326,12 +365,28 @@ export async function prepareApplication(
     Object.create(null) as Record<string, string>,
     savedAnswers,
   );
-  const documents = store.documents();
+  const documents = store
+    .documents()
+    .filter(
+      ({ kind }) =>
+        kind !== "cover_letter" || settings.profile.coverLetter !== false,
+    );
   const selectedAttachments = chooseAttachments(
-    originalCv ? attachments.filter(({ kind }) => kind !== "cv") : attachments,
+    attachments.filter(
+      ({ kind }) =>
+        !(kind === "cv" && originalCv) &&
+        !(kind === "cover_letter" && packetFiles.includes("cover-letter.pdf")),
+    ),
     documents,
   );
   const required = selectedAttachments.filter((item) => item.blocked);
+  if (
+    settings.profile.coverLetter === false &&
+    required.some(({ kind }) => kind === "cover_letter")
+  )
+    return block(
+      "This employer requires a cover letter. Finish the application in BrowserOS Neo.",
+    );
   if (required.length)
     return block(
       "Import a matching PDF for the required attachment — " +

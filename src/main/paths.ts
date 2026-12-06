@@ -18,7 +18,8 @@ export function localFiles(
     if (
       draft &&
       file &&
-      (draft.files.includes(file) || file === "editable-cv.html")
+      (draft.files.includes(file) ||
+        file === (draft.editableCv ?? "editable-cv.html"))
     )
       return join(draft.folder, file);
   }

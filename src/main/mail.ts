@@ -3,7 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { gmailActivity } from "../shared/gmail-activity.js";
+import {
+  gmailActivity,
+  gmailApiDisabledMessage,
+} from "../shared/gmail-activity.js";
 import type { Application, Job } from "../shared/types.js";
 import { folderName, now, type Store } from "./store.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
@@ -278,7 +281,7 @@ async function getGmail<T>(
         reasons.includes("SERVICE_DISABLED")
       )
         throw new GmailRequestError(
-          "Enable the Gmail API in the Google Cloud project that owns your OAuth client, then try again.",
+          gmailApiDisabledMessage,
           gmailActivity.apiDisabled,
         );
       if (

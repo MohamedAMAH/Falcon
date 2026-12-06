@@ -1,4 +1,8 @@
-import type { Settings, SourceConfig } from "../shared/types.js";
+import {
+  SETUP_STEP,
+  type Settings,
+  type SourceConfig,
+} from "../shared/types.js";
 
 export const places = [
   "Dortmund",
@@ -63,7 +67,7 @@ export const stellenwerkSource: SourceConfig = {
 };
 
 export const defaultSettings: Settings = {
-  step: 0,
+  step: SETUP_STEP.approach,
   setupStarted: false,
   provider: "codex",
   models: modelIds(modelDefaults.models),

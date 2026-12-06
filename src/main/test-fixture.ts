@@ -116,6 +116,18 @@ export async function loadTestFixture(path: string) {
     const documentsSession = "desktop-documents-fixture";
     const matching = JSON.stringify(schema).includes('"matches"');
     const resume = JSON.stringify(schema).includes('"sections"');
+    if (JSON.stringify(schema).includes('"tex"')) {
+      const source = prompt.match(/<source>\n([\s\S]*?)\n<\/source>/)?.[1];
+      if (!source) throw new Error("Missing LaTeX fixture source.");
+      return {
+        output: JSON.stringify({
+          tex: source.replace("Software Engineer", "Softwareentwickler"),
+        }),
+        id: "desktop-latex-fixture",
+        model: models[provider],
+        usage: { input: 120, cached: null, output: 22 },
+      };
+    }
     if (resume) {
       const translation = prompt.startsWith("Translate");
       if (
@@ -210,19 +222,24 @@ export async function loadTestFixture(path: string) {
         usage: { input: 120, cached: null, output: 22 },
       };
     }
+    const coverLetter = [
+      "Dear hiring team,",
+      "I built a public metrics dashboard in Python and PostgreSQL.",
+      "Alex Example",
+    ];
     const value = matching
       ? { matches: ["annualSalary"] }
       : JSON.stringify(schema).includes("coverLetter")
         ? {
-            profile: "Python and PostgreSQL data engineering experience.",
-            selections: [{ id: "locked", bullets: [], subtitle: "" }],
-            libraryHeadings: [],
-            reserveIds: [],
-            coverLetter: [
-              "Dear hiring team,",
-              "I built a public metrics dashboard in Python and PostgreSQL.",
-              "Alex Example",
-            ],
+            ...(JSON.stringify(schema).includes("selections") && {
+              profile: "Python and PostgreSQL data engineering experience.",
+              selections: [{ id: "locked", bullets: [], subtitle: "" }],
+              libraryHeadings: [],
+              reserveIds: [],
+            }),
+            coverLetter: prompt.includes("Return an empty coverLetter array.")
+              ? []
+              : coverLetter,
           }
         : {
             verdict: "Strong match",

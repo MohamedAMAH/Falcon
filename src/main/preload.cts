@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { DesktopApi } from "../shared/types.js";
+import type { CvProgress, DesktopApi } from "../shared/types.js";
 
 const bridge: DesktopApi = {
   snapshot: () => ipcRenderer.invoke("falcon:snapshot"),
@@ -25,11 +25,11 @@ const bridge: DesktopApi = {
       ipcRenderer.removeListener("falcon:window-state", changed);
     };
   },
-  onCvSelected: (listener) => {
-    const selected = () => listener();
-    ipcRenderer.on("falcon:cv-selected", selected);
+  onCvProgress: (listener) => {
+    const progress = (_event: unknown, stage: CvProgress) => listener(stage);
+    ipcRenderer.on("falcon:cv-progress", progress);
     return () => {
-      ipcRenderer.removeListener("falcon:cv-selected", selected);
+      ipcRenderer.removeListener("falcon:cv-progress", progress);
     };
   },
   dropCv: (file) => {
@@ -38,5 +38,7 @@ const bridge: DesktopApi = {
     return ipcRenderer.invoke("falcon:drop-cv", path);
   },
   preview: (id, file) => ipcRenderer.invoke("falcon:preview", id, file),
+  setupCvPdf: (layoutId, language) =>
+    ipcRenderer.invoke("falcon:setup-cv-pdf", layoutId, language),
 };
 contextBridge.exposeInMainWorld("falcon", bridge);

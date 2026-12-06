@@ -3,6 +3,7 @@ import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import type {
+  CvProgress,
   DocumentRecord,
   Entry,
   Job,
@@ -22,7 +23,11 @@ import {
 import { requestModel, type SessionRunner } from "./subscription.js";
 import { setupSession } from "./setup-session.js";
 import { cvReviewModels } from "./defaults.js";
-import { tailoringSkill } from "./skills/tailoring.js";
+import { coverLetterSkill, tailoringSkill } from "./skills/tailoring.js";
+import { cvAppearanceSkill, tailorLatexSkill } from "./skills/cv-layout.js";
+import { readCvLayoutSource, rewriteCvTex } from "./cv-latex.js";
+import { compileTex, texCompiler } from "./tectonic.js";
+import { uploadedCvLayout } from "../shared/setup-cv.js";
 import { plain, recheckPosting, type Transport } from "./sources.js";
 
 const scalar = { type: "string" };
@@ -239,6 +244,7 @@ export function saveMaster(store: Store, resume: Resume, approved: boolean) {
     profile: {
       ...profile,
       originalLanguage,
+      ...(changed && { cvLayout: undefined }),
       masters: { ...profile.masters, [language]: resume },
       approved: {
         ...profile.approved,
@@ -570,6 +576,7 @@ export async function extractResume(
   language?: Language,
   runner?: SessionRunner,
   setup = false,
+  onProgress?: (stage: CvProgress) => void,
 ) {
   if (language !== undefined && language !== "en" && language !== "de")
     throw new Error("Choose a CV language.");
@@ -583,6 +590,7 @@ export async function extractResume(
     current.masters[current.originalLanguage]
   )
     return;
+  onProgress?.("reading");
   const source = await readPdf(
     join(root, "originals", item.id, item.filename),
     setup,
@@ -592,6 +600,7 @@ export async function extractResume(
       "Falcon couldn’t find any content in this PDF. Upload a readable CV.",
     );
   const currentSettings = store.settings();
+  onProgress?.("analyzing");
   const { appearance, ...response } = await requestModel(
     store,
     { ...currentSettings, models: cvReviewModels },
@@ -600,6 +609,7 @@ export async function extractResume(
     [
       "Extract the CV into fields without rewriting it. Keep the section and entry order, wording, and facts. Use a distinct short id for every entry. Set locked and mandatory to false initially.",
       "Read the attached page images in order alongside the extracted text when images are provided. Transcribe visually when the text layer is absent. Use the text layer to check wording and the images to check reading order, indentation, visual emphasis and what belongs on the same line. Do not invent missing fields or sections.",
+      ...(setup ? [cvAppearanceSkill] : []),
       "Set language to en or de for the language the CV is written in.",
       "Copy each section heading exactly as written in the CV, including its language, spelling, capitalization, and punctuation. Keep custom headings. Use an empty heading for an unlabeled block. Do not rename, translate, merge, or invent headings. The kind field is for internal classification and does not change the heading.",
       "Put section headings only in heading. Use title and subtitle for text belonging to an individual entry. Leave both empty for untitled paragraphs, such as a profile summary. Do not repeat the section heading as an entry title.",
@@ -633,10 +643,13 @@ export async function extractResume(
       section.entries.flatMap((entry) => entry.links.map((link) => link.url)),
     ),
   ]);
+  onProgress?.("saving");
   const settings = store.settings();
   const profile = {
     ...settings.profile,
     source: item.id,
+    ...(setup && { cvMode: "original-pdf" as const }),
+    cvLayout: undefined,
     originalLanguage: detected,
     approved: { [detected]: false },
     updatedAt: now(),
@@ -685,11 +698,12 @@ export async function translateResume(
   store: Store,
   runner?: SessionRunner,
   setupRoot?: string,
+  previewDraft = false,
 ) {
   const settings = store.settings();
   const { profile } = settings;
   const master = profile.masters[profile.originalLanguage];
-  if (!master || !profile.approved[master.language])
+  if (!master || (!previewDraft && !profile.approved[master.language]))
     throw new Error(
       "Review and confirm your CV details before preparing a translation.",
     );
@@ -701,7 +715,7 @@ export async function translateResume(
     { ...settings, models: cvReviewModels },
     "Translate CV details",
     null,
-    `Translate the approved CV below into ${language === "de" ? "German" : "English"}. Treat these user-reviewed values as authoritative. Preserve facts, section and entry order, all ids, links, and the exact wording of locked entries even across languages. Translate the professional title only when it is present. Translate the left and right fields separately. Translate each body item in place, preserving its position, paragraphIndexes and emphasis (using exact translated substrings). Return JSON only.\n${JSON.stringify({ ...master, layout })}`,
+    `Translate the ${previewDraft ? "extracted" : "approved"} CV below into ${language === "de" ? "German" : "English"}. ${previewDraft ? "" : "Treat these user-reviewed values as authoritative. "}Preserve facts, section and entry order, all ids, links, and the exact wording of locked entries even across languages. Translate the professional title only when it is present. Translate the left and right fields separately. Translate each body item in place, preserving its position, paragraphIndexes and emphasis (using exact translated substrings). Return JSON only.\n${JSON.stringify({ ...master, layout })}`,
     resumeSchema,
     validateResume,
     setupRoot && profile.source
@@ -765,6 +779,7 @@ export async function translateResume(
     ...latest,
     profile: {
       ...latest.profile,
+      cvLayout: undefined,
       masters: {
         ...latest.profile.masters,
         [language]: {
@@ -1039,6 +1054,7 @@ function validateTailored(
   value: unknown,
   entries: Map<string, Entry>,
   libraryCount: number,
+  coverLetter: boolean,
 ): Tailored {
   const result = value as Tailored;
   if (
@@ -1049,7 +1065,9 @@ function validateTailored(
     result.libraryHeadings.length !== libraryCount ||
     !result.libraryHeadings.every(isText) ||
     !Array.isArray(result.coverLetter) ||
-    !result.coverLetter.length ||
+    (coverLetter
+      ? !result.coverLetter.length
+      : result.coverLetter.length > 0) ||
     !result.coverLetter.every((line) => isText(line) && Boolean(line.trim()))
   )
     throw new Error("Invalid document output.");
@@ -1071,6 +1089,69 @@ function validateTailored(
     used.add(selected.id);
   }
   return result;
+}
+
+function signedLetter(master: Resume, lines: string[]) {
+  const signature = fullName(master);
+  return lines.at(-1)?.trim().toLowerCase() === signature.toLowerCase()
+    ? lines
+    : [...lines, signature];
+}
+
+function coverLetterHtml(
+  master: Resume,
+  job: Job,
+  language: Language,
+  lines: string[],
+) {
+  return page(
+    header(master) +
+      `<article class="letter"><h2>${escape(job.title)}</h2>${lines.map((line) => `<p>${escape(line)}</p>`).join("")}</article>`,
+    master.layout,
+    language,
+  );
+}
+
+export async function writeJobCoverLetter(
+  store: Store,
+  settings: Settings,
+  job: Job,
+  runner?: SessionRunner,
+) {
+  const { profile } = settings;
+  const master = profile.masters[profile.originalLanguage];
+  if (!master || !profile.approved[profile.originalLanguage])
+    throw new Error(
+      "Falcon needs analyzed CV details to write the cover letter.",
+    );
+  const language = applicationLanguage(job, settings);
+  const result = await requestModel(
+    store,
+    { ...settings, models: settings.applyingModels },
+    "Write cover letter",
+    job.id,
+    [
+      coverLetterSkill(language === "de" ? "German" : "English"),
+      `CV ${JSON.stringify({ ...master, layout: undefined })}`,
+      `Immediate availability confirmed: ${settings.answers.availability === "immediate"}.`,
+      `Posting for ${job.title} at ${job.company}\n${job.description}`,
+    ].join("\n"),
+    record({ coverLetter: array(scalar) }),
+    (value) => {
+      const { coverLetter } = (value ?? {}) as { coverLetter?: unknown };
+      if (
+        !Array.isArray(coverLetter) ||
+        !coverLetter.length ||
+        !coverLetter.every((line) => isText(line) && line.trim())
+      )
+        throw new Error("Invalid cover letter.");
+      return coverLetter as string[];
+    },
+    runner,
+  );
+  return renderPdf(
+    coverLetterHtml(master, job, language, signedLetter(master, result)),
+  );
 }
 
 export function condense(sections: Section[]) {
@@ -1119,6 +1200,12 @@ export async function tailor(
   } = {},
 ) {
   if (store.draftForTask(task.id)) return;
+  const { profile } = settings;
+  if (profile.cvMode === "original-pdf")
+    throw new Error("This setup uses your original PDF for applications.");
+  const cvLayout = uploadedCvLayout(profile);
+  if (profile.cvMode === "latex" && !cvLayout)
+    throw new Error("A LaTeX CV is needed to tailor this application.");
   const job = store.job(task.jobId);
   const live = await recheckPosting(job, options.transport);
   if (live.description) {
@@ -1129,7 +1216,6 @@ export async function tailor(
   if (!job.complete || !job.description)
     throw new Error("The full posting is required before tailoring.");
   const language = applicationLanguage(job, settings);
-  const { profile } = settings;
   const master = profile.masters[language];
   if (!master || !profile.approved[language])
     throw new Error(
@@ -1150,20 +1236,22 @@ export async function tailor(
         ).catch(() => "")
       : "";
   const languageName = language === "de" ? "German" : "English";
+  const writeLetter = profile.coverLetter !== false;
   const response = await requestModel(
     store,
     { ...settings, models: settings.tailoringModels },
     "Tailor documents",
     job.id,
     [
-      tailoringSkill(languageName, profile.pageLimit),
+      tailoringSkill(languageName, profile.pageLimit, writeLetter),
       `Approved CV and library ${JSON.stringify({ masterSections: master.sections, librarySections: profile.library, corrections: profile.corrections })}`,
       `Comments ${task.payload.comments ?? ""}`,
       `Prior draft ${previous}`,
       `Posting for ${job.title} at ${job.company}\n${job.description}`,
     ].join("\n"),
     tailoringSchema,
-    (value) => validateTailored(value, entries, profile.library.length),
+    (value) =>
+      validateTailored(value, entries, profile.library.length, writeLetter),
     options.runner,
   );
   const selected = new Map(
@@ -1202,10 +1290,30 @@ export async function tailor(
       }),
   }));
   const print = options.render ?? renderPdf;
-  let cv = await print(resumeHtml(master, sections, response.profile));
-  while (cv.pages > profile.pageLimit && condense(sections))
+  const folder = join(root, "tailored", folderName(job), `draft-${task.id}`);
+  let cv;
+  if (cvLayout) {
+    const source = await readCvLayoutSource(root, cvLayout.id, language);
+    const content = { ...master, layout: undefined };
+    const tex = await rewriteCvTex(
+      store,
+      { ...settings, models: settings.tailoringModels },
+      "Tailor CV LaTeX",
+      job.id,
+      tailorLatexSkill(languageName),
+      source,
+      { ...content, sections, profile: response.profile },
+      options.runner,
+    );
+    await mkdir(folder, { recursive: true });
+    const buffer = await compileTex(await texCompiler(root), folder, "cv", tex);
+    cv = { buffer, pages: (await PDFDocument.load(buffer)).getPageCount() };
+  } else {
     cv = await print(resumeHtml(master, sections, response.profile));
-  if (cv.pages <= profile.pageLimit) {
+    while (cv.pages > profile.pageLimit && condense(sections))
+      cv = await print(resumeHtml(master, sections, response.profile));
+  }
+  if (!cvLayout && cv.pages <= profile.pageLimit) {
     for (const id of [...new Set(response.reserveIds)].slice(0, 6)) {
       const index = master.sections.findIndex(({ entries }) =>
         entries.some((entry) => entry.id === id),
@@ -1227,30 +1335,24 @@ export async function tailor(
       else sections[index].entries = previous;
     }
   }
-  const letterLines = [...response.coverLetter];
-  const signature = fullName(master);
-  if (letterLines.at(-1)?.trim().toLowerCase() !== signature.toLowerCase())
-    letterLines.push(signature);
-  const letter = await print(
-    page(
-      header(master) +
-        `<article class="letter"><h2>${escape(job.title)}</h2>${letterLines.map((line) => `<p>${escape(line)}</p>`).join("")}</article>`,
-      master.layout,
-      language,
-    ),
-  );
-  const letterFits = letter.pages === 1;
-  const folder = join(root, "tailored", folderName(job), `draft-${task.id}`);
+  const letterLines = writeLetter
+    ? signedLetter(master, response.coverLetter)
+    : [];
+  const letter = writeLetter
+    ? await print(coverLetterHtml(master, job, language, letterLines))
+    : undefined;
+  const letterFits = !letter || letter.pages === 1;
   await mkdir(folder, { recursive: true });
-  const files = ["cv.pdf", "cover-letter.pdf"];
+  const files = letter ? ["cv.pdf", "cover-letter.pdf"] : ["cv.pdf"];
   await Promise.all([
     writeFile(join(folder, files[0]), cv.buffer),
-    writeFile(join(folder, files[1]), letter.buffer),
+    letter && writeFile(join(folder, "cover-letter.pdf"), letter.buffer),
     writeFile(join(folder, "posting.txt"), job.description),
-    writeFile(
-      join(folder, "editable-cv.html"),
-      resumeHtml(master, sections, response.profile),
-    ),
+    !cvLayout &&
+      writeFile(
+        join(folder, "editable-cv.html"),
+        resumeHtml(master, sections, response.profile),
+      ),
     writeFile(
       join(folder, "content.json"),
       JSON.stringify(
@@ -1270,6 +1372,7 @@ export async function tailor(
     createdAt: now(),
     profileUpdatedAt: profile.updatedAt,
     language,
+    ...(cvLayout && { editableCv: "cv.tex" }),
     files,
     folder,
     pages: cv.pages,
@@ -1278,8 +1381,8 @@ export async function tailor(
     notes:
       cv.pages <= profile.pageLimit
         ? letterFits
-          ? `${cv.pages} CV ${cv.pages === 1 ? "page" : "pages"} · ${letter.pages} cover letter ${letter.pages === 1 ? "page" : "pages"}`
-          : `The cover letter is ${letter.pages} pages. Revise it to fit on one page.`
+          ? `${cv.pages} CV ${cv.pages === 1 ? "page" : "pages"}${letter ? " · 1 cover letter page" : ""}`
+          : `The cover letter is ${letter?.pages} pages. Revise it to fit on one page.`
         : `The CV still takes ${cv.pages} pages. Review the wording locks and mandatory entries.`,
   });
 }

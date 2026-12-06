@@ -2,7 +2,17 @@ import type { DocumentKind } from "./documents.js";
 import type { Opportunity } from "./opportunities.js";
 export type { Opportunity } from "./opportunities.js";
 
-export const ONBOARDING_COMPLETE = 7;
+export const SETUP_STEP = {
+  approach: 0,
+  ai: 1,
+  documents: 2,
+  answers: 3,
+  search: 4,
+  sources: 5,
+  browser: 6,
+  inbox: 7,
+} as const;
+export const ONBOARDING_COMPLETE = SETUP_STEP.inbox + 1;
 export const MAX_CONCURRENT_JOBS = 8;
 export const modelKeys = [
   "models",
@@ -104,6 +114,9 @@ export interface Profile {
   masters: Partial<Record<Language, Resume>>;
   /** The imported CV the details were read from. */
   source?: string;
+  cvMode?: "original-pdf" | "latex";
+  coverLetter?: boolean;
+  cvLayout?: CvLayout;
   approved: Partial<Record<Language, boolean>>;
   originalLanguage: Language;
   updatedAt: string;
@@ -112,6 +125,13 @@ export interface Profile {
   examples: string[];
   pageLimit: number;
   preferredLanguage: Language | "posting";
+}
+
+export interface CvLayout {
+  id: string;
+  source: string;
+  uploadedSource?: string;
+  pages: Record<Language, number>;
 }
 
 export interface Answers {
@@ -150,8 +170,16 @@ export interface Settings {
   answers: Answers;
 }
 
+export type ApplyingMode = "as-is" | "tailored";
+
 export interface SetupDrafts {
-  provider?: Pick<Settings, "provider" | (typeof modelKeys)[number]>;
+  provider?: Pick<Settings, "provider" | (typeof modelKeys)[number]> &
+    Partial<
+      Pick<
+        Settings,
+        "concurrency" | "tailoringConcurrency" | "applyingConcurrency"
+      >
+    >;
   cv?: {
     selectedId?: string | null;
     review?: "original" | "translation";
@@ -163,6 +191,10 @@ export interface SetupDrafts {
     extras: { question: string; answer: string }[];
   };
   search?: { preferences: Preferences; pendingPlace?: string };
+  applying?: {
+    mode?: ApplyingMode;
+    coverLetter?: boolean;
+  };
   sources?: SourceConfig[];
   gmailClientId?: string;
   ready?: boolean;
@@ -215,6 +247,7 @@ export type JobText = Pick<Job, "description" | "sourceText">;
 export type JobSummary = Omit<Job, keyof JobText> & { textVersion: number };
 
 export interface Draft {
+  editableCv?: "cv.tex";
   id: number;
   jobId: number;
   createdAt: string;
@@ -346,6 +379,7 @@ export interface SearchRun {
 }
 
 export interface DocumentRecord {
+  cvInput?: "latex" | "translation";
   id: string;
   filename: string;
   kind: DocumentKind;
@@ -442,6 +476,8 @@ export type Command =
   | { type: "extract"; id?: string; language?: Language }
   | { type: "refresh-cv-format" }
   | { type: "translate" }
+  | { type: "upload-cv-latex" }
+  | { type: "accept-cv-layout"; layoutId: string }
   | { type: "save-master"; resume: Resume; approved: boolean }
   | { type: "tailor"; id: number; comments: string }
   | { type: "approve-draft"; id: number }
@@ -487,10 +523,24 @@ export type Command =
       secret: string;
     }
   | { type: "gmail-reconnect"; id: string }
-  | { type: "open-gmail-personal-setup" }
+  | {
+      type: "open-gmail-setup";
+      page: "personal" | "project" | "api" | "branding" | "audience" | "clients";
+      clientId?: string;
+    }
   | { type: "disconnect"; id: string }
   | { type: "reminder"; id: number; action: "dismiss" | "snooze" | "resolve" }
   | { type: "retry"; id: number };
+
+export type CvProgress =
+  | "importing"
+  | "reading"
+  | "analyzing"
+  | "saving"
+  | "preparing-compiler"
+  | "compiling"
+  | "translating"
+  | "rendering-previews";
 
 export interface DesktopApi {
   snapshot(): Promise<Snapshot>;
@@ -506,7 +556,8 @@ export interface DesktopApi {
     action: "minimize" | "maximize" | "close" | "state",
   ): Promise<boolean>;
   onWindowState(listener: (maximized: boolean) => void): () => void;
-  onCvSelected(listener: () => void): () => void;
+  onCvProgress(listener: (stage: CvProgress) => void): () => void;
   dropCv(file: File): Promise<void>;
   preview(id: number, file: string): Promise<Uint8Array>;
+  setupCvPdf(layoutId: string, language: Language): Promise<Uint8Array>;
 }

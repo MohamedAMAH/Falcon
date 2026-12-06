@@ -12,14 +12,23 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   ApifyUsage,
   Command,
   Connection,
+  CvProgress,
   Detection,
   Provider,
   Settings,
@@ -30,6 +39,7 @@ import {
   MAX_CONCURRENT_JOBS,
   modelKeys,
   ONBOARDING_COMPLETE,
+  SETUP_STEP,
   PROVIDER_INSTALL_URLS,
 } from "../shared/types.js";
 import { appInfo } from "./app-info.js";
@@ -49,9 +59,16 @@ import {
   tailor,
   translateResume,
 } from "./documents.js";
+import { buildCvLayout, readCvLayoutPdf, validateCvTex } from "./cv-latex.js";
+import { compileTex, texCompiler } from "./tectonic.js";
 import { chooseDocuments } from "./document-dialog.js";
 import { AttachmentDrafts } from "./attachment-drafts.js";
-import { cvSetupIssue } from "../shared/setup-cv.js";
+import {
+  cvSetupIssue,
+  setupApplying,
+  setupCvDocuments,
+  uploadedCvLayout,
+} from "../shared/setup-cv.js";
 import {
   addBusinessDays,
   dateInBerlin,
@@ -389,13 +406,39 @@ function settingsPatch(patch: Partial<Settings>) {
   ) {
     throw new Error("Check the settings values before saving.");
   }
-  if (current.step === 2 && updated.step > 2) {
+  if (
+    current.step === SETUP_STEP.documents &&
+    updated.step > SETUP_STEP.documents
+  ) {
+    const drafts = store.setupDrafts();
+    const { mode, coverLetter } = setupApplying(
+      current.profile,
+      drafts.applying,
+    );
     const issue = cvSetupIssue(
       store.documents(),
       current.profile,
-      store.setupDrafts().cv,
+      drafts.cv,
+      mode,
     );
     if (issue) throw new Error(issue);
+    updated.profile = {
+      ...updated.profile,
+      cvMode: mode === "tailored" ? "latex" : "original-pdf",
+      coverLetter,
+      ...(mode === "as-is" && {
+        cvLayout: undefined,
+        approved: { [current.profile.originalLanguage]: true },
+      }),
+    };
+  }
+  if (
+    current.step === SETUP_STEP.approach &&
+    updated.step > SETUP_STEP.approach
+  ) {
+    const applying = store.setupDrafts().applying;
+    if (!applying?.mode || applying.coverLetter === undefined)
+      throw new Error("Choose how Falcon applies before continuing.");
   }
   if (patch.profile) {
     const master = (settings: Settings) => ({
@@ -418,6 +461,101 @@ function settingsPatch(patch: Partial<Settings>) {
   }
 }
 
+let cvLayoutBusy = false;
+
+function reportCvProgress(stage: CvProgress) {
+  if (window && !window.isDestroyed())
+    window.webContents.send("falcon:cv-progress", stage);
+}
+
+function setupCvMode() {
+  return setupApplying(store.settings().profile, store.setupDrafts().applying)
+    .mode;
+}
+
+async function uploadSetupCvLatex(owner: BrowserWindow) {
+  if (store.settings().step !== SETUP_STEP.documents)
+    throw new Error("Open Documents during setup to prepare a CV preview.");
+  if (setupCvMode() !== "tailored")
+    throw new Error("Upload a PDF for the applying approach you chose.");
+  if (cvLayoutBusy) return false;
+  cvLayoutBusy = true;
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog(owner, {
+      title: "Choose LaTeX source",
+      properties: ["openFile"],
+      filters: [{ name: "LaTeX source", extensions: ["tex"] }],
+    });
+    if (canceled || !filePaths[0]) return false;
+    reportCvProgress("preparing-compiler");
+    const path = filePaths[0];
+    if (
+      extname(path).toLowerCase() !== ".tex" ||
+      (await stat(path)).size > 200_000
+    )
+      throw new Error(
+        "Choose a self-contained .tex document of 200 KB or less.",
+      );
+    const filename = basename(path);
+    const source = await readFile(path, "utf8");
+    validateCvTex(source);
+    const stage = await mkdtemp(join(root, "cv-upload-"));
+    const previous = store.settings().profile;
+    let imported: string | undefined;
+    try {
+      const compiler = await texCompiler(root);
+      reportCvProgress("compiling");
+      const pdf = await compileTex(compiler, stage, "source", source);
+      const namedPdf = join(
+        stage,
+        basename(filename, extname(filename)) + ".pdf",
+      );
+      await writeFile(namedPdf, pdf);
+      const [document] = await importDocuments(store, root, [namedPdf], "cv");
+      imported = document.id;
+      store.updateDocument({ ...document, cvInput: "latex" });
+      await extractResume(
+        store,
+        root,
+        document.id,
+        undefined,
+        fixture?.runner,
+        true,
+        reportCvProgress,
+      );
+      reportCvProgress("translating");
+      await translateResume(store, fixture?.runner, root, true);
+      await buildCvLayout(
+        store,
+        root,
+        { filename, source, pdf },
+        fixture?.runner,
+        () => reportCvProgress("rendering-previews"),
+      );
+      store.saveSetupDraft({ cv: { selectedId: document.id } });
+      return true;
+    } catch (error) {
+      if (imported) {
+        const settings = store.settings();
+        store.atomic(() => {
+          if (settings.profile.source === imported)
+            store.set("settings", { ...settings, profile: previous });
+          store.removeDocument(imported!);
+        });
+        const original = join(root, "originals", imported);
+        if (dirname(resolve(original)) === resolve(root, "originals"))
+          await rm(original, { recursive: true, force: true });
+      }
+      throw error;
+    } finally {
+      if (dirname(resolve(stage)) === resolve(root))
+        await rm(stage, { recursive: true, force: true });
+    }
+  } finally {
+    cvLayoutBusy = false;
+  }
+}
+
 async function run(command: Command) {
   if (!window) return;
   switch (command.type) {
@@ -430,6 +568,16 @@ async function run(command: Command) {
       if (step >= ONBOARDING_COMPLETE) return false;
       if (command.patch.ready && step !== ONBOARDING_COMPLETE - 1)
         throw new Error("Finish the remaining setup steps first.");
+      const applying = command.patch.applying;
+      if (
+        applying &&
+        ((applying.mode !== undefined &&
+          applying.mode !== "as-is" &&
+          applying.mode !== "tailored") ||
+          (applying.coverLetter !== undefined &&
+            typeof applying.coverLetter !== "boolean"))
+      )
+        throw new Error("Choose a supported applying approach.");
       store.saveSetupDraft(command.patch);
       return;
     }
@@ -548,22 +696,25 @@ async function run(command: Command) {
       return;
     }
     case "import": {
-      const setupCv = command.kind === "cv" && store.settings().step === 2;
+      const setupCv =
+        command.kind === "cv" && store.settings().step === SETUP_STEP.documents;
+      if (setupCv && setupCvMode() !== "as-is")
+        throw new Error(
+          "Upload a LaTeX CV for the applying approach you chose.",
+        );
       const imported = await chooseDocuments(
         window,
         store,
         root,
         command.kind,
-        setupCv
-          ? () => window?.webContents.send("falcon:cv-selected")
-          : undefined,
+        setupCv ? () => reportCvProgress("importing") : undefined,
       );
       if (imported && setupCv)
         store.saveSetupDraft({ cv: { selectedId: null } });
       return imported;
     }
     case "stage-attachment":
-      if (store.settings().step !== 2)
+      if (store.settings().step !== SETUP_STEP.documents)
         throw new Error(
           "Choose additional documents during the Documents step.",
         );
@@ -571,38 +722,77 @@ async function run(command: Command) {
     case "open-staged-attachment":
       return attachmentDrafts.open(command.id);
     case "edit-attachments":
-      if (store.settings().step !== 2)
+      if (store.settings().step !== SETUP_STEP.documents)
         throw new Error("Edit additional documents during the Documents step.");
       return attachmentDrafts.edit(command.changes);
     case "finish-documents":
       await attachmentDrafts.save(root, command.changes, () => {
-        if (store.settings().step !== 2)
+        const settings = store.settings();
+        if (settings.step !== SETUP_STEP.documents || cvLayoutBusy)
           throw new Error("Return to the Documents step before saving.");
-        settingsPatch({ step: 3 });
+        settingsPatch({ step: SETUP_STEP.answers });
       });
       engine.tick();
       return;
-    case "extract":
+    case "extract": {
+      const settings = store.settings();
+      const setup = settings.step === SETUP_STEP.documents;
+      if (setup && setupCvMode() !== "as-is")
+        throw new Error(
+          "Upload a LaTeX CV for the applying approach you chose.",
+        );
+      const id = setup
+        ? setupCvDocuments(store.documents(), settings.profile, "as-is").find(
+            (document) => !command.id || document.id === command.id,
+          )?.id
+        : command.id;
+      if (setup && !id)
+        throw new Error("Upload your PDF CV before analyzing it.");
       return extractResume(
         store,
         root,
-        command.id,
+        id,
         command.language,
         fixture?.runner,
-        store.settings().step === 2,
+        setup,
+        setup ? reportCvProgress : undefined,
       );
+    }
     case "translate":
+      if (store.settings().profile.cvMode === "original-pdf")
+        throw new Error("CV translation is available with tailoring.");
       return translateResume(
         store,
         fixture?.runner,
-        store.settings().step === 2 ? root : undefined,
+        store.settings().step === SETUP_STEP.documents ? root : undefined,
       );
+    case "upload-cv-latex":
+      return uploadSetupCvLatex(window);
+    case "accept-cv-layout":
+      return store.atomic(() => {
+        const settings = store.settings();
+        const { profile } = settings;
+        const cv = store.setupDrafts().cv;
+        const approved = { ...profile, approved: { en: true, de: true } };
+        if (settings.step !== SETUP_STEP.documents || cvLayoutBusy)
+          throw new Error("Wait until your CV previews are ready.");
+        if (setupCvMode() !== "tailored")
+          throw new Error("Your applying approach uses an original PDF.");
+        const issue = cvSetupIssue(store.documents(), approved, cv, "tailored");
+        if (issue) throw new Error(issue);
+        if (uploadedCvLayout(profile)?.id !== command.layoutId)
+          throw new Error("Review the latest CV previews before approving.");
+        store.set("settings", { ...settings, profile: approved });
+        store.saveSetupDraft({ cv: { selectedId: profile.source } });
+      });
     case "refresh-cv-format":
       return refreshCvFormat(store, root);
     case "save-master":
       return saveMaster(store, command.resume, command.approved);
     case "tailor": {
       store.job(command.id);
+      if (store.settings().profile.cvMode === "original-pdf")
+        throw new Error("This setup uses your original PDF for applications.");
       if (
         !store.enqueue("tailoring", command.id, { comments: command.comments })
       )
@@ -628,7 +818,9 @@ async function run(command: Command) {
     case "apply-original": {
       const { source } = store.settings().profile;
       if (!source)
-        throw new Error("Choose an original CV in Profile and CV before applying.");
+        throw new Error(
+          "Choose an original CV in Profile and CV before applying.",
+        );
       queueApplication(store, command.id, { originalCvId: source }, !fixture);
       engine.tick();
       return;
@@ -851,10 +1043,27 @@ async function run(command: Command) {
       );
       return;
     }
-    case "open-gmail-personal-setup":
-      return shell.openExternal(
-        "https://console.cloud.google.com/auth/overview/personal?clientType=desktop",
-      );
+    case "open-gmail-setup": {
+      const routes = {
+        // Personal mode onboarding: a Desktop client for the user's own
+        // account, with the Workspace APIs (Gmail) turned on.
+        personal: "/auth/overview/personal?apis=ws&clientType=desktop",
+        project: "/projectcreate",
+        api: "/apis/library/gmail.googleapis.com",
+        branding: "/auth/branding",
+        audience: "/auth/audience",
+        clients: "/auth/clients",
+      } as const;
+      if (!Object.hasOwn(routes, command.page)) return false;
+      const url = new URL(routes[command.page], "https://console.cloud.google.com");
+      if (command.page === "api" && typeof command.clientId === "string") {
+        const projectNumber = /^(\d+)-[a-z0-9_-]+\.apps\.googleusercontent\.com$/i.exec(
+          command.clientId.trim(),
+        )?.[1];
+        if (projectNumber) url.searchParams.set("project", projectNumber);
+      }
+      return shell.openExternal(url.href);
+    }
     case "gmail-connect":
     case "gmail-reconnect": {
       if (testRoot || !encryptionAvailable())
@@ -1056,11 +1265,29 @@ async function initialize() {
   });
   ipcMain.handle("falcon:drop-cv", async (event, path: string) => {
     requireMainFrame(event);
-    if (!path || store.settings().step !== 2)
+    if (!path || store.settings().step !== SETUP_STEP.documents)
       throw new Error("Drop the CV in Documents during setup.");
+    if (setupCvMode() !== "as-is")
+      throw new Error("Upload a LaTeX CV for the applying approach you chose.");
     await importDocuments(store, root, [path], "cv");
     store.saveSetupDraft({ cv: { selectedId: null } });
   });
+  ipcMain.handle(
+    "falcon:setup-cv-pdf",
+    async (event, id: string, language: string) => {
+      requireMainFrame(event);
+      const { profile } = store.settings();
+      const layout = profile.cvLayout;
+      if (
+        (language !== "en" && language !== "de") ||
+        !layout ||
+        layout.id !== id ||
+        layout.source !== profile.source
+      )
+        throw new Error("Choose a current CV preview.");
+      return new Uint8Array(await readCvLayoutPdf(root, layout.id, language));
+    },
+  );
   ipcMain.handle("falcon:preview", async (event, id: number, file: string) => {
     requireMainFrame(event);
     if (!file.endsWith(".pdf")) throw new Error("Choose a PDF to preview.");

@@ -18,6 +18,7 @@ import type {
   SetupDrafts,
   SourceResult,
 } from "../shared/types.js";
+import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types.js";
 import { defaultSettings, stellenwerkSource, xingSource } from "./defaults.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
 import { preferredOpportunityTypes } from "../shared/opportunities.js";
@@ -407,6 +408,50 @@ export class Store {
         if (sources && !hasStellenwerk(sources))
           this.saveSetupDraft({ sources: addStellenwerk(sources) });
         this.db.exec("PRAGMA user_version=18");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 18) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          const applying = this.setupDrafts().applying as
+            | (NonNullable<SetupDrafts["applying"]> & { confirmed?: boolean })
+            | undefined;
+          const wasOnAi =
+            settings.setupStarted &&
+            applying?.mode &&
+            typeof applying.coverLetter === "boolean" &&
+            applying.confirmed !== false;
+          const step =
+            settings.step > 0
+              ? settings.step + 1
+              : wasOnAi
+                ? SETUP_STEP.ai
+                : SETUP_STEP.approach;
+          this.set("settings", { ...settings, step });
+        }
+        this.db.exec("PRAGMA user_version=19");
+      });
+    }
+    if (this.row("PRAGMA user_version")?.user_version === 19) {
+      this.atomic(() => {
+        const settings = this.get<Settings | null>("settings", null);
+        const migratedSteps = [
+          SETUP_STEP.approach,
+          SETUP_STEP.ai,
+          SETUP_STEP.documents,
+          SETUP_STEP.documents,
+          SETUP_STEP.answers,
+          SETUP_STEP.search,
+          SETUP_STEP.sources,
+          SETUP_STEP.inbox,
+          ONBOARDING_COMPLETE,
+        ];
+        if (settings) {
+          const step = migratedSteps[settings.step] ?? settings.step;
+          this.set("settings", { ...settings, step });
+        }
+        this.db.exec("PRAGMA user_version=20");
       });
     }
   }
