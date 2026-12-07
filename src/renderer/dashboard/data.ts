@@ -58,6 +58,7 @@ export interface Source {
 
 export interface ActivityItem {
   at: string;
+  timestamp: string;
   day: string;
   lane: "Search" | "Sorting" | "Tailoring" | "Applying" | "Inbox" | "General";
   text: string;

@@ -145,6 +145,7 @@ export function ProfileScreen() {
   const [selectedLanguage, setLanguage] = useState<Language | null>(null);
   const language = tailoring ? (selectedLanguage ?? original) : original;
   const resume = profile.masters[language];
+  const canPreview = primary && (language === original || resume);
   const [working, setWorking] = useState<
     "pick" | "read" | "confirm" | "translate" | null
   >(null);
@@ -296,13 +297,7 @@ export function ProfileScreen() {
 
         <Panel
           title="CV details"
-          note={
-            resume
-              ? tailoring
-                ? "Details Falcon uses for tailoring"
-                : "Details Falcon uses for matching and applications"
-              : undefined
-          }
+          note={canPreview ? "Scroll to view the full CV as a PDF." : undefined}
           className="pv-cv-panel"
           action={
             tailoring ? (
@@ -327,9 +322,12 @@ export function ProfileScreen() {
             ) : undefined
           }
         >
-          {/* The CV preview is read-only. The shared editor remains available during setup. */}
-          {resume ? (
-            <CvPreview key={language} resume={resume} />
+          {canPreview ? (
+            <CvPreview
+              key={`${primary.id}/${language}/${profile.cvLayout?.id ?? profile.updatedAt}`}
+              id={primary.id}
+              language={language}
+            />
           ) : working === "translate" ? (
             <p className="sp-legend" role="status">
               <RefreshCw size={13} className="sp-spin" /> Translating your CV
@@ -337,8 +335,8 @@ export function ProfileScreen() {
             </p>
           ) : (
             <p className="sp-legend">
-              {!primary && !profile.masters[original]
-                ? "Upload a CV to see its details here."
+              {!primary
+                ? "Upload a CV to see the PDF here."
                 : profile.approved[original]
                   ? "No " + languageName[language] + " translation yet."
                   : "Confirm your " +

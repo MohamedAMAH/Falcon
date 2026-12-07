@@ -55,6 +55,8 @@ import {
   extractResume,
   importDocuments,
   refreshCvFormat,
+  renderPdf,
+  resumeHtml,
   saveMaster,
   tailor,
   translateResume,
@@ -63,6 +65,7 @@ import { buildCvLayout, readCvLayoutPdf, validateCvTex } from "./cv-latex.js";
 import { compileTex, texCompiler } from "./tectonic.js";
 import { chooseDocuments } from "./document-dialog.js";
 import { AttachmentDrafts } from "./attachment-drafts.js";
+import { pruneEmptyApplicationFolders } from "./application-folders.js";
 import {
   cvSetupIssue,
   setupApplying,
@@ -123,6 +126,8 @@ let maintenanceRunning = false;
 let nextMail = 0;
 let nextQuota = 0;
 let nextApifyUsage = 0;
+let nextApplicationFolderCleanup = 0;
+let applicationFolderOperations = 0;
 
 function present() {
   if (!window) return;
@@ -272,6 +277,16 @@ async function maintain() {
   maintenanceRunning = true;
   try {
     updateTray();
+    if (Date.now() >= nextApplicationFolderCleanup) {
+      nextApplicationFolderCleanup = Date.now() + 60 * 60_000;
+      await pruneEmptyApplicationFolders(
+        root,
+        store,
+        () => applicationFolderOperations > 0,
+      ).catch(() =>
+        store.event("Falcon could not check for empty application folders.", true),
+      );
+    }
     const today = dateInBerlin();
     const reminders = dueReminders(store.applications(), today).filter(
       (item) => item.remindedOn !== today,
@@ -1279,9 +1294,16 @@ async function initialize() {
     const { description, sourceText } = store.job(id);
     return { description, sourceText };
   });
-  ipcMain.handle("falcon:run", (event, command: Command) => {
+  ipcMain.handle("falcon:run", async (event, command: Command) => {
     requireMainFrame(event);
-    return run(command);
+    if (command.type !== "folder" && command.type !== "record-application")
+      return run(command);
+    applicationFolderOperations++;
+    try {
+      return await run(command);
+    } finally {
+      applicationFolderOperations--;
+    }
   });
   ipcMain.handle("falcon:setup-secret", (event, kind: SetupSecretKind) => {
     requireMainFrame(event);
@@ -1323,6 +1345,36 @@ async function initialize() {
       )
         throw new Error("Choose a current CV preview.");
       return new Uint8Array(await readCvLayoutPdf(root, layout.id, language));
+    },
+  );
+  ipcMain.handle(
+    "falcon:profile-cv-pdf",
+    async (event, id: string, language: string) => {
+      requireMainFrame(event);
+      const { profile } = store.settings();
+      const original = store
+        .documents()
+        .find((file) => file.id === id && file.kind === "cv");
+      if (
+        !original ||
+        profile.source !== id ||
+        (language !== "en" && language !== "de")
+      )
+        throw new Error("Choose a current CV preview.");
+      if (language === profile.originalLanguage)
+        return new Uint8Array(
+          await readFile(localFiles(store, root, "originals", id)),
+        );
+      const layout = profile.cvLayout;
+      if (layout?.source === id)
+        return new Uint8Array(await readCvLayoutPdf(root, layout.id, language));
+      const resume = profile.masters[language];
+      if (!resume || profile.cvMode === "original-pdf")
+        throw new Error("This CV language is unavailable.");
+      const { buffer } = await renderPdf(
+        resumeHtml(resume, resume.sections, ""),
+      );
+      return new Uint8Array(buffer);
     },
   );
   ipcMain.handle("falcon:preview", async (event, id: number, file: string) => {

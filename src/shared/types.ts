@@ -569,4 +569,5 @@ export interface DesktopApi {
   dropCv(file: File): Promise<void>;
   preview(id: number, file: string): Promise<Uint8Array>;
   setupCvPdf(layoutId: string, language: Language): Promise<Uint8Array>;
+  profileCvPdf(id: string, language: Language): Promise<Uint8Array>;
 }

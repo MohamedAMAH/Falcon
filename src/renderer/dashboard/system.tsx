@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
+import type { QueueItem } from "../../shared/types";
 import { SaveActions, SaveButton, stamp, SaveReveal } from "../ui";
 import type { ActivityItem, Source } from "./data";
 import { isActive, laneLabels, modeList } from "./live";
@@ -273,16 +275,7 @@ const lanes = [
 ] as const;
 
 export function Activity() {
-  const { activity, data, run, openJob } = useDash();
   const [lane, setLane] = useState<ActivityItem["lane"] | "All">("All");
-  const items = activity.filter((item) => lane === "All" || item.lane === lane);
-  const days = [...new Set(items.map((item) => item.day))];
-  const tasks = data.queues.filter(
-    (task) =>
-      (isActive(task) || task.state === "failed") &&
-      (lane === "All" || laneLabels[task.lane] === lane),
-  );
-  const titles = new Map(data.jobs.map((job) => [job.id, job.title]));
   return (
     <div className="db-page db-activity-page">
       <header className="db-head">
@@ -308,87 +301,166 @@ export function Activity() {
               </button>
             ))}
           </div>
-          <div className="db-log-scroll db-scroll">
-            {!!tasks.length && (
-              <section className="db-day">
-                <h3>Queue</h3>
-                <ul className="db-rows">
-                  {tasks.map((task) => (
-                    <li className="db-row" key={task.id}>
-                      <span className="db-row-text">
-                        <button
-                          type="button"
-                          className="db-link"
-                          onClick={() => openJob(task.jobId)}
-                        >
-                          {titles.get(task.jobId) ?? `Job ${task.jobId}`}
-                        </button>
-                        <small
-                          className="db-log-message"
-                          title={task.message || undefined}
-                        >
-                          {laneLabels[task.lane]} · {task.state}
-                          {task.message && ` · ${task.message}`}
-                        </small>
-                      </span>
-                      {task.state === "failed" && (
-                        <button
-                          type="button"
-                          className="db-button db-button-small"
-                          onClick={() =>
-                            void run({ type: "retry", id: task.id })
-                          }
-                        >
-                          Retry
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {days.map((day) => (
-              <section key={day} className="db-day">
-                <h3>{day}</h3>
-                <ol className="db-log">
-                  {items
-                    .filter((item) => item.day === day)
-                    .map((item, index) => (
-                      <li key={index} className={cx(item.error && "is-error")}>
-                        <time>{item.at}</time>
-                        <span
-                          className={cx(
-                            "db-lane",
-                            `is-${item.lane.toLowerCase()}`,
-                          )}
-                        >
-                          {item.lane}
-                        </span>
-                        {item.jobId && titles.has(item.jobId) ? (
-                          <button
-                            type="button"
-                            className="db-link db-log-message"
-                            title={item.text}
-                            onClick={() => openJob(item.jobId!)}
-                          >
-                            {item.text}
-                          </button>
-                        ) : (
-                          <span className="db-log-message" title={item.text}>
-                            {item.text}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                </ol>
-              </section>
-            ))}
-            {!items.length && (
-              <p className="db-column-empty">No events in this view.</p>
-            )}
-          </div>
+          <ActivityLog key={lane} lane={lane} />
         </div>
       </div>
+    </div>
+  );
+}
+
+type ActivityRow =
+  | { kind: "heading"; key: string; label: string }
+  | { kind: "task"; key: string; task: QueueItem }
+  | { kind: "event"; key: string; item: ActivityItem }
+  | { kind: "empty"; key: string };
+
+function ActivityLog({ lane }: { lane: ActivityItem["lane"] | "All" }) {
+  const { activity, data } = useDash();
+  const viewport = useRef<HTMLDivElement>(null);
+  const titles = useMemo(
+    () => new Map(data.jobs.map((job) => [job.id, job.title])),
+    [data.jobs],
+  );
+  const rows = useMemo(() => {
+    const rows: ActivityRow[] = [];
+    for (const task of data.queues) {
+      if (
+        (!isActive(task) && task.state !== "failed") ||
+        (lane !== "All" && laneLabels[task.lane] !== lane)
+      )
+        continue;
+      if (!rows.length)
+        rows.push({ kind: "heading", key: "queue", label: "Queue" });
+      rows.push({ kind: "task", key: `task-${task.id}`, task });
+    }
+
+    let day: string | undefined;
+    const occurrences = new Map<string, number>();
+    for (const item of activity) {
+      if (lane !== "All" && item.lane !== lane) continue;
+      if (item.day !== day) {
+        day = item.day;
+        rows.push({ kind: "heading", key: day, label: day });
+      }
+      const base = `${item.timestamp}/${item.lane}/${item.jobId ?? ""}`;
+      const index = occurrences.get(base) ?? 0;
+      occurrences.set(base, index + 1);
+      rows.push({ kind: "event", key: `event-${base}/${index}`, item });
+    }
+    if (!day) rows.push({ kind: "empty", key: "empty" });
+    return rows;
+  }, [activity, data.queues, lane]);
+  const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
+  const list = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => viewport.current,
+    getItemKey,
+    estimateSize: (index) => (rows[index].kind === "task" ? 65 : 42),
+    overscan: 5,
+  });
+  return (
+    <div
+      ref={viewport}
+      className="db-log-scroll db-scroll db-windowed"
+      tabIndex={0}
+      role="region"
+      aria-label="Activity log"
+    >
+      <div style={{ height: list.getTotalSize(), position: "relative" }}>
+        {list.getVirtualItems().map(({ key, index, start }) => (
+          <div
+            key={key}
+            className="db-window-row"
+            data-index={index}
+            ref={list.measureElement}
+            style={{ transform: `translateY(${start}px)` }}
+          >
+            <LogRow
+              row={rows[index]}
+              previous={rows[index - 1]}
+              titles={titles}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LogRow({
+  row,
+  previous,
+  titles,
+}: {
+  row: ActivityRow;
+  previous?: ActivityRow;
+  titles: Map<number, string>;
+}) {
+  const { run, openJob } = useDash();
+  if (row.kind === "heading")
+    return (
+      <h3 className={cx("db-log-day", previous && "is-section")}>
+        {row.label}
+      </h3>
+    );
+  if (row.kind === "empty")
+    return <p className="db-column-empty">No events in this view.</p>;
+  if (row.kind === "task") {
+    const { task } = row;
+    return (
+      <div
+        className={cx(
+          "db-row db-log-task",
+          previous?.kind === "task" && "is-continuation",
+        )}
+      >
+        <span className="db-row-text">
+          <button
+            type="button"
+            className="db-link"
+            onClick={() => openJob(task.jobId)}
+          >
+            {titles.get(task.jobId) ?? `Job ${task.jobId}`}
+          </button>
+          <small className="db-log-message" title={task.message || undefined}>
+            {laneLabels[task.lane]} · {task.state}
+            {task.message && ` · ${task.message}`}
+          </small>
+        </span>
+        {task.state === "failed" && (
+          <button
+            type="button"
+            className="db-button db-button-small"
+            onClick={() => void run({ type: "retry", id: task.id })}
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    );
+  }
+  const { item } = row;
+  const jobId = item.jobId;
+  return (
+    <div className={cx("db-log-row", item.error && "is-error")}>
+      <time dateTime={item.timestamp}>{item.at}</time>
+      <span className={cx("db-lane", `is-${item.lane.toLowerCase()}`)}>
+        {item.lane}
+      </span>
+      {jobId && titles.has(jobId) ? (
+        <button
+          type="button"
+          className="db-link db-log-message"
+          title={item.text}
+          onClick={() => openJob(jobId)}
+        >
+          {item.text}
+        </button>
+      ) : (
+        <span className="db-log-message" title={item.text}>
+          {item.text}
+        </span>
+      )}
     </div>
   );
 }

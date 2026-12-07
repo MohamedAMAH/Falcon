@@ -40,5 +40,7 @@ const bridge: DesktopApi = {
   preview: (id, file) => ipcRenderer.invoke("falcon:preview", id, file),
   setupCvPdf: (layoutId, language) =>
     ipcRenderer.invoke("falcon:setup-cv-pdf", layoutId, language),
+  profileCvPdf: (id, language) =>
+    ipcRenderer.invoke("falcon:profile-cv-pdf", id, language),
 };
 contextBridge.exposeInMainWorld("falcon", bridge);

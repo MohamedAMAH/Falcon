@@ -667,7 +667,7 @@ function JevSettings() {
     <div className="sp-stack">
       <Section
         title="API key"
-        note="Sorting sends posting and CV details to TypeSafe. Inbox matching sends the emails that look like replies to an application."
+        note="Sorting sends posting and CV details to TypeSafe. Inbox matching sends excerpts from new messages to check for application replies."
       >
         {connected ? (
           <SavedToken

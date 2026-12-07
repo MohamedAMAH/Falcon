@@ -22,7 +22,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { ago, verdictLabel, type DashboardJob, type Verdict } from "./data";
-import type { Draft, JobSummary, JobText } from "../../shared/types";
+import type { Draft, JobSummary } from "../../shared/types";
 import { Dropdown } from "../dropdown";
 import { JobList } from "./job-list";
 import { ApplicationDetails, PdfPreview } from "./details";
@@ -168,9 +168,7 @@ export function Jobs() {
   const [sort, setSort] = useState<"best" | "newest">("best");
   const [fitFilter, setFitFilter] = useState<Verdict[]>([]);
   const [placeFilter, setPlaceFilter] = useState<number[]>([]);
-  const [kindFilter, setKindFilter] = useState<string[]>(() =>
-    sourceFilter || selected !== null ? [] : preferredKinds,
-  );
+  const [kindFilter, setKindFilter] = useState<string[]>([]);
   const [sourceList, setSourceList] = useState<string[]>(
     sourceFilter ? [sourceFilter] : [],
   );
@@ -189,8 +187,10 @@ export function Jobs() {
   const kindCounts = useMemo(() => {
     const counts = new Map(preferredKinds.map((kind) => [kind, 0]));
     for (const job of catalog)
-      for (const kind of job.kinds)
-        counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      for (const kind of job.kinds) {
+        const count = counts.get(kind);
+        if (count !== undefined) counts.set(kind, count + 1);
+      }
     return counts;
   }, [catalog, preferredKinds]);
 
@@ -395,21 +395,23 @@ export function Jobs() {
               />
             ))}
           </Group>
-          <Group
-            title="Kind"
-            onClear={kindFilter.length ? () => setKindFilter([]) : undefined}
-          >
-            {kinds.map((kind) => (
-              <Option
-                key={kind}
-                checked={kindFilter.includes(kind)}
-                onClick={() => setKindFilter(toggle(kindFilter, kind))}
-                dot={<i className="db-fdot is-source" />}
-                label={kind}
-                count={kindCounts.get(kind) ?? 0}
-              />
-            ))}
-          </Group>
+          {kinds.length > 0 && (
+            <Group
+              title="Kind"
+              onClear={kindFilter.length ? () => setKindFilter([]) : undefined}
+            >
+              {kinds.map((kind) => (
+                <Option
+                  key={kind}
+                  checked={kindFilter.includes(kind)}
+                  onClick={() => setKindFilter(toggle(kindFilter, kind))}
+                  dot={<i className="db-fdot is-source" />}
+                  label={kind}
+                  count={kindCounts.get(kind) ?? 0}
+                />
+              ))}
+            </Group>
+          )}
           <Group
             title="Source"
             onClear={sourceList.length ? () => setSourceList([]) : undefined}
@@ -761,66 +763,7 @@ function Reader({
             </Field>
           )}
       </section>
-
-      <section className="db-posting">
-        <h3>The posting</h3>
-        <PostingText id={original.id} version={original.textVersion} />
-      </section>
     </article>
-  );
-}
-
-function PostingText({ id, version }: { id: number; version: number }) {
-  const [result, setResult] = useState<{
-    version: number;
-    text: JobText | null;
-  }>();
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    let active = true;
-    window.falcon.jobText(id).then(
-      (text) => {
-        if (active) setResult({ version, text });
-      },
-      () => {
-        if (active) setResult({ version, text: null });
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [id, version, retry]);
-  if (!result || result.version !== version)
-    return <p role="status">Loading posting…</p>;
-  if (!result.text)
-    return (
-      <>
-        <p role="status">Falcon could not load the posting text.</p>
-        <button
-          type="button"
-          className="db-link"
-          onClick={() => {
-            setResult(undefined);
-            setRetry((value) => value + 1);
-          }}
-        >
-          Try again
-        </button>
-      </>
-    );
-  const { description, sourceText } = result.text;
-  return (
-    <>
-      <p className="posting-text">
-        {description || "The source did not expose a complete description."}
-      </p>
-      {sourceText && sourceText !== description && (
-        <details className="posting">
-          <summary>Original source text</summary>
-          <pre>{sourceText}</pre>
-        </details>
-      )}
-    </>
   );
 }
 

@@ -1031,16 +1031,14 @@
   justify-self: start;
 }
 .db-why,
-.db-docs,
-.db-posting {
+.db-docs {
   display: grid;
   gap: 10px;
   padding-top: 18px;
   border-top: 1px solid var(--line);
 }
 .db-why h3,
-.db-docs h3,
-.db-posting h3 {
+.db-docs h3 {
   margin: 0;
   font-size: 0.95rem;
   font-weight: 620;
@@ -1157,23 +1155,6 @@
   font-size: 0.83rem;
   line-height: 1.4;
 }
-.db-posting {
-  line-height: 1.55;
-  max-width: 70ch;
-}
-.db-posting h4 {
-  margin: 8px 0 0;
-  font-size: 0.86rem;
-  font-weight: 620;
-  color: var(--muted);
-}
-.db-posting ul {
-  margin: 0;
-  padding-left: 18px;
-}
-.db-posting li::marker {
-  color: var(--moss);
-}
 
 /* Applications */
 .db-board {
@@ -1270,22 +1251,17 @@
   justify-self: start;
 }
 
-.db-day + .db-day {
-  margin-top: 16px;
-}
-.db-day h3 {
-  margin: 0 0 6px;
+.db-log-day {
+  margin: 0;
+  padding-bottom: 6px;
   font-size: 0.8rem;
   font-weight: 620;
   color: var(--muted);
 }
-.db-log {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
+.db-log-day.is-section {
+  padding-top: 16px;
 }
-.db-log li {
+.db-log-row {
   display: grid;
   grid-template-columns: 3.75rem 4.5rem minmax(0, 1fr);
   align-items: baseline;
@@ -1294,7 +1270,7 @@
   border-top: 1px solid var(--line);
   font-size: 0.88rem;
 }
-.db-log time {
+.db-log-row time {
   color: var(--muted);
   font-size: 0.8rem;
   white-space: nowrap;
@@ -1308,9 +1284,15 @@
 .db-log-scroll .db-row-text {
   min-width: 0;
 }
-.db-log li.is-error > .db-log-message {
+.db-log-row.is-error > .db-log-message {
   color: var(--rust);
   font-weight: 550;
+}
+.db-log-task {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.db-log-task.is-continuation {
+  border-top: 1px solid var(--line);
 }
 .db-lane {
   justify-self: start;
@@ -2478,15 +2460,11 @@
   padding: 6px 12px;
   min-height: 34px;
 }
-.db-reader .posting-text,
-.db-reader .posting pre {
-  margin-top: 8px;
-}
 .db-row details {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.db-log .db-link {
+.db-log-row .db-link {
   display: block;
   justify-self: start;
   max-width: 100%;
@@ -2768,6 +2746,9 @@
   .db-activity-page .db-history,
   .db-activity-page .db-log-panel {
     max-height: 70vh;
+  }
+  .db-activity-page .db-log-scroll {
+    flex-basis: auto;
   }
 }
 
@@ -3259,87 +3240,27 @@
   min-height: 0;
 }
 .profile-cv-frame {
-  display: grid;
-  place-items: center;
   flex: 1;
   min-width: 0;
-  min-height: 0;
-  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
+  background: var(--well);
 }
-.profile-cv-sheet {
-  position: relative;
-}
-.pv-paper.profile-cv-content {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  width: 720px;
-  max-width: none;
-  margin: 0;
-  padding: 34px 40px 30px;
-  transform: translateX(-50%) scale(var(--cv-scale, 0));
-  transform-origin: top center;
-  background: transparent;
-  box-shadow: none;
-}
-.profile-cv-section {
-  padding-block: 9px;
-}
-.profile-cv-heading {
-  margin: 0;
-  padding-bottom: 3px;
-  border-bottom: 1.5px solid currentColor;
-  font-size: 0.78rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.profile-cv-heading.is-none {
-  border-color: transparent;
-}
-.profile-cv-heading.is-dashed {
-  border-bottom-style: dashed;
-}
-.pv-cv-entry {
+.profile-cv-pages {
   display: grid;
-  gap: 4px;
-  margin-top: 6px;
-  font-size: 0.84rem;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
-.pv-cv-entry + .pv-cv-entry {
-  margin-top: 10px;
+.profile-cv-pages canvas {
+  display: block;
+  width: 100%;
+  height: auto;
 }
-.pv-cv-entry p,
-.pv-cv-entry ul,
-.pv-cv-entry ol {
-  margin: 0;
-}
-.pv-cv-entry ul,
-.pv-cv-entry ol {
-  padding-inline-start: 1.25em;
-}
-.pv-cv-entry ul {
-  list-style-type: disc;
-}
-.pv-cv-entry ol {
-  list-style-type: decimal;
-}
-.pv-cv-line {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.profile-cv-content .is-bold {
-  font-weight: 700;
-}
-.profile-cv-content .is-italic {
-  font-style: italic;
+.profile-cv-status {
+  padding: 14px;
 }
 .pv-profile .pv-row {
   flex-wrap: wrap;

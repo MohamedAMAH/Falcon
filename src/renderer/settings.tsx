@@ -162,7 +162,7 @@ export function JevSettings({ data, run }: ScreenProps) {
       <div className="stack">
         <p className="muted">
           Sorting sends posting and CV details to TypeSafe. Inbox matching sends
-          likely application emails.
+          excerpts from new messages to check for application replies.
         </p>
         <form
           className="stack"

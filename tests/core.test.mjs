@@ -1,11 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
+import { pruneEmptyApplicationFolders } from "../dist/desktop/main/application-folders.js";
 import { mergeLiveUpdate } from "../dist/desktop/shared/live-update.js";
 import {
   ONBOARDING_COMPLETE,
@@ -526,6 +535,50 @@ test("weekly-hours answers use one exact schedule offered by the employer", () =
 });
 const responses = (data) => Response.json(data);
 const seed = (store, data = {}) => store.ingest(posting(data)).jobId;
+
+test("application folder cleanup removes only aged empty folders without records", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-application-folders-"));
+  const store = new Store(":memory:");
+  t.after(async () => {
+    store.db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const parent = join(root, "applications");
+  await pruneEmptyApplicationFolders(root, store, () => false);
+  const tracked = seed(store);
+  store.saveApplication(newApplication(tracked, store.job(tracked).url, null));
+  const folders = [
+    "empty-20",
+    "recent-21",
+    "with-file-22",
+    `tracked-${tracked}`,
+    "unmanaged",
+  ];
+  for (const name of folders)
+    await mkdir(join(parent, name), { recursive: true });
+  await writeFile(join(parent, "with-file-22", "receipt.txt"), "Keep this.");
+  const old = new Date(Date.now() - 60 * 60_000);
+  for (const name of folders.filter((name) => name !== "recent-21")) {
+    await utimes(join(parent, name), old, old);
+  }
+  const other = join(root, "unrelated");
+  await mkdir(other);
+  await symlink(
+    other,
+    join(parent, "linked-23"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const expected = [...folders, "linked-23"].sort();
+
+  await pruneEmptyApplicationFolders(root, store, () => true);
+  assert.deepEqual((await readdir(parent)).sort(), expected);
+  await pruneEmptyApplicationFolders(root, store, () => false);
+  assert.deepEqual(
+    (await readdir(parent)).sort(),
+    expected.filter((name) => name !== "empty-20"),
+  );
+  assert.deepEqual(await readdir(other), []);
+});
 const noop = () => {};
 
 test("saved Falcon 1.0.0 workspaces keep their place across setup revisions", async () => {
@@ -2956,6 +3009,14 @@ test("fixture inbox catches up independently, saves a delayed receipt, and clear
   ];
   const dir = await mkdtemp(join(tmpdir(), "falcon-mail-"));
   const starts = [];
+  const reviews = [];
+  const runner = async (_settings, prompt) => {
+    const request = JSON.parse(prompt.split("\n").at(-1));
+    reviews.push(request);
+    if (request.subject === "Application received")
+      return model({ kind: "receipt", jobId: null });
+    return model({ kind: request.kindHint, jobId: id });
+  };
   const mailbox = {
     async *list(since) {
       starts.push(since);
@@ -2967,7 +3028,7 @@ test("fixture inbox catches up independently, saves a delayed receipt, and clear
     dir,
     "one",
     mailbox,
-    undefined,
+    runner,
     "2026-11-13T14:00:00.000Z",
   );
   assert.deepEqual(
@@ -2979,7 +3040,7 @@ test("fixture inbox catches up independently, saves a delayed receipt, and clear
     dir,
     "one",
     mailbox,
-    undefined,
+    runner,
     "2026-11-14T14:00:00.000Z",
   );
   await syncMailbox(
@@ -2998,6 +3059,9 @@ test("fixture inbox catches up independently, saves a delayed receipt, and clear
   assert.notEqual(starts[1], starts[2]);
   assert.equal(store.get("mailbox:one", ""), "2026-11-14T14:00:00.000Z");
   assert.equal(store.rows("SELECT * FROM mailbox_seen").length, 3);
+  assert.equal(reviews.length, 3);
+  assert.equal(reviews[0].jobs[0].referenceMatch, true);
+  assert.equal(reviews[1].jobs[0].threadMatch, true);
   assert.match(
     (
       await readdir(
@@ -3008,7 +3072,7 @@ test("fixture inbox catches up independently, saves a delayed receipt, and clear
   );
 });
 
-test("ambiguous tracked mail uses the subscription and unrelated manual applications are ignored", async () => {
+test("inbox matching reviews messages with and without local hints", async () => {
   const store = new Store(":memory:");
   const settings = store.settings();
   store.set("settings", {
@@ -3052,9 +3116,24 @@ test("ambiguous tracked mail uses the subscription and unrelated manual applicat
     (
       await matchMail(
         store,
-        { ...message, subject: "Other company interview" },
+        {
+          ...message,
+          subject: "Hello from HR",
+          body: "Are you free next week?",
+        },
         candidates,
-        () => assert.fail(),
+        async (_settings, prompt) => {
+          const hints = JSON.parse(prompt.split("\n").at(-1));
+          assert.equal(hints.kindHint, null);
+          assert.deepEqual(
+            hints.jobs.map((job) => job.id),
+            [one, two],
+          );
+          assert.ok(
+            hints.jobs.every((job) => !job.companyMention && !job.titleMention),
+          );
+          return model({ kind: "unrelated", jobId: null });
+        },
       )
     ).jobId,
     null,
@@ -3065,6 +3144,7 @@ test("ambiguous tracked mail uses the subscription and unrelated manual applicat
   });
   const jev = async (state, questions) => {
     assert.equal(state.subject, message.subject);
+    assert.ok(state.hints.jobs.every((job) => job.companyMention));
     assert.equal(questions.application.type, "choice");
     assert.match(questions.application.criteria[two], /Platform Developer/);
     return {
@@ -3081,6 +3161,33 @@ test("ambiguous tracked mail uses the subscription and unrelated manual applicat
       jev,
     ),
     { kind: "interview", jobId: two },
+  );
+  assert.deepEqual(
+    await matchMail(
+      store,
+      { ...message, subject: "Interview for REF-123" },
+      [
+        {
+          ...candidates[0],
+          application: {
+            ...candidates[0].application,
+            reference: "REF-123",
+            thread: "1",
+          },
+        },
+        candidates[1],
+      ],
+      () => assert.fail("A confident Jev match should stand"),
+      async (state) => {
+        assert.equal(state.hints.kindHint, "interview");
+        assert.equal(state.hints.jobs[0].threadMatch, true);
+        assert.equal(state.hints.jobs[0].referenceMatch, true);
+        return {
+          kind: { choice: "unrelated", probabilities: { unrelated: 0.9 } },
+        };
+      },
+    ),
+    { kind: "unrelated", jobId: null },
   );
   const fallback = async () => model({ kind: "interview", jobId: one });
   const failedJev = async () => {

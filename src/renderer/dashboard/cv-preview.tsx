@@ -1,193 +1,101 @@
-import { useLayoutEffect, useRef } from "react";
-import { contactLine, entryTextRuns, fullName } from "../../shared/resume";
-import type { Entry, Resume } from "../../shared/types";
+import { useEffect, useRef, useState } from "react";
+import { LoaderCircle, RefreshCw } from "lucide-react";
+import type { Language } from "../../shared/types";
 import { languageName } from "../ui";
-import { cx } from "./state";
 
-function EmphasizedText({
-  entry,
-  index,
-  text,
+export function CvPreview({
+  id,
+  language,
 }: {
-  entry: Entry;
-  index: number;
-  text: string;
+  id: string;
+  language: Language;
 }) {
-  const spans = (entry.emphasis ?? [])
-    .filter((span) => span.line === index && span.text)
-    .map((span) => ({ ...span, start: text.indexOf(span.text) }))
-    .filter(({ start }) => start >= 0)
-    .sort((a, b) => a.start - b.start);
-  if (!spans.length) return text;
-
-  let end = 0;
-  const fragments = spans.flatMap((span) => {
-    if (span.start < end) return [];
-    const leading = text.slice(end, span.start);
-    end = span.start + span.text.length;
-    return [
-      leading,
-      <span
-        key={span.start}
-        className={cx(span.bold && "is-bold", span.italic && "is-italic")}
-      >
-        {span.text}
-      </span>,
-    ];
-  });
-  return (
-    <>
-      {fragments}
-      {text.slice(end)}
-    </>
-  );
-}
-
-function EntryHeading({
-  text,
-  right,
-  emphasis,
-}: {
-  text: string;
-  right?: string;
-  emphasis: NonNullable<Entry["titleEmphasis"]>;
-}) {
-  if (!text && !right) return null;
-  return (
-    <div className="pv-cv-line">
-      <span
-        className={cx(
-          emphasis.includes("bold") && "is-bold",
-          emphasis.includes("italic") && "is-italic",
-        )}
-      >
-        {text}
-      </span>
-      {right && <span>{right}</span>}
-    </div>
-  );
-}
-
-function EntryPreview({ entry }: { entry: Entry }) {
-  return (
-    <div className="pv-cv-entry">
-      <EntryHeading
-        text={entry.title}
-        right={entry.rightTitle}
-        emphasis={entry.titleEmphasis ?? "bold"}
-      />
-      <EntryHeading
-        text={entry.subtitle}
-        right={entry.rightSubtitle}
-        emphasis={entry.subtitleEmphasis ?? "plain"}
-      />
-      {entryTextRuns(entry).map(({ paragraph, lines }) => {
-        const Group = paragraph
-          ? "div"
-          : entry.listStyle === "numbered"
-            ? "ol"
-            : "ul";
-        const Line = paragraph ? "p" : "li";
-        return (
-          <Group key={lines[0].index}>
-            {lines.map(({ index, text }) => (
-              <Line key={index}>
-                <EmphasizedText entry={entry} index={index} text={text} />
-              </Line>
-            ))}
-          </Group>
-        );
-      })}
-      {entry.links.length > 0 && (
-        <p>{entry.links.map((link) => link.label || link.url).join(" · ")}</p>
-      )}
-    </div>
-  );
-}
-
-export function CvPreview({ resume }: { resume: Resume }) {
   const frame = useRef<HTMLDivElement>(null);
-  const sheet = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLElement>(null);
-  const size = resume.layout.pageSizePt;
-  const ratio =
-    size &&
-    Number.isFinite(size.height / size.width) &&
-    size.width > 0 &&
-    size.height > 0
-      ? size.height / size.width
-      : 297 / 210;
+  const [attempt, setAttempt] = useState(0);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
 
-  useLayoutEffect(() => {
-    const viewport = frame.current;
-    const paper = sheet.current;
-    const article = content.current;
-    if (!viewport || !paper || !article) return;
-    const fit = () => {
-      const width = article.offsetWidth;
-      const height = width * ratio;
-      const scale = Math.max(
-        0,
-        Math.min(
-          viewport.clientWidth / width,
-          viewport.clientHeight / height,
-          1,
-        ),
-      );
-      paper.style.width = `${width * scale}px`;
-      paper.style.height = `${height * scale}px`;
-      article.style.setProperty(
-        "--cv-scale",
-        String(scale * Math.min(1, height / article.offsetHeight)),
-      );
+  useEffect(() => {
+    const host = frame.current;
+    if (!host) return;
+    let active = true;
+    let destroy: (() => void) | undefined;
+    async function render(target: HTMLDivElement) {
+      const [pdfjs, worker, data] = await Promise.all([
+        import("pdfjs-dist"),
+        import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+        window.falcon.profileCvPdf(id, language),
+      ]);
+      if (!active) return;
+      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      const loading = pdfjs.getDocument({
+        data,
+        isEvalSupported: false,
+        useSystemFonts: true,
+      });
+      destroy = () => void loading.destroy().catch(() => undefined);
+      const pdf = await loading.promise;
+      for (let index = 1; index <= pdf.numPages && active; index++) {
+        const page = await pdf.getPage(index);
+        if (!active) return;
+        const size = page.getViewport({ scale: 1 });
+        const rasterWidth = Math.min(
+          2560,
+          Math.max(1000, target.clientWidth * devicePixelRatio),
+        );
+        const viewport = page.getViewport({ scale: rasterWidth / size.width });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", `Page ${index} of ${pdf.numPages}`);
+        await page.render({ canvas, viewport }).promise;
+        if (active) target.append(canvas);
+      }
+      if (active) setStatus("ready");
+    }
+    void render(host).catch(() => {
+      if (!active) return;
+      host.replaceChildren();
+      setStatus("error");
+    });
+    return () => {
+      active = false;
+      destroy?.();
+      host.replaceChildren();
     };
-    const resize = new ResizeObserver(fit);
-    resize.observe(viewport);
-    resize.observe(article);
-    fit();
-    return () => resize.disconnect();
-  }, [ratio]);
+  }, [attempt, id, language]);
 
   return (
-    <div className="profile-cv-frame" ref={frame}>
-      <div className="profile-cv-sheet" ref={sheet}>
-        <article
-          className="pv-paper profile-cv-content"
-          ref={content}
-          lang={resume.language}
-          aria-label={`${languageName[resume.language]} CV preview`}
-        >
-          <header>
-            <h2>{fullName(resume) || `${languageName[resume.language]} CV`}</h2>
-            {resume.headline && <p>{resume.headline}</p>}
-            <small>
-              {[
-                contactLine(resume),
-                ...resume.links.map((link) => link.label || link.url),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </small>
-          </header>
-          {resume.sections.map((section, index) => (
-            <section key={index} className="profile-cv-section">
-              {section.heading && (
-                <h3
-                  className={cx(
-                    "profile-cv-heading",
-                    `is-${section.divider ?? "solid"}`,
-                  )}
-                >
-                  {section.heading}
-                </h3>
-              )}
-              {section.entries.map((entry) => (
-                <EntryPreview key={entry.id} entry={entry} />
-              ))}
-            </section>
-          ))}
-        </article>
-      </div>
+    <div
+      className="profile-cv-frame db-scroll"
+      tabIndex={0}
+      role="region"
+      aria-label={`${languageName[language]} CV preview`}
+    >
+      {status === "loading" && (
+        <p className="sp-legend profile-cv-status" role="status">
+          <LoaderCircle size={16} className="sp-spin" aria-hidden="true" />
+          Loading your CV…
+        </p>
+      )}
+      {status === "error" && (
+        <div className="profile-cv-status">
+          <p role="alert">Falcon could not load this PDF.</p>
+          <button
+            type="button"
+            className="db-button db-button-small"
+            onClick={() => {
+              setStatus("loading");
+              setAttempt((value) => value + 1);
+            }}
+          >
+            <RefreshCw size={13} aria-hidden="true" /> Try again
+          </button>
+        </div>
+      )}
+      <div ref={frame} className="profile-cv-pages" />
     </div>
   );
 }

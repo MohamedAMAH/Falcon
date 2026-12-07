@@ -404,6 +404,7 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     .sort((a, b) => b.at.localeCompare(a.at))
     .map((item) => ({
       ...item,
+      timestamp: item.at,
       day: dayFormat.format(new Date(item.at)),
       at: timeFormat.format(new Date(item.at)),
     }));
