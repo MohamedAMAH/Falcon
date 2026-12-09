@@ -4,11 +4,13 @@ import {
   isValidElement,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentPropsWithoutRef,
   type ReactNode,
 } from "react";
+import { animate } from "framer-motion/dom/mini";
 import {
   CircleAlert,
   Inbox,
@@ -17,6 +19,7 @@ import {
   Save,
 } from "lucide-react";
 import type { Command, Snapshot } from "../shared/types";
+import { easeOut, reduceMotion } from "./navigation-motion";
 
 declare global {
   interface Window {
@@ -48,7 +51,11 @@ export const FieldContext = createContext<{
 } | null>(null);
 
 export function SaveActions({ children }: { children: ReactNode }) {
-  return <div className="save-actions">{children}</div>;
+  return (
+    <div className="save-actions flex flex-wrap items-center justify-end gap-[8px]">
+      {children}
+    </div>
+  );
 }
 
 /* Shows save controls with a short fade and lift, and keeps them on screen
@@ -63,6 +70,7 @@ export function SaveReveal({
   collapse?: boolean;
 }) {
   const [mounted, setMounted] = useState(show);
+  const reveal = useRef<HTMLDivElement>(null);
   const last = useRef(children);
   if (show) last.current = children;
   useEffect(() => {
@@ -73,13 +81,33 @@ export function SaveReveal({
     const timer = window.setTimeout(() => setMounted(false), 220);
     return () => window.clearTimeout(timer);
   }, [show]);
+  useLayoutEffect(() => {
+    const host = reveal.current;
+    if (!host || reduceMotion()) return;
+    const row = collapse ? host.firstElementChild : host;
+    const children = [...(row?.children ?? [])].filter(
+      (child): child is HTMLElement => child instanceof HTMLElement,
+    );
+    if (!children.length) return;
+    const resting = "none";
+    const hidden = "translateY(4px) scale(0.98)";
+    const animation = animate(
+      children,
+      show
+        ? { opacity: [0, 1], transform: [hidden, resting] }
+        : { opacity: [null, 0], transform: [null, hidden] },
+      { duration: show ? 0.22 : 0.2, ease: easeOut },
+    );
+    return () => animation.stop();
+  }, [collapse, show]);
   if (!show && !mounted && !collapse) return null;
   const content = show ? children : mounted ? last.current : null;
   return (
     <div
+      ref={reveal}
       className={`save-reveal ${show ? "is-in" : "is-out"}${collapse ? " can-collapse" : ""}`}
       aria-hidden={show ? undefined : true}
-      inert={collapse && !show ? true : undefined}
+      inert={!show || undefined}
     >
       {collapse ? (
         <div className="save-reveal-content">{content}</div>

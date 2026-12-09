@@ -6,6 +6,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { animate } from "framer-motion/dom/mini";
+import { reduceMotion } from "../navigation-motion";
 import {
   AlertTriangle,
   ChevronDown,
@@ -383,7 +385,6 @@ const workModes: [WorkMode, string][] = [
 const ordinal = (n: number) =>
   n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : `${n}th`;
 const nationwideKey = placeKey(nationwidePlace);
-const placeSwapAnimation = "place-rank-swap";
 
 function coverageHint(place: Place, higherChoices: readonly Place[]) {
   const coveredBy = coveringPreference(place, higherChoices);
@@ -413,6 +414,7 @@ export function PlaceRanking({
   const listId = useId();
   const ranking = useRef<HTMLOListElement>(null);
   const swapPositions = useRef<{ row: HTMLElement; top: number }[]>([]);
+  const swaps = useRef(new WeakMap<HTMLElement, { stop(): void }>());
   const added = new Set(places.map(placeKey));
   const hasRankedArea = places.some((place) => areaCityNames(place).length > 0);
   const draft = onChoose ? pendingPlace : localDraft;
@@ -438,7 +440,7 @@ export function PlaceRanking({
     const target = index + by;
     if (!places[target]) return;
     const rows = ranking.current?.children;
-    if (rows && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (rows && !reduceMotion()) {
       swapPositions.current = [rows[index], rows[target]]
         .filter((row): row is HTMLElement => row instanceof HTMLElement)
         .map((row) => ({ row, top: row.getBoundingClientRect().top }));
@@ -452,19 +454,15 @@ export function PlaceRanking({
     const positions = swapPositions.current;
     swapPositions.current = [];
     for (const { row, top } of positions) {
-      for (const animation of row.getAnimations()) {
-        if (animation.id === placeSwapAnimation) animation.cancel();
-      }
+      swaps.current.get(row)?.stop();
+      row.style.removeProperty("transform");
       const distance = top - row.getBoundingClientRect().top;
       if (Math.abs(distance) < 0.5) continue;
-      row.animate(
-        [{ transform: `translateY(${distance}px)` }, { transform: "none" }],
-        {
-          id: placeSwapAnimation,
-          duration: 270,
-          easing: "cubic-bezier(.2,.75,.25,1)",
-        },
-      );
+      swaps.current.set(row, animate(
+        row,
+        { transform: [`translateY(${distance}px)`, "none"] },
+        { duration: 0.27, ease: [0.2, 0.75, 0.25, 1] },
+      ));
     }
   }, [places]);
 

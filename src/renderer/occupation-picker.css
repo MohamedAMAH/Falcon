@@ -1,91 +1,84 @@
+@reference "./theme.css";
+
 .occupation-picker {
-  display: grid;
+  @apply grid;
   gap: 8px;
-  min-width: 0;
+  @apply min-w-0;
 }
 .occupation-picker > button {
-  width: 100%;
+  @apply w-full;
 }
 .occupation-selection {
-  display: flex;
-  flex-wrap: wrap;
+  @apply flex flex-wrap;
   gap: 6px;
 }
 .occupation-selection button {
-  display: inline-flex;
-  align-items: center;
+  @apply inline-flex items-center;
   gap: 7px;
   min-height: 28px;
   padding: 3px 10px;
   border: 0;
-  border-radius: 999px;
-  background: var(--forest);
-  color: var(--card);
+  @apply rounded-pill bg-forest text-card;
   font-size: 0.83rem;
 }
 .occupation-selection button:hover {
-  background: var(--moss);
-  color: var(--card);
+  @apply bg-moss text-card;
 }
 .occupation-menu {
-  position: fixed;
+  @apply fixed;
   z-index: 35;
-  display: grid;
+  @apply grid;
   grid-template-rows: auto minmax(0, 1fr);
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 11px;
-  background: var(--card);
+  @apply bg-card;
   box-shadow: 0 12px 30px -12px #1d231845;
-  overflow: hidden;
+  @apply overflow-hidden;
 }
 .occupation-search {
-  display: flex;
-  align-items: center;
+  @apply flex items-center;
   gap: 8px;
   padding-inline: 10px;
   margin-bottom: 4px;
   border: 1px solid var(--rule, var(--line));
   border-radius: 9px;
-  color: var(--muted);
+  @apply text-muted;
 }
 .occupation-search:focus-within {
-  border-color: var(--moss);
+  @apply border-moss;
 }
 .occupation-search input {
-  width: 100%;
-  min-width: 0;
+  @apply w-full min-w-0;
   min-height: 30px;
-  padding: 0;
+  @apply p-0;
   border: 0;
   border-radius: 0;
   outline: 0;
   background: transparent;
   box-shadow: none;
-  color: var(--ink);
+  @apply text-ink;
 }
 .occupation-search input:focus-visible {
   outline: 0;
   box-shadow: none;
 }
 .occupation-options [role="option"] {
-  display: flex;
-  justify-content: space-between;
+  @apply flex justify-between;
   gap: 6px;
-  align-items: center;
+  @apply items-center;
   padding: 5px 8px;
   border-radius: 7px;
-  color: var(--ink);
+  @apply text-ink;
   font-size: 0.84rem;
-  cursor: pointer;
+  @apply cursor-pointer;
 }
 .occupation-options [role="option"] small {
-  display: block;
-  color: var(--muted);
+  @apply block text-muted;
   font-size: 0.76rem;
 }
 .occupation-options [data-active] {
-  background: var(--well);
+  @apply bg-well;
 }
 .occupation-options [aria-selected="true"] {
   background: color-mix(in srgb, var(--lime) 30%, var(--card));
@@ -95,5 +88,5 @@
 }
 .occupation-empty {
   padding: 12px 10px;
-  color: var(--muted);
+  @apply text-muted;
 }

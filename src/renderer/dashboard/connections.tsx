@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { m, useReducedMotion } from "framer-motion";
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import {
   apiModelIdentity,
@@ -18,6 +19,7 @@ import { CredentialInput, Section, Stepper, Switch } from "../setup/steps";
 import { SaveButton, SaveReveal } from "../ui";
 import { cx, useDash, type ConnectionTab } from "./state";
 import { AiAccounts, modelApiChanged } from "./model-api";
+import { easeOut } from "../navigation-motion";
 
 const tabs: {
   id: ConnectionTab;
@@ -65,6 +67,7 @@ const tabs: {
 const aiFormId = "ai-integration-form";
 
 export function ConnectionsScreen() {
+  const reduced = useReducedMotion();
   const { data, run, connectionTab, error } = useDash();
   const [selected, setSelected] = useState(connectionTab);
   const [aiDraft, setAiDraft] = useState<Settings | null>(null);
@@ -163,7 +166,14 @@ export function ConnectionsScreen() {
             </SaveReveal>
             <p>{current.note}</p>
           </header>
-          <div className="db-settings-content" key={tab} tabIndex={0}>
+          <m.div
+            className="db-settings-content"
+            key={tab}
+            tabIndex={0}
+            initial={reduced ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.26, ease: easeOut }}
+          >
             {tab === "ai" && (
               <AiSettings
                 form={aiDraft ?? data.settings}
@@ -184,7 +194,7 @@ export function ConnectionsScreen() {
             {tab === "apify" && <ApifySettings />}
             {tab === "jev" && <JevSettings />}
             {tab === "sites" && <SiteLogins />}
-          </div>
+          </m.div>
         </section>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { createStore } from "zustand";
 import type { ScreenProps } from "../ui";
 import type { fromSnapshot } from "./live";
 
@@ -18,6 +19,26 @@ export type Screen =
 
 export type ConnectionTab =
   "ai" | "browser" | "gmail" | "apify" | "jev" | "sites";
+
+type DashboardNavigation = {
+  screen: Screen;
+  selected: number | null;
+  sourceFilter: string | null;
+  jobSection?: "drafts" | "application";
+  connectionTab: ConnectionTab;
+  route: number;
+  direction: number;
+};
+
+export const createDashboardNavigation = () =>
+  createStore<DashboardNavigation>()(() => ({
+    screen: "today",
+    selected: null,
+    sourceFilter: null,
+    connectionTab: "ai",
+    route: 0,
+    direction: 1,
+  }));
 
 export interface Dash extends ScreenProps, ReturnType<typeof fromSnapshot> {
   go: (screen: Screen, connectionTab?: ConnectionTab) => void;

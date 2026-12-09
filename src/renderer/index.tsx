@@ -6,20 +6,30 @@ import {
   useState,
 } from "react";
 import { createRoot } from "react-dom/client";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { LazyMotion, MotionConfig, domAnimation } from "framer-motion";
 import "@fontsource-variable/geist";
+import "./theme.css";
 import workspaceCss from "./styles.css?url";
 import setupCss from "./setup/setup.css?url";
 import "./setup-connections.css";
 import "./dashboard/dashboard.css";
 import { Dashboard } from "./dashboard/Dashboard";
 import { TitleBar } from "./title-bar";
-import type { Command, Settings, Snapshot } from "../shared/types";
+import type { Command, Settings } from "../shared/types";
 import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
-import { mergeLiveUpdate } from "../shared/live-update";
 import { ErrorMessage, Loading } from "./ui";
 import { ConnectionSetup, SetupWelcome } from "./setup-connections";
 import { Setup, setupStepNames } from "./setup/Setup";
 import { animateNavigation, type Slide } from "./navigation-motion";
+import {
+  cachedWorkspace,
+  executeCommand,
+  publishWorkspace,
+  queryClient,
+  readWorkspace,
+  useWorkspace,
+} from "./workspace-query";
 
 function stylesheet(href: string, media: string) {
   const link = document.createElement("link");
@@ -34,37 +44,23 @@ const workspaceStyles = stylesheet(workspaceCss, "all");
 stylesheet(setupCss, "all");
 
 function App() {
-  const [data, setData] = useState<Snapshot | null>(null);
+  const data = useWorkspace();
   const [error, setError] = useState("");
-  const current = useRef<Snapshot | null>(null);
   const flushChanges = useRef<(() => void) | null>(null);
   const main = useRef<HTMLElement>(null);
   const movingStep = useRef(false);
   const connectionSetup =
-    data !== null &&
+    data !== undefined &&
     (data.settings.step <= SETUP_STEP.documents ||
       data.settings.step === SETUP_STEP.browser);
-  const onboarding = data !== null && data.settings.step < ONBOARDING_COMPLETE;
+  const onboarding = data !== undefined && data.settings.step < ONBOARDING_COMPLETE;
   useLayoutEffect(() => {
     workspaceStyles.media = onboarding ? "not all" : "all";
   }, [onboarding]);
-  const readSnapshot = useCallback(async (): Promise<Snapshot> => {
-    const previous = current.current;
-    if (!previous) return window.falcon.snapshot();
-    const update = await window.falcon.snapshotUpdate(
-      previous.jobsVersion,
-      previous.revision,
-    );
-    return mergeLiveUpdate(previous, update);
-  }, []);
-  const applySnapshot = useCallback((snapshot: Snapshot) => {
-    if (current.current && current.current.revision > snapshot.revision) return;
-    current.current = snapshot;
-    setData(snapshot);
-  }, []);
   const refresh = useCallback(async () => {
-    applySnapshot(await readSnapshot());
-  }, [applySnapshot, readSnapshot]);
+    const snapshot = await readWorkspace();
+    if (!movingStep.current) publishWorkspace(snapshot);
+  }, []);
   useEffect(() => {
     if (!window.falcon) {
       setError("Launch Falcon through the desktop app.");
@@ -75,22 +71,21 @@ function App() {
     let notifiedRevision = -1;
     async function tick() {
       if (!active || inFlight || movingStep.current) return;
-      if (
-        current.current &&
-        (document.hidden || current.current.revision >= notifiedRevision)
-      )
+      const cached = cachedWorkspace();
+      if (cached && (document.hidden || cached.revision >= notifiedRevision))
         return;
       const requestedRevision = notifiedRevision;
       inFlight = true;
       try {
-        const snapshot = await readSnapshot();
+        const snapshot = await readWorkspace();
+        const previous = cachedWorkspace();
         if (
           active &&
           !movingStep.current &&
-          (!current.current ||
-            (!document.hidden && snapshot.revision > current.current.revision))
+          (!previous ||
+            (!document.hidden && snapshot.revision > previous.revision))
         )
-          applySnapshot(snapshot);
+          publishWorkspace(snapshot);
       } catch {
         if (active) setError("Falcon could not load its local workspace.");
       } finally {
@@ -112,18 +107,18 @@ function App() {
       document.removeEventListener("visibilitychange", resume);
       flushChanges.current = null;
     };
-  }, [applySnapshot, readSnapshot]);
+  }, []);
   const run = useCallback(
     async (command: Command, direction?: Slide) => {
       if (direction && movingStep.current) return false;
       if (direction) movingStep.current = true;
       if (command.type !== "open-gmail-setup") setError("");
       try {
-        if ((await window.falcon.run(command)) === false) return false;
+        if ((await executeCommand(command)) === false) return false;
         if (direction) {
-          const snapshot = await readSnapshot();
+          const snapshot = await readWorkspace();
           await animateNavigation(() => {
-            applySnapshot(snapshot);
+            publishWorkspace(snapshot);
             main.current?.scrollTo(0, 0);
             window.scrollTo(0, 0);
           }, direction);
@@ -152,7 +147,7 @@ function App() {
         }
       }
     },
-    [applySnapshot, readSnapshot, refresh],
+    [refresh],
   );
   if (!data)
     return (
@@ -261,8 +256,12 @@ function App() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <>
-    <TitleBar />
-    <App />
-  </>,
+  <QueryClientProvider client={queryClient}>
+    <LazyMotion features={domAnimation}>
+      <MotionConfig reducedMotion="user">
+        <TitleBar />
+        <App />
+      </MotionConfig>
+    </LazyMotion>
+  </QueryClientProvider>,
 );

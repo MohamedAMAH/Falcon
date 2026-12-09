@@ -1,55 +1,20 @@
-.sp-main {
-  view-transition-name: work-area;
+@reference "./theme.css";
+
+html[data-setup-motion] .sp-main {
+  @apply overflow-x-hidden;
 }
-html[data-setup-motion] {
-  --setup-slide: min(8vw, 96px);
-}
+
 html[data-setup-motion="back"] {
   --setup-slide: calc(-1 * min(8vw, 96px));
 }
-html[data-setup-motion]::view-transition {
-  pointer-events: none;
-}
-html[data-setup-motion]::view-transition-old(root) {
-  display: none;
-}
-html[data-setup-motion]::view-transition-new(root) {
-  animation: none;
-}
-html[data-setup-motion]::view-transition-group(work-area) {
-  animation: none;
-  overflow: clip;
-}
-html[data-setup-motion]::view-transition-old(work-area) {
-  display: block;
-  mix-blend-mode: normal;
-  animation: setup-slide-out 145ms cubic-bezier(0.4, 0, 0.25, 1) both;
-}
-html[data-setup-motion]::view-transition-new(work-area) {
-  mix-blend-mode: normal;
-  animation: setup-slide-in 245ms cubic-bezier(0.16, 1, 0.3, 1) 80ms both;
-}
-@keyframes setup-slide-out {
-  to {
-    opacity: 0;
-    transform: translateX(calc(-1 * var(--setup-slide)));
-  }
-}
-@keyframes setup-slide-in {
-  from {
-    opacity: 0;
-    transform: translateX(var(--setup-slide));
-  }
-}
 
 .sp-desktop .sp-skip-link {
-  position: fixed;
+  @apply fixed;
   z-index: 20;
   top: 12px;
   left: 12px;
   padding: 8px 12px;
-  background: var(--lime);
-  color: var(--ink);
+  @apply bg-lime text-ink;
   transform: translateY(-160%);
 }
 .sp-desktop .sp-skip-link:focus {
@@ -62,7 +27,7 @@ html[data-setup-motion]::view-transition-new(work-area) {
   font-weight: 560;
 }
 .sp-live-menu.sp-picker-menu {
-  position: fixed;
+  @apply fixed;
   z-index: 10;
   right: auto;
   font-size: 0.84rem;
@@ -71,10 +36,10 @@ html[data-setup-motion]::view-transition-new(work-area) {
 
 .sp-documents .sp-drop[data-dragging],
 .sp-documents .sp-file[data-dragging] {
-  background: var(--lime-soft);
+  @apply bg-lime-soft;
 }
 .sp-ai-limits {
-  display: grid;
+  @apply grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
@@ -84,87 +49,79 @@ html[data-setup-motion]::view-transition-new(work-area) {
   }
 }
 .sp-cv-file strong {
-  overflow-wrap: anywhere;
+  @apply wrap-anywhere;
 }
 .sp-cv-file {
-  flex-wrap: wrap;
+  @apply flex-wrap;
 }
 .sp-cv-name {
-  display: grid;
+  @apply grid;
   gap: 1px;
-  flex: 1;
+  @apply flex-1;
   min-width: 9rem;
-  color: var(--ink);
+  @apply text-ink;
 }
 .sp-cv-name .sp-picker-trigger {
   justify-content: flex-start;
   justify-self: start;
   width: auto;
-  max-width: 100%;
+  @apply max-w-full;
   min-height: 30px;
   padding: 0 7px;
   background: transparent;
 }
 .sp-cv-name .sp-picker-value {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply block overflow-hidden text-ellipsis whitespace-nowrap;
 }
 .sp-cv-status {
-  margin: 0;
-  color: var(--muted);
+  @apply m-0 text-muted;
   font-size: 0.84rem;
 }
 .sp-cv-previews h2 {
-  margin: 0;
+  @apply m-0;
   font-size: 1.08rem;
 }
 .sp-cv-previews p {
   margin: 4px 0 0;
-  color: var(--muted);
+  @apply text-muted;
 }
 .sp-cv-pdfs {
-  display: grid;
+  @apply grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 .sp-cv-pdf {
-  min-width: 0;
-  margin: 0;
+  @apply min-w-0 m-0;
   padding: 12px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--card);
+  @apply bg-card;
 }
 .sp-cv-pdf figcaption {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  @apply flex items-baseline justify-between;
   gap: 8px;
   margin-bottom: 10px;
 }
 .sp-cv-pdf figcaption small {
-  color: var(--muted);
+  @apply text-muted;
 }
 .sp-cv-pdf p[role="status"] {
-  display: flex;
-  align-items: center;
+  @apply flex items-center;
   gap: 7px;
 }
 .sp-cv-pdf-pages {
-  display: grid;
+  @apply grid;
   justify-items: center;
   gap: 8px;
   max-height: 65vh;
-  overflow: auto;
+  @apply overflow-auto;
   scrollbar-gutter: stable both-edges;
 }
 .sp-cv-pdf-pages canvas {
-  display: block;
+  @apply block;
   width: auto;
   height: auto;
-  max-width: 100%;
+  @apply max-w-full;
   max-height: 62vh;
   object-fit: contain;
   background: white;
@@ -172,22 +129,21 @@ html[data-setup-motion]::view-transition-new(work-area) {
   border-radius: 4px;
 }
 .sp-cv-source {
-  flex-wrap: wrap;
+  @apply flex-wrap;
 }
 .sp-cv-source > span {
   flex: 1 1 225px;
-  overflow-wrap: anywhere;
+  @apply wrap-anywhere;
 }
 .sp-cv-approve {
-  display: flex;
+  @apply flex;
   justify-content: flex-end;
-  align-items: center;
+  @apply items-center;
 }
 .sp-cv-approve > span {
-  display: inline-flex;
-  align-items: center;
+  @apply inline-flex items-center;
   gap: 6px;
-  color: var(--forest);
+  @apply text-forest;
 }
 @media (max-width: 620px) {
   .sp-cv-pdfs {
@@ -196,24 +152,21 @@ html[data-setup-motion]::view-transition-new(work-area) {
 }
 .sp-cv-tools,
 .sp-busy {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  @apply flex flex-wrap items-center;
   justify-content: flex-start;
   gap: 10px;
 }
 .sp-cv-tools .sp-seg {
-  flex: none;
+  @apply flex-none;
 }
 .sp-documents .sp-seg button[aria-pressed="true"] {
-  background: var(--forest);
-  color: var(--card);
+  @apply bg-forest text-card;
 }
 .sp-attachments h2,
 .sp-document-editor h3,
 .sp-cv-overview h2,
 .sp-cv-version h3 {
-  margin: 0;
+  @apply m-0;
   font-size: 1rem;
   font-weight: 600;
 }
@@ -221,7 +174,7 @@ html[data-setup-motion]::view-transition-new(work-area) {
   scroll-margin-block-start: 16px;
 }
 .sp-review-collapse {
-  display: grid;
+  @apply grid;
   grid-template-rows: 1fr;
   transition:
     grid-template-rows 220ms var(--out),
@@ -232,95 +185,89 @@ html[data-setup-motion]::view-transition-new(work-area) {
   opacity: 0;
 }
 .sp-review-collapse-body {
-  min-height: 0;
-  overflow: hidden;
+  @apply min-h-0 overflow-hidden;
 }
 .sp-cv-progress {
-  display: flex;
-  align-items: center;
+  @apply flex items-center;
   gap: 12px;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--card);
+  @apply bg-card;
   font-size: 0.92rem;
 }
 .sp-cv-progress .sp-drop-progress {
-  flex: none;
-  margin: 0;
-  background: var(--well);
+  @apply flex-none m-0 bg-well;
 }
 .sp-cv-versions {
-  display: grid;
+  @apply grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
   gap: 10px;
 }
 .sp-cv-version {
-  display: flex;
-  flex-direction: column;
+  @apply flex flex-col;
   gap: 10px;
 }
 .sp-cv-overview .sp-cv-version ul {
   grid-template-columns: minmax(0, 1fr);
-  margin: 0;
+  @apply m-0;
 }
 .sp-cv-version li {
   gap: 12px;
 }
 .sp-cv-version li small {
-  flex: none;
+  @apply flex-none;
 }
 .sp-cv-version > button {
   align-self: flex-start;
   margin-top: auto;
 }
 .sp-cv-version .sp-cv-saved {
-  display: inline-flex;
-  align-items: center;
+  @apply inline-flex items-center;
   gap: 5px;
-  color: var(--forest);
+  @apply text-forest;
 }
 .sp-document-editor {
-  display: grid;
+  @apply grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
-  align-items: start;
+  @apply items-start;
   gap: 12px;
 }
 .sp-document-editor .master {
-  display: grid;
+  @apply grid;
   gap: 10px;
-  min-width: 0;
+  @apply min-w-0;
   padding: 14px;
   border-radius: 14px;
-  background: var(--card);
+  @apply bg-card;
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .sp-document-editor .stack,
 .sp-document-editor .entry-editor,
 .sp-document-editor fieldset {
-  display: grid;
+  @apply grid;
   gap: 10px;
 }
 .sp-document-editor fieldset {
-  min-width: 0;
+  @apply min-w-0;
   border: 1px solid var(--line);
   border-radius: 10px;
   padding: 10px;
 }
 .sp-document-editor .field {
-  display: grid;
+  @apply grid;
   gap: 5px;
-  min-width: 0;
+  @apply min-w-0;
 }
 .sp-document-editor textarea,
 .sp-document-editor input:not([type="checkbox"]) {
-  width: 100%;
+  @apply w-full;
   border: 1px solid var(--rule);
   border-radius: 9px;
   padding: 8px 10px;
   background: #fcfcf7;
   font: inherit;
-  color: var(--ink);
+  @apply text-ink;
 }
 .sp-document-editor input[type="number"] {
   appearance: textfield;
@@ -330,7 +277,7 @@ html[data-setup-motion]::view-transition-new(work-area) {
   appearance: none;
 }
 .sp-document-editor .fields {
-  display: grid;
+  @apply grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 10px;
 }
@@ -338,29 +285,27 @@ html[data-setup-motion]::view-transition-new(work-area) {
 .sp-document-editor .panel-heading,
 .sp-document-editor .check,
 .sp-document-editor .tag {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  @apply flex flex-wrap items-center;
   gap: 7px;
 }
 .sp-document-editor .panel-heading {
-  justify-content: space-between;
+  @apply justify-between;
 }
 .sp-document-editor .cv-display > .panel-heading {
   margin-bottom: 12px;
 }
 .sp-document-editor .cv-review-actions {
-  display: flex;
+  @apply flex;
   justify-content: flex-end;
   margin-top: 4px;
 }
 .cv-aligned-row {
-  display: grid;
+  @apply grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   gap: 8px;
 }
 .cv-display input.cv-aligned-detail {
-  text-align: right;
+  @apply text-right;
 }
 .cv-source-divider {
   border-top: 1px solid var(--sage);
@@ -375,29 +320,26 @@ html[data-setup-motion]::view-transition-new(work-area) {
   list-style: decimal;
 }
 .cv-display .cv-numbered li::before {
-  display: none;
+  @apply hidden;
 }
 .sp-connected-form .panel {
   box-shadow: none;
-  border-color: var(--line);
+  @apply border-line;
 }
 .sp-document-editor small {
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.79rem;
 }
 .sp-document-editor button:not(.sp-picker-trigger, .sp-primary) {
-  display: inline-flex;
-  align-items: center;
+  @apply inline-flex items-center;
   gap: 6px;
   min-height: 33px;
   padding: 6px 11px;
-  border-radius: 999px;
-  background: var(--well);
+  @apply rounded-pill bg-well;
   font-size: 0.84rem;
 }
 .sp-document-editor button.primary {
-  background: var(--forest);
-  color: var(--card);
+  @apply bg-forest text-card;
 }
 .sp-document-editor button:disabled {
   opacity: 0.65;
@@ -412,42 +354,39 @@ textarea.bullets {
 .sp-document-editor .field > span {
   font-size: 0.8rem;
   font-weight: 600;
-  color: var(--muted);
+  @apply text-muted;
 }
 .link-rows {
-  display: grid;
+  @apply grid;
   gap: 6px;
 }
 .link-row {
-  display: grid;
+  @apply grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) auto;
   gap: 6px;
-  align-items: center;
+  @apply items-center;
 }
 .sp-document-editor .link-row button {
   width: 33px;
-  padding: 0;
-  justify-content: center;
+  @apply p-0 justify-center;
 }
 
 .sp-documents .sp-drop.is-loading {
-  background: var(--well);
+  @apply bg-well;
   cursor: progress;
-  justify-content: center;
+  @apply justify-center;
 }
 .sp-drop-progress {
-  display: grid;
+  @apply grid;
   place-items: center;
   width: 36px;
   height: 36px;
   margin-bottom: 2px;
   border-radius: 50%;
-  background: var(--card);
-  color: var(--moss);
+  @apply bg-card text-moss;
 }
 .sp-attachment-actions {
-  display: flex;
-  flex-wrap: wrap;
+  @apply flex flex-wrap;
   gap: 8px;
 }
 .sp-upload-row {
@@ -458,26 +397,26 @@ textarea.bullets {
     var(--upload-button-width) + var(--upload-action-height) +
       var(--upload-row-gap)
   );
-  display: grid;
+  @apply grid;
   grid-template-columns:
     minmax(
       0,
       calc((100% - var(--empty-actions-width)) / 2 - var(--upload-row-gap))
     )
     minmax(0, 1fr) auto;
-  align-items: end;
+  @apply items-end;
   gap: var(--upload-row-gap);
 }
 .sp-upload-row > .sp-field {
-  min-width: 0;
+  @apply min-w-0;
 }
 .sp-upload-actions {
-  display: flex;
+  @apply flex;
 }
 .sp-upload-actions .sp-upload-action {
-  flex: none;
+  @apply flex-none;
   inline-size: var(--upload-button-width);
-  justify-content: center;
+  @apply justify-center;
   min-block-size: var(--upload-action-height);
   margin-inline-end: var(--upload-row-gap);
   padding: 0 11px;
@@ -492,31 +431,29 @@ textarea.bullets {
   inline-size: 0;
   margin-inline-end: 0;
   padding-inline: 0;
-  overflow: hidden;
+  @apply overflow-hidden;
   visibility: hidden;
 }
 .sp-upload-actions .sp-upload-remove {
-  flex: none;
+  @apply flex-none;
   inline-size: var(--upload-action-height);
   interpolate-size: allow-keywords;
   min-block-size: var(--upload-action-height);
-  justify-content: center;
-  overflow: hidden;
-  padding: 0;
+  @apply justify-center overflow-hidden p-0;
   background: var(--rust-soft);
-  color: var(--rust);
+  @apply text-rust;
   transition:
     inline-size 200ms var(--out),
     padding-inline 200ms var(--out),
     background 160ms;
 }
 .sp-upload-remove svg {
-  flex: none;
+  @apply flex-none;
 }
 .sp-upload-remove span {
-  overflow: hidden;
+  @apply overflow-hidden;
   min-inline-size: 0;
-  white-space: nowrap;
+  @apply whitespace-nowrap;
 }
 .sp-upload-actions .sp-upload-remove.is-filled {
   inline-size: max-content;
@@ -527,36 +464,32 @@ textarea.bullets {
 }
 .sp-document-editor .cv-review-actions .sp-primary {
   min-height: 40px;
-  justify-content: center;
+  @apply justify-center;
 }
 .sp-upload-filename {
-  display: flex;
-  align-items: center;
+  @apply flex items-center;
   gap: 8px;
-  width: 100%;
+  @apply w-full;
   min-height: 35px;
   padding: 0 11px;
   border: 1px solid var(--rule);
   border-radius: 8px;
   background: #fcfcf7;
-  color: var(--ink);
+  @apply text-ink;
   font-size: 0.84rem;
-  text-align: left;
+  @apply text-left;
 }
 .sp-upload-filename.is-empty {
-  color: var(--muted);
+  @apply text-muted;
 }
 .sp-upload-filename svg {
-  flex: none;
-  color: var(--moss);
+  @apply flex-none text-moss;
 }
 .sp-upload-filename span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  @apply overflow-hidden text-ellipsis whitespace-nowrap;
 }
 button.sp-upload-filename:hover {
-  border-color: var(--sage);
+  @apply border-sage;
 }
 @media (max-width: 650px) {
   .sp-upload-row {
@@ -570,46 +503,45 @@ button.sp-upload-filename:hover {
 
 /* CV details shown as found: values are editable in place, nothing more. */
 .cv-display .cv-person {
-  display: grid;
+  @apply grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 8px 12px;
 }
 .cv-display .cv-detail,
 .cv-display .cv-links {
-  display: grid;
+  @apply grid;
   gap: 4px;
-  min-width: 0;
+  @apply min-w-0;
 }
 .cv-display .cv-label {
   font-size: 0.74rem;
   font-weight: 600;
-  color: var(--muted);
+  @apply text-muted;
 }
 .cv-display :is(input:not([type="checkbox"]), textarea) {
-  width: 100%;
-  min-width: 0;
+  @apply w-full min-w-0;
   padding: 4px 7px;
   border: 1px solid var(--rule, var(--line));
   border-radius: 7px;
-  background: var(--card);
+  @apply bg-card;
   font: inherit;
   font-size: 0.86rem;
   line-height: 1.4;
-  color: var(--ink);
+  @apply text-ink;
   transition:
     background 140ms,
     border-color 140ms;
 }
 .cv-display :is(input:not([type="checkbox"]), textarea):hover {
-  background: var(--well);
+  @apply bg-well;
 }
 .cv-display :is(input:not([type="checkbox"]), textarea):focus {
   outline: none;
-  border-color: var(--moss);
+  @apply border-moss;
   background: #fcfcf7;
 }
 .cv-display .cv-link {
-  display: grid;
+  @apply grid;
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.8fr);
   gap: 6px;
 }
@@ -617,14 +549,14 @@ button.sp-upload-filename:hover {
   font-weight: 560;
 }
 .cv-display .cv-link input[type="url"] {
-  color: var(--moss);
+  @apply text-moss;
 }
 .cv-display .cv-sections {
-  display: grid;
+  @apply grid;
   gap: 14px;
 }
 .cv-display .cv-section {
-  display: grid;
+  @apply grid;
   gap: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
@@ -633,10 +565,10 @@ button.sp-upload-filename:hover {
   max-width: 22rem;
   font-size: 0.86rem;
   font-weight: 650;
-  color: var(--forest);
+  @apply text-forest;
 }
 .cv-display .cv-entry {
-  display: grid;
+  @apply grid;
   gap: 5px;
   padding: 8px 12px 10px;
   border-radius: 10px;
@@ -647,23 +579,22 @@ button.sp-upload-filename:hover {
 }
 .cv-display input.cv-subtitle {
   font-size: 0.84rem;
-  color: var(--muted);
+  @apply text-muted;
 }
 .cv-display .cv-body-group,
 .cv-display :is(.cv-bullets, .cv-prose) {
-  display: grid;
+  @apply grid;
   gap: 4px;
 }
 .cv-display :is(.cv-bullets, .cv-prose) {
-  margin: 0;
+  @apply m-0;
 }
 .cv-display .cv-bullets {
   padding-left: 12px;
 }
 .cv-display textarea.cv-body-text,
 .sp-document-editor .cv-display textarea.cv-body-text {
-  display: block;
-  min-height: 0;
+  @apply block min-h-0;
   resize: none;
   field-sizing: content;
 }
@@ -671,26 +602,24 @@ button.sp-upload-filename:hover {
   margin-top: 6px;
 }
 .cv-display .cv-options {
-  display: flex;
-  flex-wrap: wrap;
+  @apply flex flex-wrap;
   gap: 4px 16px;
   margin-top: 8px;
   font-size: 0.8rem;
-  color: var(--muted);
+  @apply text-muted;
 }
 .cv-display .cv-bullets li {
-  position: relative;
-  list-style: none;
+  @apply relative list-none;
 }
 .cv-display .cv-bullets li::before {
   content: "";
-  position: absolute;
+  @apply absolute;
   left: -9px;
   top: 0.85em;
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--sage);
+  @apply bg-sage;
 }
 .cv-display input[type="checkbox"] {
   accent-color: var(--forest);
@@ -701,7 +630,7 @@ button.sp-upload-filename:hover {
    doubled class beats .sp-stack in setup.css, which loads after this file,
    and align-content keeps the rows from stretching to fill the page. */
 .sp-stack.sp-applying {
-  gap: 0;
+  @apply gap-0;
   align-content: start;
 }
 /* Both rows share one padding so icons and text line up across them. */
@@ -714,48 +643,45 @@ button.sp-upload-filename:hover {
   min-height: 178px;
 }
 .sp-choice-tile .sp-choice-icon {
-  display: grid;
+  @apply grid;
   place-items: center;
   width: 36px;
   height: 36px;
   margin-bottom: 6px;
   border-radius: 10px;
-  background: var(--well);
-  color: var(--forest);
+  @apply bg-well text-forest;
   transition:
     background 220ms,
     color 220ms;
 }
 .sp-choice-tile[aria-checked="true"] .sp-choice-icon {
-  background: var(--forest);
-  color: var(--lime);
+  @apply bg-forest text-lime;
 }
 .sp-choice-tile .sp-choice-text {
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.84rem;
   line-height: 1.45;
 }
 .sp-choice-tile .sp-choice-need {
   margin-top: auto;
   padding-top: 10px;
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.78rem;
 }
 .sp-choice-tile .sp-choice-need b {
-  color: var(--ink);
+  @apply text-ink;
   font-weight: 600;
 }
 /* The cover letter question slides out from under the cards: its row grows
    open while the content moves down from behind them. */
 .sp-letter-reveal {
-  display: grid;
+  @apply grid;
   grid-template-rows: 1fr;
 }
 .sp-letter-question {
-  display: grid;
+  @apply grid;
   gap: 10px;
-  min-height: 0;
-  overflow: hidden;
+  @apply min-h-0 overflow-hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
   .sp-letter-reveal.is-animated {
@@ -772,7 +698,7 @@ button.sp-upload-filename:hover {
 }
 .sp-applying-note {
   margin: 16px 0 0;
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.8rem;
 }
 @keyframes sp-reveal-row {
@@ -806,12 +732,12 @@ button.sp-upload-filename:hover {
 
 /* AI step, Jev screen: the key field opens under the switch */
 .sp-engine-jev-key {
-  display: grid;
+  @apply grid;
   gap: 6px;
   padding-top: 12px;
 }
 .sp-engine-jev-key > small {
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.78rem;
   line-height: 1.45;
 }
@@ -822,52 +748,47 @@ button.sp-upload-filename:hover {
   padding-block: 11px;
 }
 .sp-route-pick {
-  display: grid;
+  @apply grid;
   justify-items: end;
   gap: 2px;
-  text-align: right;
+  @apply text-right;
 }
 .sp-route-pick b {
   font-size: 0.86rem;
   font-weight: 600;
 }
 .sp-route-pick small {
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.78rem;
 }
 .sp-route-pick small:empty {
-  display: none;
+  @apply hidden;
 }
 .sp-route-summary-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  @apply flex items-center justify-between;
   gap: 12px;
   margin-top: 16px;
 }
 .sp-route-summary-foot .sp-applying-note {
-  margin: 0;
+  @apply m-0;
 }
 
 /* AI step, who does what: one card per task */
 .sp-routes {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
+  @apply list-none m-0 p-0 grid;
   gap: 10px;
 }
 .sp-route {
-  display: grid;
+  @apply grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 176px;
   grid-template-areas:
     "task task task"
     "model fallback limit";
   gap: 10px 12px;
-  align-items: end;
+  @apply items-end;
   padding: 14px 16px;
   border-radius: 14px;
-  background: var(--card);
+  @apply bg-card;
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .sp-route.has-effort {
@@ -878,9 +799,7 @@ button.sp-upload-filename:hover {
 }
 .sp-route > .sp-route-task {
   grid-area: task;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  @apply flex flex-wrap items-baseline;
   gap: 4px 10px;
 }
 .sp-route-task strong {
@@ -888,14 +807,12 @@ button.sp-upload-filename:hover {
   font-weight: 620;
 }
 .sp-route-task small {
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.8rem;
 }
 .sp-route-jev {
   padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--lime-soft);
-  color: var(--forest);
+  @apply rounded-pill bg-lime-soft text-forest;
   font-size: 0.72rem;
   font-style: normal;
   font-weight: 600;
@@ -914,23 +831,18 @@ button.sp-upload-filename:hover {
 }
 /* The stepper and "One at a time" take the same box: full column, 38px */
 .sp-route-limit .sp-stepper {
-  width: 100%;
-  justify-content: space-between;
+  @apply w-full justify-between;
   padding: 5px;
 }
 .sp-route-limit .sp-stepper output {
-  flex: 1;
-  min-width: 0;
+  @apply flex-1 min-w-0;
 }
 .sp-route-limit > small {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  @apply flex items-center justify-center;
   min-height: 38px;
-  border-radius: 999px;
-  background: var(--well);
+  @apply rounded-pill bg-well;
   box-shadow: inset 0 0 0 1px var(--line);
-  color: var(--muted);
+  @apply text-muted;
   font-size: 0.8rem;
 }
 @media (max-width: 720px) {
@@ -946,7 +858,7 @@ button.sp-upload-filename:hover {
 
 /* A block that slides open and closed in place, like the reveal rows */
 .sp-collapse {
-  display: grid;
+  @apply grid;
   grid-template-rows: 0fr;
   transition: grid-template-rows 900ms var(--out);
 }
@@ -954,8 +866,7 @@ button.sp-upload-filename:hover {
   grid-template-rows: 1fr;
 }
 .sp-collapse-body {
-  min-height: 0;
-  overflow: hidden;
+  @apply min-h-0 overflow-hidden;
 }
 .sp-collapse-body > * {
   opacity: 0;
@@ -980,12 +891,11 @@ button.sp-upload-filename:hover {
 
 /* A notice whose icon sits in its title line */
 .sp-notice-title {
-  display: flex;
-  align-items: center;
+  @apply flex items-center;
   gap: 8px;
 }
 .sp-notice-title > svg {
-  flex: none;
+  @apply flex-none;
 }
 .sp-notice.is-warn .sp-notice-title > svg {
   color: var(--amber);
@@ -993,9 +903,7 @@ button.sp-upload-filename:hover {
 
 /* A subscription that is not ready yet: install and recheck sit inside its tile */
 .sp-account-tile .sp-account-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  @apply flex flex-wrap items-center;
   gap: 6px 10px;
   padding-top: 6px;
 }

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type Ref } from "react";
+import { Fragment, useEffect, useRef, useState, type Ref } from "react";
+import { m, useReducedMotion } from "framer-motion";
 import {
   AlertTriangle,
   ChevronLeft,
@@ -34,7 +35,7 @@ import {
   setupCvDocuments,
 } from "../shared/setup-cv";
 import type { Run } from "./ui";
-import { animateNavigation, type Slide } from "./navigation-motion";
+import { animateNavigation, easeOut, type Slide } from "./navigation-motion";
 import { useSetupDraft, useSetupSecret } from "./setup-draft";
 import { screenIndex, setupScreens, SetupPips } from "./setup/progress";
 import { ApplyingChoice, applyingChosen } from "./setup-applying";
@@ -79,6 +80,8 @@ export function SetupWelcome({
   error: string;
   begin: () => void;
 }) {
+  const reduced = useReducedMotion();
+  const rise = reduced ? false : { opacity: 0, y: 12 };
   return (
     <div className="sp-app sp-desktop" data-phase="welcome">
       <header className="sp-top">
@@ -97,23 +100,50 @@ export function SetupWelcome({
         <div className="sp-content">
           <div className="sp-moment sp-welcome">
             <div className="sp-mark">
-              <img src={logo} alt="" />
+              <m.img
+                src={logo}
+                alt=""
+                initial={reduced ? false : {
+                  opacity: 0, scale: 0.7, rotate: -10, filter: "blur(6px)",
+                }}
+                animate={{ opacity: 1, scale: 1, rotate: 0, filter: "blur(0px)" }}
+                transition={{ duration: 0.9, ease: easeOut }}
+              />
             </div>
             <h1 id="sp-title" tabIndex={-1}>
-              <span>Welcome</span> <span>to</span> <span>Falcon</span>
+              {["Welcome", "to", "Falcon"].map((word, index) => (
+                <Fragment key={word}>
+                  {index > 0 && " "}
+                  <m.span
+                    className={index === 2 ? "inline-block text-forest" : "inline-block"}
+                    initial={reduced ? false : { opacity: 0, y: 22, filter: "blur(8px)" }}
+                    animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
+                    transition={{ duration: 0.8, delay: reduced ? 0 : 0.28 + index * 0.08, ease: easeOut }}
+                  >
+                    {word}
+                  </m.span>
+                </Fragment>
+              ))}
             </h1>
-            <p>
+            <m.p
+              initial={rise}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.7, delay: reduced ? 0 : 0.62, ease: easeOut }}
+            >
               {ONBOARDING_COMPLETE} short steps, about ten minutes. You can
               change <strong>everything</strong> later.
-            </p>
+            </m.p>
             {error && <small role="alert">{error}</small>}
-            <button
+            <m.button
               type="button"
               className="sp-primary sp-large"
               onClick={begin}
+              initial={rise}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.7, delay: reduced ? 0 : 0.76, ease: easeOut }}
             >
               Get started <ChevronRight size={16} aria-hidden="true" />
-            </button>
+            </m.button>
           </div>
         </div>
       </main>

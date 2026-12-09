@@ -4,8 +4,9 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
+import { m, useReducedMotion } from "framer-motion";
+import { useStore } from "zustand";
 import {
   Activity as ActivityIcon,
   Briefcase,
@@ -28,11 +29,13 @@ import { ErrorMessage, stamp, type ScreenProps } from "../ui";
 import { fromSnapshot, laneLabels } from "./live";
 import {
   cx,
+  createDashboardNavigation,
   DashContext,
   type Dash,
   type Screen,
   type ConnectionTab,
 } from "./state";
+import { easeOut } from "../navigation-motion";
 import { Today } from "./today";
 import { AutomationPreview, ProfilePreview, SearchPreview } from "./previews";
 import { Jobs } from "./jobs";
@@ -137,13 +140,10 @@ export function Dashboard({
   run,
   error,
 }: ScreenProps & { error: string }) {
-  const [screen, setScreen] = useState<Screen>("today");
-  const [selected, setSelected] = useState<number | null>(null);
-  const [sourceFilter, setSourceFilter] = useState<string | null>(null);
-  const [jobSection, setJobSection] = useState<Dash["jobSection"]>();
-  const [connectionTab, setConnectionTab] = useState<ConnectionTab>("ai");
-  const [route, setRoute] = useState(0);
-  const [direction, setDirection] = useState(1);
+  const [navigation] = useState(createDashboardNavigation);
+  const { screen, selected, sourceFilter, jobSection, connectionTab, route, direction } =
+    useStore(navigation);
+  const reduceMotion = useReducedMotion();
   const navRef = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
   const [pill, setPill] = useState<{ top: number; height: number }>();
@@ -210,13 +210,15 @@ export function Dashboard({
     section?: Dash["jobSection"],
     tab: ConnectionTab = "ai",
   ) {
-    setDirection(order(nextScreen) >= order(screen) ? 1 : -1);
-    setScreen(nextScreen);
-    setSelected(job);
-    setJobSection(section);
-    setSourceFilter(source);
-    setConnectionTab(tab);
-    setRoute((value) => value + 1);
+    navigation.setState((current) => ({
+      direction: order(nextScreen) >= order(current.screen) ? 1 : -1,
+      screen: nextScreen,
+      selected: job,
+      jobSection: section,
+      sourceFilter: source,
+      connectionTab: tab,
+      route: current.route + 1,
+    }));
   }
 
   const dash: Dash = {
@@ -227,8 +229,7 @@ export function Dashboard({
     openJob: (id, section) => navigate("jobs", id, null, section),
     selected,
     select: (id) => {
-      setSelected(id);
-      setJobSection(undefined);
+      navigation.setState({ selected: id, jobSection: undefined });
     },
     jobSection,
     searching,
@@ -356,7 +357,7 @@ export function Dashboard({
               )}
               <button
                 type="button"
-                className="db-primary db-wide"
+                className="db-primary w-full"
                 onClick={search}
                 disabled={searching || data.paused.sorting}
               >
@@ -373,13 +374,15 @@ export function Dashboard({
             </div>
           )}
         </aside>
-        <main
+        <m.main
           id="workspace"
           tabIndex={-1}
           ref={main}
           className="db-main"
           key={route}
-          style={{ "--enter-y": `${direction * 14}px` } as CSSProperties}
+          initial={reduceMotion ? false : { opacity: 0, y: direction * 14 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.32, ease: easeOut }}
         >
           {error && <ErrorMessage message={error} />}
           {screen === "today" && <Today />}
@@ -394,7 +397,7 @@ export function Dashboard({
           {screen === "profile" && <ProfileScreen />}
           {screen === "search" && <SearchScreen />}
           {screen === "workflow" && <WorkflowScreen />}
-        </main>
+        </m.main>
         <footer className="db-statusbar">
           <span className="db-status-item">
             <i
