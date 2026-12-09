@@ -206,6 +206,8 @@ export interface SetupDrafts {
   applying?: {
     mode?: ApplyingMode;
     coverLetter?: boolean;
+    /** Asked with tailoring; saved to the profile when the step is done. */
+    cvLanguage?: Profile["preferredLanguage"];
   };
   // The starting AI route and optional Jev connection selected during setup.
   engine?: {

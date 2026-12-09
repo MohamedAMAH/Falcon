@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import {
@@ -34,7 +35,6 @@ import {
 } from "../../shared/places";
 import type { Place, WorkMode } from "../../shared/types";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
-import { Dropdown } from "../dropdown";
 import { PlacePicker } from "./place-picker";
 export interface StepDef {
   short: string;
@@ -313,14 +313,15 @@ export function SourceBudget({
         <small>Results per run</small>
         {recommended && <small>{recommended} recommended to start</small>}
       </div>
-      <Stepper
+      <Choices
+        label="Results per run"
+        layout="compact"
+        options={[...new Set([10, 20, 30, 50, 100, value])]
+          .filter((amount) => amount > 0)
+          .sort((a, b) => a - b)
+          .map((amount) => ({ value: amount, label: String(amount) }))}
         value={value}
         onChange={onChange}
-        min={0}
-        max={500}
-        step={10}
-        unit="results"
-        label="Results"
       />
     </div>
   );
@@ -342,7 +343,7 @@ export function Empty({
 }
 
 const cvLanguages = [
-  { value: "posting", label: "Match the posting" },
+  { value: "posting", label: "Same as the posting" },
   { value: "en", label: "English" },
   { value: "de", label: "German" },
 ] as const;
@@ -355,21 +356,17 @@ export function CvLanguage({
   onChange: (value: (typeof cvLanguages)[number]["value"]) => void;
 }) {
   return (
-    <div className="sp-row">
-      <span>
-        <strong>CV language</strong>
-        <small>Used for tailored application documents.</small>
-      </span>
-      <span className="sp-row-picker">
-        <Dropdown
-          appearance="setup"
-          label="CV language"
-          value={value}
-          options={cvLanguages}
-          onChange={onChange}
-        />
-      </span>
-    </div>
+    <Question
+      title="Which language should your CV be in?"
+      hint="Falcon writes each tailored CV and letter in this language."
+    >
+      <Choices
+        label="CV language"
+        options={cvLanguages}
+        value={value}
+        onChange={onChange}
+      />
+    </Question>
   );
 }
 
@@ -472,9 +469,9 @@ export function PlaceRanking({
   }, [places]);
 
   return (
-    <Section
-      title="Where you want to work"
-      note="Put smaller places above any area that covers them."
+    <Question
+      title="Where do you want to work?"
+      hint="Put smaller places above any area that covers them."
     >
       <ol ref={ranking} className="sp-list sp-ranking">
         {places.map((place, index) => {
@@ -653,7 +650,7 @@ export function PlaceRanking({
           {proposedCoverage}
         </p>
       )}
-    </Section>
+    </Question>
   );
 }
 
@@ -665,63 +662,309 @@ export function OpportunityChoices({
   onChange: (selected: Opportunity[]) => void;
 }) {
   return (
-    <Group
-      label="Preferred opportunity types"
-      hint="Today and Jobs show these types by default. Falcon also saves and sorts other postings it finds."
+    <Question
+      title="Which kinds of jobs do you want?"
+      hint="Today and Jobs show these by default. Falcon still saves and sorts the others it finds."
     >
       <div className="sp-type-groups">
         {opportunityGroups.map((group) => (
-          <div
-            key={group.label}
-            role="group"
-            aria-label={group.label}
-            className="sp-field"
-          >
+          <div key={group.label} className="sp-q-part">
             <small>{group.label}</small>
-            <div className="sp-toggles">
-              {group.types.map((type) => (
-                <button
-                  key={type}
-                  type="button"
-                  aria-pressed={selected.includes(type)}
-                  onClick={() =>
-                    onChange(
-                      selected.includes(type)
-                        ? selected.filter((item) => item !== type)
-                        : [...selected, type],
-                    )
-                  }
-                >
-                  {opportunityLabel(type)}
-                </button>
-              ))}
-            </div>
+            <MultiChoices
+              label={group.label}
+              options={group.types.map((type) => ({
+                value: type,
+                label: opportunityLabel(type),
+              }))}
+              values={selected.filter((type) => group.types.includes(type))}
+              onChange={(values) =>
+                onChange([
+                  ...selected.filter((type) => !group.types.includes(type)),
+                  ...values,
+                ])
+              }
+            />
           </div>
         ))}
       </div>
-    </Group>
+    </Question>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Questionnaire parts: a question, then answers you click.            */
+/* ------------------------------------------------------------------ */
+
+export type ChoiceOption<T> = { value: T; label: string; hint?: string };
+
+/* One question on a setup page: the question, an optional hint, then its
+   answers. */
+export function Question({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: ReactNode;
+  children: ReactNode;
+}) {
+  const id = useId();
+  return (
+    <div className="sp-q" role="group" aria-labelledby={id}>
+      <h3 id={id} className="sp-q-title">
+        {title}
+      </h3>
+      {hint && <p className="sp-q-hint">{hint}</p>}
+      {children}
+    </div>
+  );
+}
+
+function moveWithArrows(
+  event: KeyboardEvent<HTMLDivElement>,
+  count: number,
+  from: number,
+  pick: (index: number) => void,
+) {
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[
+    event.key
+  ];
+  if (!step) return;
+  event.preventDefault();
+  const next = (Math.max(from, 0) + step + count) % count;
+  pick(next);
+  const radios = event.currentTarget.querySelectorAll<HTMLElement>("[role=radio]");
+  radios[next]?.focus();
+}
+
+/* Pick one: answers with a round mark. Short answers sit in a row; "grid"
+   puts longer ones in two columns; "compact" drops the mark for tight
+   spots such as a number of jobs. */
+export function Choices<T extends string | number>({
+  label,
+  options,
+  value,
+  onChange,
+  layout = "row",
+}: {
+  label: string;
+  options: readonly ChoiceOption<T>[];
+  value: T | undefined;
+  onChange: (value: T) => void;
+  layout?: "row" | "grid" | "compact";
+}) {
+  const selected = options.findIndex((option) => option.value === value);
+  return (
+    <div
+      className={cx("sp-chips", `is-${layout}`)}
+      role="radiogroup"
+      aria-label={label}
+      onKeyDown={(event) =>
+        moveWithArrows(event, options.length, selected, (index) =>
+          onChange(options[index].value),
+        )
+      }
+    >
+      {options.map((option, index) => {
+        const checked = option.value === value;
+        return (
+          <button
+            key={String(option.value)}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            tabIndex={checked || (selected < 0 && index === 0) ? 0 : -1}
+            className="sp-chip"
+            onClick={() => onChange(option.value)}
+          >
+            <span className="sp-chip-mark" aria-hidden="true" />
+            <span className="sp-chip-body">
+              <span>{option.label}</span>
+              {option.hint && <small>{option.hint}</small>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* Pick any: the same answers with a square mark. */
+export function MultiChoices<T extends string>({
+  label,
+  options,
+  values,
+  onChange,
+  layout = "row",
+}: {
+  label: string;
+  options: readonly ChoiceOption<T>[];
+  values: readonly T[];
+  onChange: (values: T[]) => void;
+  layout?: "row" | "grid";
+}) {
+  return (
+    <div
+      className={cx("sp-chips", `is-${layout}`)}
+      role="group"
+      aria-label={label}
+    >
+      {options.map((option) => {
+        const checked = values.includes(option.value);
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="checkbox"
+            aria-checked={checked}
+            className="sp-chip"
+            onClick={() =>
+              onChange(
+                checked
+                  ? values.filter((value) => value !== option.value)
+                  : [...values, option.value],
+              )
+            }
+          >
+            <span className="sp-chip-mark" aria-hidden="true" />
+            <span className="sp-chip-body">
+              <span>{option.label}</span>
+              {option.hint && <small>{option.hint}</small>}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* Yes or no, as two answers: No first, as forms usually put it. */
+export function YesNo({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <Choices
+      label={label}
+      options={[
+        { value: "no", label: "No" },
+        { value: "yes", label: "Yes" },
+      ]}
+      value={value ? "yes" : "no"}
+      onChange={(answer) => onChange(answer === "yes")}
+    />
+  );
+}
+
+/* A number picked from common values. "Other" opens one plain field for
+   an exact number; `none` adds an answer that leaves the number unset. */
+export function AmountChoices({
+  label,
+  presets,
+  value,
+  onChange,
+  format,
+  unit,
+  min,
+  max,
+  none,
+  fallback,
+}: {
+  label: string;
+  presets: readonly number[];
+  value: number | null;
+  onChange: (value: number | null) => void;
+  format: (value: number) => string;
+  unit: string;
+  min: number;
+  max: number;
+  /** Label of the answer that leaves the number unset, such as "Ask me" */
+  none?: string;
+  /** The number "Other" starts from when nothing is set */
+  fallback: number;
+}) {
+  const custom = value !== null && !presets.includes(value);
+  const [other, setOther] = useState(custom);
+  const [typed, setTyped] = useState(value === null ? "" : String(value));
+  const current =
+    other || custom ? "other" : value === null ? "none" : String(value);
+  const options: ChoiceOption<string>[] = [
+    ...(none ? [{ value: "none", label: none }] : []),
+    ...presets.map((preset) => ({
+      value: String(preset),
+      label: format(preset),
+    })),
+    { value: "other", label: "Other" },
+  ];
+  return (
+    <>
+      <Choices
+        label={label}
+        options={options}
+        value={current}
+        onChange={(answer) => {
+          if (answer === "other") {
+            const start = value ?? fallback;
+            setOther(true);
+            setTyped(String(start));
+            onChange(start);
+            return;
+          }
+          setOther(false);
+          onChange(answer === "none" ? null : Number(answer));
+        }}
+      />
+      {current === "other" && (
+        <span className="sp-amount">
+          <input
+            className="sp-input sp-input-amount"
+            type="text"
+            inputMode="numeric"
+            aria-label={`${label}, exact number`}
+            value={typed}
+            onChange={(event) => {
+              const digits = event.target.value.replace(/\D/g, "").slice(0, 7);
+              setTyped(digits);
+              const number = Number(digits);
+              if (digits && number >= min && number <= max) onChange(number);
+            }}
+            onBlur={() => {
+              const number = Math.min(max, Math.max(min, Number(typed) || min));
+              setTyped(String(number));
+              onChange(number);
+            }}
+          />
+          <span>{unit}</span>
+        </span>
+      )}
+    </>
   );
 }
 
 export const STEPS: StepDef[] = [
   {
     short: "Answers",
-    title: "Set up your applications",
-    note: "Choose a CV language and save answers Falcon can reuse on application forms.",
+    title: "Answers for application forms",
+    note: "Falcon fills these in for you when a form asks.",
   },
   {
     short: "Search",
-    title: "What are you looking for?",
-    note: "These decide which postings Falcon collects and how it sorts them.",
+    title: "About the jobs you want",
+    note: "Falcon collects and sorts postings from these answers.",
   },
   {
     short: "Sources",
-    title: "Where should Falcon look?",
-    note: "Free sources run on every search. Paid sources stay off until you set a budget.",
+    title: "Where Falcon looks",
+    note: "Pick as many as you like. More sources means more jobs.",
   },
   {
     short: "Inbox",
-    title: "Follow the replies",
+    title: "Following up on replies",
     note: "Optional. You can connect an inbox later from Connections.",
     optional: true,
   },

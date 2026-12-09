@@ -27,6 +27,7 @@ import {
   setupFormId,
 } from "./live-forms";
 import { Complete } from "./moments";
+import { screenIndex, setupScreens, SetupPips } from "./progress";
 
 const [answers, search, sources, inbox] = STEPS;
 const forms: Partial<Record<number, StepDef>> = {
@@ -143,47 +144,6 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
           <img src={logo} alt="" />
           <strong>Falcon</strong>
         </div>
-        {current && (
-          <div className="sp-progress">
-            <span className="sp-count">
-              Step <b>{step}</b> of {COUNT}
-              <span className="sp-count-name">{current.short}</span>
-            </span>
-            <ol className="sp-pips" aria-label="Setup progress">
-              {setupStepNames.map((label, index) => {
-                const position = index + 1;
-                return (
-                  <li
-                    key={label}
-                    className={
-                      position < step
-                        ? "is-done"
-                        : position === step
-                          ? "is-current"
-                          : undefined
-                    }
-                  >
-                    <button
-                      disabled={position >= step || saving}
-                      onClick={() => go(position)}
-                      aria-label={`${label}${position < step ? ", done. Return to this step" : position === step ? ", current step" : ""}`}
-                      title={label}
-                    />
-                  </li>
-                );
-              })}
-            </ol>
-            {current.optional && (
-              <button
-                className="sp-ghost"
-                disabled={saving}
-                onClick={() => go(step + 1)}
-              >
-                Skip
-              </button>
-            )}
-          </div>
-        )}
       </header>
       <main id="workspace" className="sp-main" ref={main} tabIndex={-1}>
         <div className="sp-content" key={step} ref={content}>
@@ -241,28 +201,61 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
           >
             <ChevronLeft size={16} aria-hidden="true" /> Back
           </button>
-          <button
-            className="sp-primary"
-            type={formId ? "submit" : "button"}
-            form={formId}
-            disabled={saving}
-            onClick={formId ? undefined : () => go(step + 1)}
-          >
-            {saving ? (
-              <>
-                <RefreshCw size={16} className="sp-spin" aria-hidden="true" />{" "}
-                Saving…
-              </>
-            ) : step === COUNT ? (
-              <>
-                Finish setup <Check size={16} />
-              </>
-            ) : (
-              <>
-                Continue <ChevronRight size={16} aria-hidden="true" />
-              </>
+          <div className="sp-foot-steps">
+            <SetupPips
+              current={screenIndex(step - 1)}
+              busy={saving}
+              onPick={(index) => {
+                const target = setupScreens[index];
+                // An AI screen: open the AI step on it.
+                if (target.screen)
+                  void run({
+                    type: "setup-draft",
+                    patch: {
+                      engine: {
+                        ...data.setupDrafts?.engine,
+                        screen: target.screen,
+                      },
+                    },
+                  }).then(() => go(target.step + 1));
+                else go(target.step + 1);
+              }}
+            />
+            <small>Everything can be changed later.</small>
+          </div>
+          <div className="sp-foot-next">
+            {current.optional && (
+              <button
+                className="sp-ghost"
+                disabled={saving}
+                onClick={() => go(step + 1)}
+              >
+                Skip
+              </button>
             )}
-          </button>
+            <button
+              className="sp-primary"
+              type={formId ? "submit" : "button"}
+              form={formId}
+              disabled={saving}
+              onClick={formId ? undefined : () => go(step + 1)}
+            >
+              {saving ? (
+                <>
+                  <RefreshCw size={16} className="sp-spin" aria-hidden="true" />{" "}
+                  Saving…
+                </>
+              ) : step === COUNT ? (
+                <>
+                  Finish setup <Check size={16} />
+                </>
+              ) : (
+                <>
+                  Continue <ChevronRight size={16} aria-hidden="true" />
+                </>
+              )}
+            </button>
+          </div>
         </footer>
       )}
       <p className="sp-live" aria-live="polite">

@@ -859,7 +859,7 @@ button.sp-upload-filename:hover {
 }
 .sp-route {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 140px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 176px;
   grid-template-areas:
     "task task task"
     "model fallback limit";
@@ -871,7 +871,7 @@ button.sp-upload-filename:hover {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .sp-route.has-effort {
-  grid-template-columns: minmax(0, 1.3fr) minmax(105px, 0.63fr) minmax(0, 1fr) 140px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(105px, 0.63fr) minmax(0, 1fr) 176px;
   grid-template-areas:
     "task task task task"
     "model effort fallback limit";

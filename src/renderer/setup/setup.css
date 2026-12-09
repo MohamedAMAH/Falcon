@@ -2020,3 +2020,249 @@ code {
 .sp-summary dd {
   text-align: right;
 }
+
+/* Footer: Back on the left, the steps with the hint under them in the
+   middle, Continue (and Skip) on the right. */
+.sp-foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.sp-foot > .sp-back {
+  justify-self: start;
+}
+.sp-foot-steps {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+.sp-foot-steps small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.sp-foot-next {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: 8px;
+}
+/* Steps start at the top instead of the middle of the window */
+.sp-content:has(.sp-step) {
+  margin: 0 auto;
+}
+/* Back: a white button that answers hover and press like Continue */
+.sp-foot > .sp-back {
+  padding: 0 17px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    0 6px 14px -8px #1d231833;
+}
+.sp-foot > .sp-back:hover:not(:disabled) {
+  background: #fff;
+  color: var(--ink);
+}
+.sp-foot > .sp-back:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+.sp-foot > .sp-back svg {
+  transition: transform 220ms var(--out);
+}
+.sp-foot > .sp-back:hover:not(:disabled) svg {
+  transform: translateX(-2px);
+}
+.sp-foot > .sp-back:disabled {
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* ==================================================================== */
+/* Questionnaire: a question, an optional hint, then answers you click. */
+/* ==================================================================== */
+.sp-q {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.sp-q-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.sp-q-hint {
+  margin: -6px 0 2px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+/* Questions breathe more than the rows inside them */
+.sp-stack > .sp-q + .sp-q,
+.sp-stack > .sp-q + .sp-section,
+.sp-stack > .sp-section + .sp-q {
+  margin-top: 10px;
+}
+.sp-applying > .sp-q + .sp-q,
+.sp-letter-question > .sp-q + .sp-q {
+  margin-top: 24px;
+}
+.sp-letter-question > .sp-q:first-child {
+  margin-top: 22px;
+}
+/* A labelled part inside a question, such as one group of job types */
+.sp-q-part {
+  display: grid;
+  gap: 8px;
+}
+.sp-q-part > small {
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+/* Answers */
+.sp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sp-chips.is-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.sp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 9px 16px 9px 13px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 0.93rem;
+  font-weight: 530;
+  text-align: left;
+  transition:
+    background 160ms,
+    box-shadow 160ms;
+}
+.sp-chip:hover {
+  box-shadow: inset 0 0 0 1px var(--sage);
+}
+.sp-chip[aria-checked="true"] {
+  background: var(--lime-soft);
+  box-shadow: inset 0 0 0 1.5px var(--forest);
+}
+.sp-chip-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fcfcf8;
+  box-shadow: inset 0 0 0 1.5px var(--rule);
+  transition:
+    background 160ms,
+    box-shadow 160ms;
+}
+.sp-chip[role="radio"][aria-checked="true"] .sp-chip-mark {
+  background: var(--lime);
+  box-shadow: inset 0 0 0 5px var(--forest);
+}
+.sp-chip[role="checkbox"] .sp-chip-mark {
+  border-radius: 4px;
+}
+.sp-chip[role="checkbox"][aria-checked="true"] .sp-chip-mark {
+  background: var(--forest);
+  box-shadow: none;
+}
+.sp-chip[role="checkbox"][aria-checked="true"] .sp-chip-mark::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border: solid var(--lime);
+  border-width: 0 0 2px 2px;
+  rotate: -45deg;
+  translate: 0 -1px;
+}
+.sp-chip-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.sp-chip-body small {
+  color: var(--muted);
+  font-size: 0.84rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+/* Two columns: longer answers, mark at the top */
+.sp-chips.is-grid .sp-chip {
+  align-items: flex-start;
+  padding: 12px 14px;
+}
+.sp-chips.is-grid .sp-chip-mark {
+  margin-top: 2px;
+}
+/* Compact: small numbers side by side, no mark */
+.sp-chips.is-compact {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.sp-chips.is-compact .sp-chip {
+  flex: 1;
+  justify-content: center;
+  min-width: 34px;
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: 10px;
+}
+.sp-chips.is-compact .sp-chip-mark {
+  display: none;
+}
+/* "Other": one plain field for an exact number */
+.sp-amount {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+.sp-input.sp-input-amount {
+  width: 140px;
+  font-variant-numeric: tabular-nums;
+}
+.sp-type-groups {
+  display: grid;
+  gap: 14px;
+}
+
+@media (max-width: 620px) {
+  .sp-chips.is-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Pages read like a form: a topic title, a line under it, then questions,
+   in a narrower column. Wide screens (task cards, CV previews) keep room. */
+.sp-content:has(.sp-step) {
+  width: min(100%, 660px);
+}
+.sp-content:has(.sp-routes, .sp-cv-previews, .sp-documents) {
+  width: min(100%, 760px);
+}
+.sp-step > .sp-head {
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+}
+.sp-step > .sp-head h1 {
+  font-size: 2.1rem;
+  font-weight: 650;
+  letter-spacing: -0.035em;
+}
+.sp-step > .sp-head p {
+  margin-top: 10px;
+}
+.sp-step {
+  gap: 28px;
+}

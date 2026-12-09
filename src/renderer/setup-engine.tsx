@@ -1,12 +1,9 @@
 import type { ReactNode } from "react";
 import {
   AlertTriangle,
-  Check,
   CreditCard,
   KeyRound,
   Layers,
-  ListFilter,
-  MailCheck,
 } from "lucide-react";
 import {
   apiModelIdentity,
@@ -32,7 +29,7 @@ import { Dropdown } from "./dropdown";
 import type { subscriptionModelChoices } from "./model-choices";
 import { ModelEffortPicker } from "./model-effort";
 import { ChoiceTiles, type Choice } from "./setup-applying";
-import { CredentialInput, Stepper } from "./setup/steps";
+import { Choices, CredentialInput, Question, YesNo } from "./setup/steps";
 
 /* The AI step has four screens, one question each:
    1. choose: what Falcon runs on (subscription, API keys, or both);
@@ -109,20 +106,22 @@ export function EngineChoice({
 }) {
   return (
     <div className="sp-stack sp-applying sp-engine">
-      <ChoiceTiles
-        label="What Falcon runs on"
-        size="large"
-        choices={heavyChoices}
-        value={value.heavy}
-        onChange={(heavy) =>
-          onChange((current) =>
-            current.heavy === heavy
-              ? current
-              : // New defaults are picked for the new choice.
-                { ...current, heavy, routes: undefined },
-          )
-        }
-      />
+      <Question title="What should Falcon run on?">
+        <ChoiceTiles
+          label="What should Falcon run on?"
+          size="large"
+          choices={heavyChoices}
+          value={value.heavy}
+          onChange={(heavy) =>
+            onChange((current) =>
+              current.heavy === heavy
+                ? current
+                : // New defaults are picked for the new choice.
+                  { ...current, heavy, routes: undefined },
+            )
+          }
+        />
+      </Question>
 
       {/* Always mounted, so it slides closed as well as open. */}
       <div
@@ -148,9 +147,6 @@ export function EngineChoice({
         </div>
       </div>
 
-      <p className="sp-applying-note">
-        You can change <strong>everything</strong> later.
-      </p>
     </div>
   );
 }
@@ -162,19 +158,17 @@ export function EngineChoice({
 const jevTasks = [
   {
     task: "sorting" as const,
-    title: "Screen postings",
+    question: "Screen postings with Jev?",
     text: (target: string) =>
       `Drops the clear misfits before ${target} sorts the rest.`,
-    sends: "postings and your CV details",
-    icon: <ListFilter size={20} aria-hidden="true" />,
+    sends: "Postings and your CV details go to TypeSafe.",
   },
   {
     task: "inbox" as const,
-    title: "Match replies",
+    question: "Match replies with Jev?",
     text: (target: string) =>
       `Links replies in your inbox to the right application, instead of ${target}.`,
-    sends: "excerpts from emails that look like replies",
-    icon: <MailCheck size={20} aria-hidden="true" />,
+    sends: "Excerpts from emails that look like replies go to TypeSafe.",
   },
 ];
 
@@ -193,42 +187,20 @@ export function JevChoice({
   const target = runsOn(value);
   return (
     <div className="sp-stack sp-applying sp-engine">
-      <div
-        className="sp-tiles sp-choice-tiles is-small"
-        role="group"
-        aria-label="What Jev handles"
-      >
-        {jevTasks.map(({ task, title, text, sends, icon }) => {
-          const checked = Boolean(value.jev?.[task]);
-          return (
-            <button
-              key={task}
-              type="button"
-              role="checkbox"
-              aria-checked={checked}
-              className="sp-tile sp-choice-tile"
-              onClick={() =>
-                onChange((current) => ({
-                  ...current,
-                  jev: { ...current.jev, [task]: !checked },
-                }))
-              }
-            >
-              <span className="sp-tile-mark">
-                {checked && (
-                  <Check size={13} strokeWidth={3} aria-hidden="true" />
-                )}
-              </span>
-              <span className="sp-choice-icon">{icon}</span>
-              <strong>{title}</strong>
-              <span className="sp-choice-text">{text(target)}</span>
-              <span className="sp-choice-need">
-                Sends TypeSafe: <b>{sends}</b>.
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {jevTasks.map(({ task, question, text, sends }) => (
+        <Question key={task} title={question} hint={`${text(target)} ${sends}`}>
+          <YesNo
+            label={question}
+            value={Boolean(value.jev?.[task])}
+            onChange={(yes) =>
+              onChange((current) => ({
+                ...current,
+                jev: { ...current.jev, [task]: yes },
+              }))
+            }
+          />
+        </Question>
+      ))}
 
       <div className={`sp-collapse${on ? " is-open" : ""}`} inert={!on}>
         <div className="sp-collapse-body">
@@ -244,7 +216,7 @@ export function JevChoice({
       </div>
 
       <p className="sp-applying-note">
-        Pick one, both, or neither. When Jev is unsure, {target} decides.
+        When Jev is unsure, {target} decides.
       </p>
     </div>
   );
@@ -552,12 +524,14 @@ export function AiRoutes({
               <span className="sp-field sp-route-limit">
                 <span className="sp-field-label">At once</span>
                 {limit ? (
-                  <Stepper
+                  <Choices
                     label={`${label} at once`}
+                    layout="compact"
+                    options={[...new Set([1, 2, 3, 5, limits[limit]])]
+                      .filter((amount) => amount <= MAX_CONCURRENT_JOBS)
+                      .sort((a, b) => a - b)
+                      .map((amount) => ({ value: amount, label: String(amount) }))}
                     value={limits[limit]}
-                    min={1}
-                    max={MAX_CONCURRENT_JOBS}
-                    unit={limits[limit] === 1 ? "job" : "jobs"}
                     onChange={(next) => onLimit(limit, next)}
                   />
                 ) : (

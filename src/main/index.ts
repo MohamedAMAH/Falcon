@@ -867,7 +867,9 @@ async function run(command: Command) {
           applying.mode !== "as-is" &&
           applying.mode !== "tailored") ||
           (applying.coverLetter !== undefined &&
-            typeof applying.coverLetter !== "boolean"))
+            typeof applying.coverLetter !== "boolean") ||
+          (applying.cvLanguage !== undefined &&
+            !["posting", "en", "de"].includes(applying.cvLanguage)))
       )
         throw new Error("Choose a supported applying approach.");
       store.saveSetupDraft(command.patch);

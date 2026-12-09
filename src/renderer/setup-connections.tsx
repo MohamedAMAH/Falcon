@@ -18,7 +18,11 @@ import type {
   Settings,
   Snapshot,
 } from "../shared/types";
-import { modelChoices, selectedModels, subscriptionModelChoices } from "./model-choices";
+import {
+  modelChoices,
+  selectedModels,
+  subscriptionModelChoices,
+} from "./model-choices";
 import {
   emptyAttachmentRow,
   initialAttachmentRows,
@@ -32,6 +36,7 @@ import {
 import type { Run } from "./ui";
 import { animateNavigation, type Slide } from "./navigation-motion";
 import { useSetupDraft, useSetupSecret } from "./setup-draft";
+import { screenIndex, setupScreens, SetupPips } from "./setup/progress";
 import { ApplyingChoice, applyingChosen } from "./setup-applying";
 import {
   AiRoutes,
@@ -298,7 +303,9 @@ export function ConnectionSetup({
   const setApiKey = (key: ApiProvider, value: string) =>
     (key === "openai" ? setOpenaiKey : setAnthropicKey)(value);
   const apiKeys =
-    engine.heavy === "subscription" ? { openai: "", anthropic: "" } : enteredKeys;
+    engine.heavy === "subscription"
+      ? { openai: "", anthropic: "" }
+      : enteredKeys;
   const phase = engine.screen ?? (engine.routes ? "routes" : "choose");
   const [customizing, setCustomizing] = useState(false);
   const draft = {
@@ -311,8 +318,12 @@ export function ConnectionSetup({
   const [loadedCatalog, setLoadedCatalog] = useState<ApiModelCatalog>();
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const catalog = loadedCatalog ?? data.modelApiCatalog ?? {};
-  const keyedProviders = apiProviders.filter((provider) => apiKeys[provider].trim());
-  const builtInProviders = keyedProviders.filter((provider) => !catalog[provider]);
+  const keyedProviders = apiProviders.filter((provider) =>
+    apiKeys[provider].trim(),
+  );
+  const builtInProviders = keyedProviders.filter(
+    (provider) => !catalog[provider],
+  );
   const [documentBusy, setDocumentBusy] = useState("");
   const [emptyAttachment] = useState(emptyAttachmentRow);
   const [editedAttachments, setEditedAttachments] =
@@ -337,7 +348,10 @@ export function ConnectionSetup({
   const jevScreen = aiStep && phase === "jev";
   const apiSelection = routing
     ? JSON.stringify([
-        Object.values(engine.routes ?? {}).map(({ primary, fallback }) => [primary, fallback]),
+        Object.values(engine.routes ?? {}).map(({ primary, fallback }) => [
+          primary,
+          fallback,
+        ]),
         catalog.openai?.updatedAt,
         catalog.anthropic?.updatedAt,
       ])
@@ -377,7 +391,9 @@ export function ConnectionSetup({
       .finally(() => {
         if (active) setLoadingCatalog(false);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [needsCatalog]);
   const browser = data.settings.step === SETUP_STEP.browser;
   const documents = data.settings.step === SETUP_STEP.documents;
@@ -385,11 +401,15 @@ export function ConnectionSetup({
   const step = data.settings.step + 1;
   const signedIn = subscriptionModelChoices(draft, data.providers);
   const selectedSubscriptions = engine.subscriptions ?? [];
-  const chosenSubscriptions = signedIn.filter(({ provider }) => selectedSubscriptions.includes(provider));
+  const chosenSubscriptions = signedIn.filter(({ provider }) =>
+    selectedSubscriptions.includes(provider),
+  );
   const subscriptions = engine.heavy === "api" ? [] : chosenSubscriptions;
-  const provider = subscriptions.some(({ provider }) => provider === draft.provider)
+  const provider = subscriptions.some(
+    ({ provider }) => provider === draft.provider,
+  )
     ? draft.provider
-    : subscriptions[0]?.provider ?? draft.provider;
+    : (subscriptions[0]?.provider ?? draft.provider);
   const ready = chosenSubscriptions.length > 0;
   const { mode } = setupApplying(profile, applying);
   const tailored = mode === "tailored";
@@ -414,15 +434,22 @@ export function ConnectionSetup({
         : jevScreen
           ? !jevReady(engine, typesafeKey)
           : routing
-          ? checkingApiKeys ||
-            !routesReady(engine, routeTasks, subscriptions, apiKeys, provider, catalog)
-          : documents
-            ? Boolean(cvIssue || documentBusy)
-            : !browser && (checking || !ready);
+            ? checkingApiKeys ||
+              !routesReady(
+                engine,
+                routeTasks,
+                subscriptions,
+                apiKeys,
+                provider,
+                catalog,
+              )
+            : documents
+              ? Boolean(cvIssue || documentBusy)
+              : !browser && (checking || !ready);
   const title = choosing
-    ? "How should Falcon apply?"
+    ? "About your applications"
     : choosingEngine
-      ? "What should Falcon run on?"
+      ? "The AI behind Falcon"
       : connecting
         ? engine.heavy === "api"
           ? "Add your API keys"
@@ -430,16 +457,16 @@ export function ConnectionSetup({
             ? "Connect your subscription and API key"
             : "Connect your subscription"
         : jevScreen
-          ? "Let Jev take the bulk work"
+          ? "A helper for the bulk work"
           : routing
             ? customizing
-              ? "Choose who does what"
-              : "Here’s who does what"
+              ? "Who does each task"
+              : "Who does each task"
             : documents
-            ? "Bring your CV"
-            : browser
-              ? "Connect the browser"
-              : "Choose your AI";
+              ? "Bring your CV"
+              : browser
+                ? "Connect the browser"
+                : "Choose your AI";
 
   async function recheck() {
     setChecking(true);
@@ -473,8 +500,7 @@ export function ConnectionSetup({
   }
 
   function previous() {
-    if (routing)
-      slideTo((current) => ({ ...current, screen: "jev" }), "back");
+    if (routing) slideTo((current) => ({ ...current, screen: "jev" }), "back");
     else if (jevScreen)
       slideTo((current) => ({ ...current, screen: "connect" }), "back");
     else if (connecting)
@@ -497,7 +523,13 @@ export function ConnectionSetup({
         setLoadedCatalog(models);
         slideTo(
           (current) => ({
-            ...withDefaultRoutes(current, subscriptions, apiKeys, provider, models),
+            ...withDefaultRoutes(
+              current,
+              subscriptions,
+              apiKeys,
+              provider,
+              models,
+            ),
             screen: "jev",
           }),
           "forward",
@@ -515,14 +547,27 @@ export function ConnectionSetup({
     setSaving(true);
     try {
       if (documents) await finishDocuments(attachmentChanges);
-      else if (choosing || browser) await advance();
+      else if (choosing)
+        // The CV language is asked here with tailoring; save it with the step.
+        await advance(
+          applying.mode === "tailored" && applying.cvLanguage
+            ? {
+                profile: {
+                  ...data.settings.profile,
+                  preferredLanguage: applying.cvLanguage,
+                },
+              }
+            : undefined,
+        );
+      else if (browser) await advance();
       else
         await advance({
           provider,
-          ...(data.providers[provider]?.models?.length && selectedModels(
-            { ...draft, provider },
-            modelChoices({ ...draft, provider }, data.providers[provider]),
-          )),
+          ...(data.providers[provider]?.models?.length &&
+            selectedModels(
+              { ...draft, provider },
+              modelChoices({ ...draft, provider }, data.providers[provider]),
+            )),
           concurrency,
           ...(tailored && { tailoringConcurrency }),
           applyingConcurrency,
@@ -551,7 +596,8 @@ export function ConnectionSetup({
                 disabled={checking || saving}
                 onClick={() =>
                   setEngine((current) => {
-                    const selected = current.subscriptions ?? selectedSubscriptions;
+                    const selected =
+                      current.subscriptions ?? selectedSubscriptions;
                     return {
                       ...current,
                       subscriptions: selected.includes(key)
@@ -562,7 +608,9 @@ export function ConnectionSetup({
                 }
               >
                 <span className="sp-tile-mark">
-                  {selected && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                  {selected && (
+                    <Check size={13} strokeWidth={3} aria-hidden="true" />
+                  )}
                 </span>
                 <strong>{account.name}</strong>
                 <small>
@@ -575,7 +623,9 @@ export function ConnectionSetup({
             <div className="sp-tile sp-account-tile" key={key}>
               <strong>{account.name}</strong>
               <small>
-                <i className={`sp-status is-${status === "other" ? "api-key" : status}`} />
+                <i
+                  className={`sp-status is-${status === "other" ? "api-key" : status}`}
+                />
                 {checking ? "Checking" : authLabels[status]}
               </small>
               {!checking && (status === "signed-out" || status === "other") && (
@@ -589,9 +639,12 @@ export function ConnectionSetup({
                   <button
                     type="button"
                     className="sp-quiet"
-                    onClick={() => void run({ type: "provider-install", provider: key })}
+                    onClick={() =>
+                      void run({ type: "provider-install", provider: key })
+                    }
                   >
-                    <ExternalLink size={14} aria-hidden="true" /> Install {account.name}
+                    <ExternalLink size={14} aria-hidden="true" /> Install{" "}
+                    {account.name}
                   </button>
                 )}
                 <Recheck checking={checking} onClick={() => void recheck()} />
@@ -632,45 +685,6 @@ export function ConnectionSetup({
           <img src={logo} alt="" />
           <strong>Falcon</strong>
         </div>
-        <div className="sp-progress">
-          <span className="sp-count">
-            Step <b>{step}</b> of {steps.length}
-            <span className="sp-count-name">{steps[step - 1]}</span>
-          </span>
-          <ol className="sp-pips" aria-label="Setup progress">
-            {steps.map((label, index) => (
-              <li
-                key={label}
-                className={
-                  index < step - 1
-                    ? "is-done"
-                    : index === step - 1
-                      ? "is-current"
-                      : undefined
-                }
-              >
-                <button
-                  type="button"
-                  disabled={index >= step - 1 || busy}
-                  aria-current={index === step - 1 ? "step" : undefined}
-                  aria-label={label}
-                  title={label}
-                  onClick={() => back(index)}
-                />
-              </li>
-            ))}
-          </ol>
-          {browser && (
-            <button
-              type="button"
-              className="sp-ghost"
-              disabled={saving}
-              onClick={() => void next()}
-            >
-              Skip
-            </button>
-          )}
-        </div>
       </header>
       <main id="workspace" ref={main} tabIndex={-1} className="sp-main">
         <div className="sp-content" key={`${step}-${phase}`}>
@@ -681,7 +695,7 @@ export function ConnectionSetup({
               </h1>
               <p>
                 {choosing
-                  ? "Choose once. Falcon sets up the rest around your choice."
+                  ? "Falcon shapes the rest of setup around these answers."
                   : choosingEngine
                     ? "Everything that uses AI runs on it, from sorting jobs to applying."
                     : connecting
@@ -691,18 +705,18 @@ export function ConnectionSetup({
                           ? "Select a subscription and add at least one API key."
                           : "Select Codex, Claude Code, or both."
                       : jevScreen
-                        ? "Optional. Jev by TypeSafe is a small, fast model. Choose what it handles, or skip it."
+                        ? "Optional. Jev by TypeSafe is a small, fast model that can take the bulk work off your AI."
                         : routing
                           ? customizing
                             ? "Pick a model for each task from your signed-in subscriptions and connected APIs."
                             : "Falcon picked a model for each task. Customize it if you like."
                           : documents
-                          ? mode === "as-is"
-                            ? "Upload the PDF Falcon sends with every application."
-                            : "Upload your LaTeX CV and approve how it looks in English and German."
-                          : browser
-                            ? "Falcon opens application pages in BrowserOS Neo."
-                            : "Falcon uses your own subscription to read postings and write documents."}
+                            ? mode === "as-is"
+                              ? "Upload the PDF Falcon sends with every application."
+                              : "Upload your LaTeX CV and approve how it looks in English and German."
+                            : browser
+                              ? "Falcon opens application pages in BrowserOS Neo."
+                              : "Falcon uses your own subscription to read postings and write documents."}
               </p>
             </div>
             {error && (
@@ -724,7 +738,11 @@ export function ConnectionSetup({
               </p>
             )}
             {choosing ? (
-              <ApplyingChoice value={applying} onChange={setApplying} />
+              <ApplyingChoice
+                value={applying}
+                onChange={setApplying}
+                cvLanguage={profile.preferredLanguage}
+              />
             ) : choosingEngine ? (
               <EngineChoice value={engine} onChange={setEngine} />
             ) : jevScreen ? (
@@ -833,20 +851,65 @@ export function ConnectionSetup({
         >
           <ChevronLeft size={16} aria-hidden="true" /> Back
         </button>
-        <button
-          type="button"
-          className="sp-primary"
-          disabled={blocked || saving}
-          onClick={() => void next()}
-        >
-          {checkingApiKeys && keyedProviders.length > 0 ? (
-            <><RefreshCw className="sp-spin" size={16} aria-hidden="true" /> Checking API keys…</>
-          ) : connecting && saving ? (
-            <><RefreshCw className="sp-spin" size={16} aria-hidden="true" /> Loading models…</>
-          ) : (
-            <>Continue <ChevronRight size={16} aria-hidden="true" /></>
+        <div className="sp-foot-steps">
+          <SetupPips
+            current={screenIndex(data.settings.step, aiStep ? phase : undefined)}
+            busy={busy}
+            onPick={(index) => {
+              const target = setupScreens[index];
+              // Another AI screen while on the AI step: slide back to it.
+              if (aiStep && target.screen) {
+                slideTo(
+                  (current) => ({ ...current, screen: target.screen }),
+                  "back",
+                );
+                return;
+              }
+              // An AI screen from a later step: open the AI step on it.
+              if (target.screen)
+                void run({
+                  type: "setup-draft",
+                  patch: { engine: { ...engine, screen: target.screen } },
+                }).then(() => back(target.step));
+              else back(target.step);
+            }}
+          />
+          <small>Everything can be changed later.</small>
+        </div>
+        <div className="sp-foot-next">
+          {browser && (
+            <button
+              type="button"
+              className="sp-ghost"
+              disabled={saving}
+              onClick={() => void next()}
+            >
+              Skip
+            </button>
           )}
-        </button>
+          <button
+            type="button"
+            className="sp-primary"
+            disabled={blocked || saving}
+            onClick={() => void next()}
+          >
+            {checkingApiKeys && keyedProviders.length > 0 ? (
+              <>
+                <RefreshCw className="sp-spin" size={16} aria-hidden="true" />{" "}
+                Checking API keys…
+              </>
+            ) : connecting && saving ? (
+              <>
+                <RefreshCw className="sp-spin" size={16} aria-hidden="true" />{" "}
+                Loading models…
+              </>
+            ) : (
+              <>
+                Continue <ChevronRight size={16} aria-hidden="true" />
+              </>
+            )}
+          </button>
+        </div>
       </footer>
       <p className="sp-live" aria-live="polite">
         Step {step} of {steps.length}, {title}

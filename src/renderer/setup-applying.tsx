@@ -1,7 +1,7 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, FileCheck2, FilePen } from "lucide-react";
-import type { ApplyingMode, SetupDrafts } from "../shared/types";
-import { Switch } from "./setup/steps";
+import type { ApplyingMode, Profile, SetupDrafts } from "../shared/types";
+import { CvLanguage, Question, YesNo } from "./setup/steps";
 
 export type ApplyingDraft = NonNullable<SetupDrafts["applying"]>;
 
@@ -109,52 +109,61 @@ export function ChoiceTiles<Value extends string | boolean>({
 export function ApplyingChoice({
   value,
   onChange,
+  cvLanguage,
 }: {
   value: ApplyingDraft;
   onChange: (change: (current: ApplyingDraft) => ApplyingDraft) => void;
+  /** The saved CV language, shown until the user picks another */
+  cvLanguage: Profile["preferredLanguage"];
 }) {
   const [animateReveal, setAnimateReveal] = useState(false);
 
   return (
     <div className="sp-stack sp-applying">
-      <ChoiceTiles
-        label="How Falcon applies"
-        size="large"
-        choices={modes}
-        value={value.mode}
-        onChange={(mode) => {
-          if (!value.mode) setAnimateReveal(true);
-          onChange((current) => ({
-            ...current,
-            mode,
-            coverLetter: current.coverLetter ?? true,
-          }));
-        }}
-      />
+      <Question title="How should Falcon send your CV?">
+        <ChoiceTiles
+          label="How should Falcon send your CV?"
+          size="large"
+          choices={modes}
+          value={value.mode}
+          onChange={(mode) => {
+            if (!value.mode) setAnimateReveal(true);
+            onChange((current) => ({
+              ...current,
+              mode,
+              coverLetter: current.coverLetter ?? true,
+            }));
+          }}
+        />
+      </Question>
       {value.mode && (
         <div
           className={`sp-letter-reveal${animateReveal ? " is-animated" : ""}`}
         >
           <div className="sp-letter-question">
-            <div className="sp-row">
-              <span>
-                <strong>Write a cover letter for each job</strong>
-                <small>A one-page letter written for the posting.</small>
-              </span>
-              <Switch
-                on={value.coverLetter ?? true}
+            <Question
+              title="Write a cover letter for each job?"
+              hint="A one-page letter written for the posting."
+            >
+              <YesNo
                 label="Write a cover letter for each job"
+                value={value.coverLetter ?? true}
                 onChange={(coverLetter) =>
                   onChange((current) => ({ ...current, coverLetter }))
                 }
               />
-            </div>
+            </Question>
+            {value.mode === "tailored" && (
+              <CvLanguage
+                value={value.cvLanguage ?? cvLanguage}
+                onChange={(language) =>
+                  onChange((current) => ({ ...current, cvLanguage: language }))
+                }
+              />
+            )}
           </div>
         </div>
       )}
-      <p className="sp-applying-note">
-        Falcon shapes the rest of setup around these choices.
-      </p>
     </div>
   );
 }
