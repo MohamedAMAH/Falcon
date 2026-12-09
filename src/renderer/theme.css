@@ -1,0 +1,22 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@source ".";
+
+@theme inline {
+  --font-geist: "Geist Variable", "Segoe UI", sans-serif;
+  --color-page: var(--page);
+  --color-card: var(--card);
+  --color-well: var(--well);
+  --color-line: var(--line);
+  --color-rule: var(--rule);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-sage: var(--sage);
+  --color-moss: var(--moss);
+  --color-forest: var(--forest);
+  --color-lime: var(--lime);
+  --color-lime-soft: var(--lime-soft);
+  --color-rust: var(--rust);
+  --radius-pill: 999px;
+}
