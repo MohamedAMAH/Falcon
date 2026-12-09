@@ -1,0 +1,618 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { Store } from "../dist/desktop/main/store.js";
+import { Engine } from "../dist/desktop/main/engine.js";
+import {
+  checkModelApiKey,
+  ModelApi,
+  ModelApiUnavailable,
+} from "../dist/desktop/main/model-api.js";
+import { sortJob } from "../dist/desktop/main/decisions.js";
+import { matchMail } from "../dist/desktop/main/mail.js";
+import {
+  matchApplicationAnswers,
+  newApplication,
+} from "../dist/desktop/main/applications.js";
+import { tailor, translateResume } from "../dist/desktop/main/documents.js";
+import { rewriteCvTex } from "../dist/desktop/main/cv-latex.js";
+import {
+  requestModel,
+  subscriptionRoutePause,
+} from "../dist/desktop/main/subscription.js";
+import {
+  apiModelInfo,
+  apiModelTarget,
+  routeEffortLevels,
+  subscriptionTarget,
+} from "../dist/desktop/shared/model-api.js";
+import { ONBOARDING_COMPLETE } from "../dist/desktop/shared/types.js";
+import { posting, sampleProfile } from "./samples.mjs";
+
+const clock = () => Date.parse("2026-12-07T10:00:00Z");
+function workspace(t) {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  return store;
+}
+
+test("the public catalog supplies models, prices, and advertised effort levels without credentials", async (t) => {
+  const store = workspace(t);
+  const model = "discovered-vision";
+  const target = apiModelTarget("openai", model);
+  const entry = {
+    id: model,
+    type: "chat",
+    name: "Discovered Vision",
+    api: { responses: { base_url: "https://provider.test/v1" } },
+    capabilities: {
+      structured_output: true,
+      reasoning: { effort: ["low", "deep", "deep", false] },
+    },
+    modalities: {
+      input: ["text", "image/jpeg", "image/png"],
+      output: ["text"],
+    },
+    limit: { output: 2048 },
+    cost: {
+      text: {
+        input: { price: 2 },
+        output: { price: 6 },
+      },
+    },
+  };
+  const requests = [];
+  let time = clock();
+  let offline = false;
+  const transport = async (target, init) => {
+    const url = new URL(target);
+    requests.push(url.pathname);
+    if (url.hostname === "models.dev") {
+      assert.equal(new Headers(init.headers).get("authorization"), null);
+      if (offline) return new Response(null, { status: 503 });
+      if (url.pathname.endsWith("/anthropic.json"))
+        return Response.json({
+          id: "anthropic",
+          models: {
+            [model]: { ...entry, api: { messages: {} } },
+          },
+        });
+      return Response.json({
+        id: "openai",
+        models: {
+          [model]: entry,
+          embeddings: { ...entry, id: "embeddings", type: "embedding" },
+          deprecated: { ...entry, id: "deprecated", status: "deprecated" },
+          unknown: { ...entry, id: "unknown", cost: {} },
+        },
+      });
+    }
+    if (url.hostname === "api.anthropic.com") {
+      assert.equal(JSON.parse(init.body).output_config.effort, "deep");
+      return claudeResponse({});
+    }
+    assert.equal(url.hostname, "api.openai.com");
+    assert.equal(init.headers.Authorization, "Bearer fixture-key");
+    if (url.pathname === `/v1/models/${model}`)
+      return Response.json({ id: model });
+    assert.equal(url.pathname, "/v1/responses");
+    const request = JSON.parse(init.body);
+    assert.equal(request.model, model);
+    assert.equal(request.max_output_tokens, 2048);
+    assert.equal(request.reasoning.effort, "deep");
+    return openAiResponse({});
+  };
+  const api = new ModelApi(
+    store,
+    () => "fixture-key",
+    transport,
+    () => time,
+  );
+  await Promise.all([
+    api.refreshCatalog(["openai"]),
+    api.refreshCatalog(["openai"]),
+  ]);
+  assert.equal(requests.length, 1);
+  const models = api.catalog().openai.models;
+  assert.deepEqual(
+    models.map(({ id }) => id),
+    [model],
+  );
+  const info = apiModelInfo(target, api.catalog());
+  assert.equal(info.supportsImages, true);
+  assert.equal(info.input, 2000);
+  assert.equal(info.output, 6000);
+  assert.deepEqual(routeEffortLevels(target, api.catalog(), {}), ["low", "deep"]);
+  assert.deepEqual(routeEffortLevels("gpt-6-luna", api.catalog(), {}), []);
+  const restarted = new ModelApi(
+    store,
+    () => "fixture-key",
+    transport,
+    () => time,
+  );
+  assert.equal(restarted.catalog().openai.models[0].id, model);
+  await restarted.checkKey("openai", "fixture-key", target);
+  assert.equal(
+    (await restarted.run(target, "Read this page.", {}, "cv", [], "deep")).model,
+    model,
+  );
+  assert.deepEqual(requests, [
+    "/experimental/v2.0/providers/openai.json",
+    `/v1/models/${model}`,
+    "/v1/responses",
+  ]);
+  await restarted.refreshCatalog(["anthropic"]);
+  assert.equal(
+    (await restarted.run(apiModelTarget("anthropic", model), "Read this page.", {}, "cv", [], "deep")).model,
+    model,
+  );
+  time += 25 * 60 * 60_000;
+  offline = true;
+  await restarted.refreshCatalog(["openai"]);
+  assert.deepEqual(restarted.catalog().openai.models, models);
+});
+
+test("tasks use their selected subscription and can fall back to the other without an API", async (t) => {
+  const store = workspace(t);
+  const codex = subscriptionTarget("codex", "gpt-6.2-sol");
+  const claude = subscriptionTarget("claude", "haiku");
+  const settings = {
+    ...store.settings(),
+    provider: "codex",
+    modelApi: {
+      routes: {
+        sorting: { primary: claude, effort: "high", fallback: codex },
+        applying: { primary: codex },
+      },
+    },
+  };
+  const executed = [];
+  const runner = async ({ provider, models, reasoningEffort }) => {
+    executed.push([provider, models[provider], reasoningEffort]);
+    return { output: "{}", model: models[provider] };
+  };
+  const route = (task) =>
+    requestModel(
+      store,
+      settings,
+      task,
+      null,
+      "Run this task.",
+      {},
+      (result) => result,
+      runner,
+      undefined,
+      { task },
+    );
+  await route("sorting");
+  await route("applying");
+  const retry = new Date(Date.now() + 300_000).toISOString();
+  store.set("providerPause", { claude: retry });
+  assert.equal(subscriptionRoutePause(store, settings, "sorting"), null);
+  await route("sorting");
+  store.set("providerPause", { codex: retry });
+  await assert.rejects(
+    route("applying"),
+    (error) => error instanceof ModelApiUnavailable && error.retryAt === retry,
+  );
+  assert.deepEqual(executed, [
+    ["claude", "haiku", "high"],
+    ["codex", "gpt-6.2-sol", undefined],
+    ["codex", "gpt-6.2-sol", undefined],
+  ]);
+  assert.deepEqual(
+    store.sessions().map(({ provider }) => provider),
+    ["codex", "codex", "claude"],
+  );
+});
+
+test("both APIs accept page images and allow longer responses for CV work", async (t) => {
+  const store = workspace(t);
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+  const api = new ModelApi(
+    store,
+    () => "fixture",
+    async (url, init) => {
+      const request = JSON.parse(init.body);
+      if (url.includes("openai.com")) {
+        assert.equal(request.reasoning, undefined);
+        assert.equal(request.input[0].content[0].text, "Read this page.");
+        assert.equal(
+          request.input[0].content[1].image_url,
+          `data:image/jpeg;base64,${image.toString("base64")}`,
+        );
+        assert.ok(request.max_output_tokens > 1024);
+        return openAiResponse({});
+      }
+      assert.deepEqual(request.messages[0].content[1].source, {
+        type: "base64",
+        media_type: "image/jpeg",
+        data: image.toString("base64"),
+      });
+      assert.ok(request.max_tokens > 1024);
+      assert.equal(request.output_config.effort, undefined);
+      return claudeResponse({});
+    },
+    clock,
+  );
+  for (const model of ["gpt-6-luna", "claude-sonnet-5-5"])
+    assert.equal(
+      (await api.run(model, "Read this page.", {}, "cv", [image])).output,
+      "{}",
+    );
+});
+
+test("CV translation, tailoring, and application answers use their selected API models", async (t) => {
+  const store = workspace(t);
+  const root = await mkdtemp(join(tmpdir(), "falcon-api-documents-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const profile = { ...sampleProfile(), coverLetter: false, library: [] };
+  const settings = {
+    ...store.settings(),
+    profile,
+    modelApi: {
+      routes: {
+        cv: { primary: "claude-sonnet-5-5" },
+        tailoring: { primary: "gpt-6.2-sol" },
+        applying: { primary: "claude-haiku-5-5" },
+      },
+    },
+  };
+  store.set("settings", settings);
+  store.set("providerPause", {
+    codex: new Date(Date.now() + 300_000).toISOString(),
+  });
+  const { jobId } = store.ingest(posting());
+  const latex =
+    "\\documentclass{article}\n\\begin{document}\nCV\n\\end{document}";
+  const api = new ModelApi(
+    store,
+    () => "fixture",
+    async (_url, init) => {
+      const request = JSON.parse(init.body);
+      if (request.model === "claude-sonnet-5-5") {
+        const schema = request.output_config.format.schema;
+        return claudeResponse(
+          schema.properties.tex ? { tex: latex } : profile.masters.de,
+        );
+      }
+      if (request.model === "gpt-6.2-sol") {
+        if (request.text.format.schema.properties.tex)
+          return openAiResponse({ tex: latex });
+        return openAiResponse({
+          profile: "Engineering experience.",
+          selections: [
+            { id: "locked", bullets: ["Original work."], subtitle: "" },
+          ],
+          libraryHeadings: [],
+          coverLetter: [],
+          reserveIds: [],
+        });
+      }
+      assert.equal(request.model, "claude-haiku-5-5");
+      return claudeResponse({ matches: ["annualSalary"] });
+    },
+  );
+  const subscription = () => assert.fail("This task is configured for an API");
+  await translateResume(store, subscription, undefined, true, api);
+  assert.equal(store.settings().profile.masters.de.language, "de");
+  for (const id of [null, jobId])
+    assert.equal(
+      await rewriteCvTex(
+        store,
+        settings,
+        "CV LaTeX",
+        id,
+        "Preserve TeX.",
+        latex,
+        profile.masters.en,
+        subscription,
+        api,
+      ),
+      latex,
+    );
+  store.enqueue("tailoring", jobId);
+  const task = store.claim("tailoring");
+  await tailor(store, root, task, settings, {
+    modelApi: api,
+    runner: subscription,
+    transport: async () =>
+      new Response(
+        "<h1>Software Engineer</h1><p>Build and maintain data pipelines in Python.</p>",
+      ),
+    render: async () => ({ buffer: Buffer.from("%PDF-fixture"), pages: 1 }),
+  });
+  assert.equal(store.draftForTask(task.id).status, "ready");
+  assert.deepEqual(
+    await matchApplicationAnswers(
+      store,
+      settings,
+      jobId,
+      [{ key: "salary", label: "Expected gross earnings per year" }],
+      ["annualSalary"],
+      subscription,
+      api,
+    ),
+    ["annualSalary"],
+  );
+  assert.deepEqual(
+    store.sessions().map((session) => session.model),
+    [
+      "claude-haiku-5-5",
+      "gpt-6.2-sol",
+      "gpt-6.2-sol",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-5",
+    ],
+  );
+});
+
+function openAiResponse(result) {
+  return Response.json({
+    id: "response-fixture",
+    status: "completed",
+    output: [
+      {
+        type: "message",
+        content: [{ type: "output_text", text: JSON.stringify(result) }],
+      },
+    ],
+    usage: {
+      input_tokens: 1100,
+      input_tokens_details: { cached_tokens: 100 },
+      output_tokens: 50,
+    },
+  });
+}
+
+function claudeResponse(result) {
+  return Response.json({
+    id: "message-fixture",
+    stop_reason: "end_turn",
+    content: [{ type: "text", text: JSON.stringify(result) }],
+    usage: {
+      input_tokens: 1000,
+      cache_creation_input_tokens: 100,
+      cache_read_input_tokens: 200,
+      output_tokens: 50,
+    },
+  });
+}
+
+test("API sorting and inbox matching use independent routes and record token usage", async (t) => {
+  const store = workspace(t);
+  const settings = {
+    ...store.settings(),
+    modelApi: {
+      routes: {
+        sorting: { primary: "gpt-6-luna" },
+        inbox: { primary: "claude-haiku-5-5" },
+      },
+    },
+  };
+  store.set("settings", settings);
+  const { jobId } = store.ingest(posting());
+  const job = store.job(jobId);
+  const application = newApplication(jobId, job.url, null);
+  const calls = [];
+  const api = new ModelApi(
+    store,
+    (provider) => `fixture-${provider}`,
+    async (url, init) => {
+      const request = JSON.parse(init.body);
+      calls.push(url);
+      if (url === "https://api.openai.com/v1/responses") {
+        assert.equal(init.redirect, "error");
+        assert.equal(init.headers.Authorization, "Bearer fixture-openai");
+        assert.equal(request.model, "gpt-6-luna");
+        assert.equal(request.store, false);
+        assert.equal(request.text.format.strict, true);
+        assert.match(request.input, /Full posting follows/);
+        return openAiResponse({
+          verdict: "Possible match",
+          reason: "Works with data pipelines.",
+          passages: [1],
+        });
+      }
+      assert.equal(url, "https://api.anthropic.com/v1/messages");
+      assert.equal(init.headers.Authorization, "Bearer fixture-anthropic");
+      assert.equal(request.model, "claude-haiku-5-5");
+      assert.equal(request.output_config.format.type, "json_schema");
+      assert.match(request.messages[0].content, /threadMatch/);
+      return claudeResponse({ kind: "interview", jobId });
+    },
+    clock,
+  );
+  const cli = () => assert.fail("No subscription call is configured");
+
+  await sortJob(
+    store,
+    jobId,
+    settings,
+    settings.preferences,
+    cli,
+    undefined,
+    api,
+  );
+  const result = await matchMail(
+    store,
+    {
+      id: "email",
+      thread: "thread",
+      from: "recruiting@example.com",
+      date: new Date(clock()).toISOString(),
+      subject: "Can we talk?",
+      body: "Are you available on Tuesday?",
+    },
+    [{ job, application }],
+    cli,
+    undefined,
+    api,
+  );
+  assert.deepEqual(result, { kind: "interview", jobId });
+  assert.equal(calls.length, 2);
+  assert.equal(store.job(jobId).decision.verdict, "Possible match");
+  assert.deepEqual(
+    store.sessions().map(({ provider, model }) => [provider, model]),
+    [
+      ["anthropic", "claude-haiku-5-5"],
+      ["openai", "gpt-6-luna"],
+    ],
+  );
+  assert.equal(api.usage("openai").input, 1100);
+  assert.equal(api.usage("anthropic").input, 1300);
+});
+
+test("key verification uses model metadata without an inference call", async () => {
+  for (const [provider, model] of [
+    ["openai", "gpt-6-luna"],
+    ["anthropic", "claude-haiku-5-5"],
+  ]) {
+    await checkModelApiKey(provider, "fixture", async (url, init) => {
+      assert.ok(url.endsWith(`/v1/models/${model}`));
+      assert.equal(init.method, undefined);
+      assert.equal(init.headers.Authorization, "Bearer fixture");
+      assert.equal(init.body, undefined);
+      return Response.json({ id: model });
+    });
+  }
+  await assert.rejects(
+    checkModelApiKey(
+      "openai",
+      "fixture",
+      async () => new Response(null, { status: 401 }),
+    ),
+    { message: "OpenAI API rejected the key. Check its permissions." },
+  );
+});
+
+test("removed spending limits no longer hold saved tasks", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-obsolete-cap-"));
+  const filename = join(root, "falcon.sqlite");
+  const old = new Store(filename);
+  old.db.exec("PRAGMA user_version=22");
+  const routes = { sorting: { primary: "gpt-6-luna" } };
+  old.set("settings", {
+    ...old.settings(),
+    modelApi: { routes, monthlyCapCents: { openai: 1 } },
+  });
+  old.saveSetupDraft({ engine: { screen: "routes", caps: { openai: 1 } } });
+  old.set("model-api-usage:openai:2026-12", {
+    month: "2026-12",
+    input: 10,
+    output: 5,
+    costNanos: 100,
+  });
+  const { jobId } = old.ingest(posting());
+  old.enqueue("sorting", jobId);
+  const task = old.claim("sorting");
+  const until = "2099-01-01T00:00:00.000Z";
+  old.settle(
+    task.id,
+    "waiting",
+    "OpenAI API has reached the monthly Falcon spending cap for this request.",
+    until,
+  );
+  old.enqueue("tailoring", jobId);
+  const throttled = old.claim("tailoring");
+  old.settle(
+    throttled.id,
+    "waiting",
+    "OpenAI API reached a request or account limit.",
+    until,
+  );
+  old.db.close();
+
+  const store = new Store(filename);
+  t.after(async () => {
+    store.db.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  assert.deepEqual(store.settings().modelApi, { routes });
+  assert.deepEqual(store.setupDrafts().engine, { screen: "routes" });
+  assert.deepEqual(store.get("model-api-usage:openai:2026-12"), {
+    month: "2026-12",
+    input: 10,
+    output: 5,
+  });
+  assert.equal(store.activeTask("sorting", jobId).state, "queued");
+  assert.equal(store.activeTask("tailoring", jobId).availableAt, until);
+});
+
+test("an unavailable API waits or falls back only to the route selected for sorting", async (t) => {
+  const store = workspace(t);
+  let reachedOpenAi = 0;
+  let reachedClaude = 0;
+  const api = new ModelApi(
+    store,
+    () => "fixture",
+    async (url) => {
+      if (url.includes("openai.com")) {
+        reachedOpenAi++;
+        return new Response(null, {
+          status: 429,
+          headers: { "Retry-After": "120" },
+        });
+      }
+      reachedClaude++;
+      return claudeResponse({
+        verdict: "Strong match",
+        reason: "Relevant experience.",
+        passages: [1],
+      });
+    },
+  );
+  const cli = () =>
+    assert.fail("Falcon should never switch to a subscription implicitly");
+  const settings = {
+    ...store.settings(),
+    step: ONBOARDING_COMPLETE,
+    modelApi: { routes: { sorting: { primary: "gpt-6-luna" } } },
+  };
+  store.set("settings", settings);
+  const { jobId } = store.ingest(posting());
+  store.enqueue("sorting", jobId);
+  store.set("providerPause", {
+    codex: new Date(Date.now() + 300_000).toISOString(),
+  });
+  const engine = new Engine(
+    store,
+    { applying: async () => {}, tailoring: async () => {} },
+    {
+      paid: false,
+      credential: () => null,
+      modelApi: api,
+      runner: cli,
+    },
+  );
+  engine.tick();
+  for (
+    let attempt = 0;
+    attempt < 20 && store.activeTask("sorting", jobId)?.state === "running";
+    attempt++
+  ) {
+    await new Promise((done) => setImmediate(done));
+  }
+  const waiting = store.activeTask("sorting", jobId);
+  assert.equal(waiting?.state, "waiting");
+  assert.match(waiting.message, /request or account limit/);
+  assert.equal(reachedOpenAi, 1);
+  assert.equal(reachedClaude, 0);
+  assert.ok(Date.parse(api.usage("openai").blocked.until) > Date.now());
+
+  settings.modelApi.routes.sorting.fallback = "claude-haiku-5-5";
+  store.set("settings", settings);
+  engine.resumeModelApiWork();
+  for (
+    let attempt = 0;
+    attempt < 20 && store.active("sorting", jobId);
+    attempt++
+  ) {
+    await new Promise((done) => setImmediate(done));
+  }
+  assert.equal(store.job(jobId).decision.verdict, "Strong match");
+  assert.equal(reachedOpenAi, 1);
+  assert.equal(reachedClaude, 1);
+});

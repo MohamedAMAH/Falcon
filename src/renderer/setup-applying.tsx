@@ -1,14 +1,16 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, FileCheck2, FilePen, Mail, MailX } from "lucide-react";
+import { Check, FileCheck2, FilePen } from "lucide-react";
 import type { ApplyingMode, SetupDrafts } from "../shared/types";
+import { Switch } from "./setup/steps";
 
 export type ApplyingDraft = NonNullable<SetupDrafts["applying"]>;
 
+// The cover letter is on unless turned off, so picking a card is enough.
 export function applyingChosen(draft: ApplyingDraft) {
-  return Boolean(draft.mode && draft.coverLetter !== undefined);
+  return Boolean(draft.mode);
 }
 
-interface Choice<Value> {
+export interface Choice<Value> {
   value: Value;
   title: string;
   text: string;
@@ -33,23 +35,8 @@ const modes: Choice<ApplyingMode>[] = [
   },
 ];
 
-const letters: Choice<boolean>[] = [
-  {
-    value: true,
-    title: "Write one for each job",
-    text: "A one-page letter written for the posting.",
-    icon: <Mail size={18} aria-hidden="true" />,
-  },
-  {
-    value: false,
-    title: "No cover letter",
-    text: "Falcon sends your CV and documents only.",
-    icon: <MailX size={18} aria-hidden="true" />,
-  },
-];
-
 /* A row of radio cards. Arrow keys move the choice, as in the provider tiles. */
-function ChoiceTiles<Value extends string | boolean>({
+export function ChoiceTiles<Value extends string | boolean>({
   label,
   choices,
   value,
@@ -107,7 +94,7 @@ function ChoiceTiles<Value extends string | boolean>({
             <span className="sp-choice-text">{choice.text}</span>
             {choice.need && (
               <span className="sp-choice-need">
-                You’ll need: <b>{choice.need}</b>
+                You’ll need: <b>{choice.need}</b>.
               </span>
             )}
           </button>
@@ -117,8 +104,8 @@ function ChoiceTiles<Value extends string | boolean>({
   );
 }
 
-/* The first setup screen: how Falcon applies, then whether it writes cover
-   letters. The second question slides in once the first is answered. */
+/* The first setup screen: how Falcon applies. Once a card is picked, the
+   cover letter switch slides in below it, on by default. */
 export function ApplyingChoice({
   value,
   onChange,
@@ -137,23 +124,32 @@ export function ApplyingChoice({
         value={value.mode}
         onChange={(mode) => {
           if (!value.mode) setAnimateReveal(true);
-          onChange((current) => ({ ...current, mode }));
+          onChange((current) => ({
+            ...current,
+            mode,
+            coverLetter: current.coverLetter ?? true,
+          }));
         }}
       />
       {value.mode && (
-        <div className={`sp-letter-reveal${animateReveal ? " is-animated" : ""}`}>
-          <section className="sp-letter-question" aria-labelledby="sp-letter">
-            <h2 id="sp-letter">Add a cover letter?</h2>
-            <ChoiceTiles
-              label="Cover letter"
-              size="small"
-              choices={letters}
-              value={value.coverLetter}
-              onChange={(coverLetter) =>
-                onChange((current) => ({ ...current, coverLetter }))
-              }
-            />
-          </section>
+        <div
+          className={`sp-letter-reveal${animateReveal ? " is-animated" : ""}`}
+        >
+          <div className="sp-letter-question">
+            <div className="sp-row">
+              <span>
+                <strong>Write a cover letter for each job</strong>
+                <small>A one-page letter written for the posting.</small>
+              </span>
+              <Switch
+                on={value.coverLetter ?? true}
+                label="Write a cover letter for each job"
+                onChange={(coverLetter) =>
+                  onChange((current) => ({ ...current, coverLetter }))
+                }
+              />
+            </div>
+          </div>
         </div>
       )}
       <p className="sp-applying-note">

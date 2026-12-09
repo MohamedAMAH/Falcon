@@ -1,4 +1,13 @@
 import type { DocumentKind } from "./documents.js";
+import type {
+  ApiModelCatalog,
+  ApiProvider,
+  ApiTask,
+  ModelApiSettings,
+  ModelRoute,
+  ModelApiUsage,
+  ReasoningEffort,
+} from "./model-api.js";
 import type { Opportunity } from "./opportunities.js";
 export type { Opportunity } from "./opportunities.js";
 
@@ -19,6 +28,7 @@ export const modelKeys = [
   "tailoringModels",
   "applyingModels",
   "inboxModels",
+  "cvModels",
 ] as const;
 export const BROWSEROS_DOWNLOAD_URL = "https://browseros.com/download/";
 export const PROVIDER_INSTALL_URLS = {
@@ -159,6 +169,8 @@ export interface Settings {
   tailoringModels: Record<Provider, string>;
   applyingModels: Record<Provider, string>;
   inboxModels: Record<Provider, string>;
+  cvModels: Record<Provider, string>;
+  modelApi?: ModelApiSettings;
   jev?: { sorting: boolean; inbox: boolean };
   contextChars: number;
   concurrency: number;
@@ -195,12 +207,23 @@ export interface SetupDrafts {
     mode?: ApplyingMode;
     coverLetter?: boolean;
   };
+  // The starting AI route and optional Jev connection selected during setup.
+  engine?: {
+    screen?: "choose" | "connect" | "jev" | "routes";
+    subscriptions?: Provider[];
+    /** The main way Falcon pays for AI; it decides the default routes. */
+    heavy?: "subscription" | "api" | "both";
+    jev?: { sorting?: boolean; inbox?: boolean };
+    /** Model and fallback for each task. */
+    routes?: Partial<Record<ApiTask, ModelRoute>>;
+  };
   sources?: SourceConfig[];
   gmailClientId?: string;
   ready?: boolean;
 }
 
-export type SetupSecretKind = "apify" | "gmail";
+export type SetupSecretKind =
+  "apify" | "gmail" | "openai" | "anthropic" | "typesafe";
 
 export interface PostingLocation {
   city: string;
@@ -323,7 +346,7 @@ export interface SessionResult {
 
 export interface SessionLog {
   task: string;
-  provider: Provider;
+  provider: Provider | ApiProvider;
   jobId: number | null;
   model: string | null;
   attempt: number;
@@ -338,7 +361,7 @@ export interface Detection {
   installed: boolean;
   signIn: "subscription" | "other" | "unknown" | "signed-out";
   detail: string;
-  models?: { id: string; label: string }[];
+  models?: { id: string; label: string; efforts?: ReasoningEffort[] }[];
 }
 
 export type BrowserStatus = "ready" | "installed" | "not-detected";
@@ -407,7 +430,7 @@ export interface StagedAttachment {
 
 export interface Connection {
   id: string;
-  kind: "gmail" | "apify" | "typesafe" | "site";
+  kind: "gmail" | "apify" | "typesafe" | "site" | ApiProvider;
   label: string;
   identity?: string;
   gmailReconnectReason?: string;
@@ -432,6 +455,8 @@ export interface Snapshot {
   browser: BrowserStatus | null;
   quota: QuotaWindow[] | null;
   apifyUsage?: ApifyUsage | null;
+  modelApiUsage?: Partial<Record<ApiProvider, ModelApiUsage>>;
+  modelApiCatalog?: ApiModelCatalog;
   jevInputTokens?: number;
   activity: { message: string; at: string; error: boolean }[];
   sessions: SessionLog[];
@@ -525,6 +550,8 @@ export type Command =
       secret: string;
     }
   | { type: "gmail-connect"; clientId: string; clientSecret: string }
+  | { type: "save-model-api-key"; provider: ApiProvider; key: string }
+  | { type: "check-model-api-key"; provider: ApiProvider }
   | {
       type: "save-portal-login";
       label: string;
@@ -534,7 +561,8 @@ export type Command =
   | { type: "gmail-reconnect"; id: string }
   | {
       type: "open-gmail-setup";
-      page: "personal" | "project" | "api" | "branding" | "audience" | "clients";
+      page:
+        "personal" | "project" | "api" | "branding" | "audience" | "clients";
       clientId?: string;
     }
   | { type: "disconnect"; id: string }
@@ -558,6 +586,8 @@ export interface DesktopApi {
   jobText(id: number): Promise<JobText>;
   run(command: Command): Promise<void | boolean>;
   setupSecret(kind: SetupSecretKind): Promise<string>;
+  verifySetupApiKeys(): Promise<void>;
+  refreshApiModelCatalog(): Promise<ApiModelCatalog>;
   /** A saved Apify token or Jev key, read only when the person asks to see it. */
   connectionSecret(id: string): Promise<string>;
   /** Falcon's own window buttons. Resolves to whether the window is maximized. */

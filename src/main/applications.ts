@@ -8,12 +8,16 @@ import type {
   ApplicationQuestion,
   DocumentRecord,
   Job,
-  Provider,
   QueueItem,
   Settings,
 } from "../shared/types.js";
 import { canonicalRoute, folderName, type Store } from "./store.js";
-import { requestModel, type SessionRunner } from "./subscription.js";
+import {
+  requestModel,
+  subscriptionRoutePause,
+  type SessionRunner,
+} from "./subscription.js";
+import { ModelApiUnavailable, type ModelApi } from "./model-api.js";
 import { applyingSkill } from "./skills/applying.js";
 import { applicantAnswer, applicantFacts } from "./application-facts.js";
 import { writeJobCoverLetter } from "./documents.js";
@@ -245,6 +249,7 @@ export async function prepareApplication(
   settings: Settings,
   transport?: Transport,
   runner?: SessionRunner,
+  api?: ModelApi,
 ) {
   const job = store.job(task.jobId);
   const app = store.application(job.id);
@@ -311,6 +316,7 @@ export async function prepareApplication(
         settings,
         { ...job, description: live.description || job.description },
         runner,
+        api,
       );
       if (letter.pages !== 1)
         return block(
@@ -443,6 +449,7 @@ export async function prepareApplication(
     unmatched,
     available,
     runner,
+    api,
   );
   unmatched.forEach(({ key }, index) => {
     const field = matches[index];
@@ -479,15 +486,12 @@ export async function matchApplicationAnswers(
   questions: ApplicationQuestion[],
   available: string[],
   runner?: SessionRunner,
+  api?: ModelApi,
 ): Promise<string[]> {
-  const pause = store.get<Partial<Record<Provider, string>>>(
-    "providerPause",
-    {},
-  )[settings.provider];
   if (
     questions.length &&
     available.length &&
-    (!pause || Date.parse(pause) <= Date.now())
+    !subscriptionRoutePause(store, settings, "applying")
   ) {
     try {
       return await requestModel(
@@ -530,8 +534,11 @@ export async function matchApplicationAnswers(
           return matches as string[];
         },
         runner,
+        undefined,
+        { task: "applying", api },
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof ModelApiUnavailable) throw error;
       // Leave unmatched required fields for review when the model cannot help.
     }
   }

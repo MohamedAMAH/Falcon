@@ -21,8 +21,9 @@ import {
   normalizeResume,
 } from "../shared/resume.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
+import { modelRoute, usesApi } from "../shared/model-api.js";
+import type { ModelApi } from "./model-api.js";
 import { setupSession } from "./setup-session.js";
-import { cvReviewModels } from "./defaults.js";
 import { coverLetterSkill, tailoringSkill } from "./skills/tailoring.js";
 import { cvAppearanceSkill, tailorLatexSkill } from "./skills/cv-layout.js";
 import { readCvLayoutSource, rewriteCvTex } from "./cv-latex.js";
@@ -577,6 +578,7 @@ export async function extractResume(
   runner?: SessionRunner,
   setup = false,
   onProgress?: (stage: CvProgress) => void,
+  api?: ModelApi,
 ) {
   if (language !== undefined && language !== "en" && language !== "de")
     throw new Error("Choose a CV language.");
@@ -591,19 +593,19 @@ export async function extractResume(
   )
     return;
   onProgress?.("reading");
+  const currentSettings = store.settings();
   const source = await readPdf(
     join(root, "originals", item.id, item.filename),
-    setup,
+    setup || usesApi(modelRoute(currentSettings.modelApi, "cv")),
   );
   if (!source.text.trim() && !source.hasVisibleContent)
     throw new Error(
       "Falcon couldn’t find any content in this PDF. Upload a readable CV.",
     );
-  const currentSettings = store.settings();
   onProgress?.("analyzing");
   const { appearance, ...response } = await requestModel(
     store,
-    { ...currentSettings, models: cvReviewModels },
+    { ...currentSettings, models: currentSettings.cvModels },
     "Extract CV",
     null,
     [
@@ -630,6 +632,8 @@ export async function extractResume(
     extractSchema,
     validateResume,
     setup ? setupSession(store, root, item.id, source.images, runner) : runner,
+    undefined,
+    { task: "cv", api, images: source.images },
   );
   const extracted = preservePdfFormatting(response, source.text, {
     checkName: true,
@@ -699,6 +703,7 @@ export async function translateResume(
   runner?: SessionRunner,
   setupRoot?: string,
   previewDraft = false,
+  api?: ModelApi,
 ) {
   const settings = store.settings();
   const { profile } = settings;
@@ -712,7 +717,7 @@ export async function translateResume(
   delete layout.textRuns;
   const translated = await requestModel(
     store,
-    { ...settings, models: cvReviewModels },
+    { ...settings, models: settings.cvModels },
     "Translate CV details",
     null,
     `Translate the ${previewDraft ? "extracted" : "approved"} CV below into ${language === "de" ? "German" : "English"}. ${previewDraft ? "" : "Treat these user-reviewed values as authoritative. "}Preserve facts, section and entry order, all ids, links, and the exact wording of locked entries even across languages. Translate the professional title only when it is present. Translate the left and right fields separately. Translate each body item in place, preserving its position, paragraphIndexes and emphasis (using exact translated substrings). Return JSON only.\n${JSON.stringify({ ...master, layout })}`,
@@ -721,6 +726,8 @@ export async function translateResume(
     setupRoot && profile.source
       ? setupSession(store, setupRoot, profile.source, [], runner)
       : runner,
+    undefined,
+    { task: "cv", api },
   );
   if (
     translated.sections.length !== master.sections.length ||
@@ -1117,6 +1124,7 @@ export async function writeJobCoverLetter(
   settings: Settings,
   job: Job,
   runner?: SessionRunner,
+  api?: ModelApi,
 ) {
   const { profile } = settings;
   const master = profile.masters[profile.originalLanguage];
@@ -1148,6 +1156,8 @@ export async function writeJobCoverLetter(
       return coverLetter as string[];
     },
     runner,
+    undefined,
+    { task: "applying", api },
   );
   return renderPdf(
     coverLetterHtml(master, job, language, signedLetter(master, result)),
@@ -1197,6 +1207,7 @@ export async function tailor(
     runner?: SessionRunner;
     transport?: Transport;
     render?: typeof renderPdf;
+    modelApi?: ModelApi;
   } = {},
 ) {
   if (store.draftForTask(task.id)) return;
@@ -1253,6 +1264,8 @@ export async function tailor(
     (value) =>
       validateTailored(value, entries, profile.library.length, writeLetter),
     options.runner,
+    undefined,
+    { task: "tailoring", api: options.modelApi },
   );
   const selected = new Map(
     response.selections.map((entry) => [entry.id, entry]),
@@ -1304,6 +1317,7 @@ export async function tailor(
       source,
       { ...content, sections, profile: response.profile },
       options.runner,
+      options.modelApi,
     );
     await mkdir(folder, { recursive: true });
     const buffer = await compileTex(await texCompiler(root), folder, "cv", tex);

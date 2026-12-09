@@ -212,10 +212,9 @@ export class Store {
     }
     if (this.row("PRAGMA user_version")?.user_version === 6) {
       this.atomic(() => {
-        const settings = this.get<(Settings & { cvModels?: unknown }) | null>(
-          "settings",
-          null,
-        );
+        const settings = this.get<
+          (Omit<Settings, "cvModels"> & { cvModels?: unknown }) | null
+        >("settings", null);
         if (settings && "cvModels" in settings) {
           delete settings.cvModels;
           this.set("settings", settings);
@@ -503,6 +502,28 @@ export class Store {
         this.db.exec("PRAGMA user_version=22");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 22) {
+      this.atomic(() => {
+        this.run(
+          "UPDATE kv SET value=json_remove(value,'$.modelApi.monthlyCapCents') WHERE key='settings'",
+        );
+        this.run(
+          "UPDATE kv SET value=json_remove(value,'$.engine.caps') WHERE key='setup-drafts'",
+        );
+        this.run(
+          "UPDATE kv SET value=json_remove(value,'$.costNanos') WHERE key GLOB 'model-api-usage:*'",
+        );
+        this.run(
+          `UPDATE tasks SET state='queued', message='', available_at=?
+           WHERE state='waiting' AND (
+             message LIKE '% has reached the monthly Falcon spending cap for this request.'
+             OR message LIKE '% is waiting for in-flight requests to finish.'
+           )`,
+          now(),
+        );
+        this.db.exec("PRAGMA user_version=23");
+      });
+    }
     // This connection owns the live feed. SQLite rolls its journal back with the write.
     this.db.exec(`
       CREATE TEMP TABLE live_changes (version INTEGER PRIMARY KEY, job_id INTEGER, task_id INTEGER);
@@ -631,6 +652,7 @@ export class Store {
     const saved = this.get<Settings>("settings", defaultSettings);
     return {
       ...saved,
+      cvModels: saved.cvModels ?? defaultSettings.cvModels,
       tailoringConcurrency:
         saved.tailoringConcurrency ?? defaultSettings.tailoringConcurrency,
       applyingConcurrency:

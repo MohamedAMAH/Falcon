@@ -1,5 +1,17 @@
 import { modelDefaults } from "../main/defaults";
-import { modelKeys, type Detection, type Settings } from "../shared/types";
+import {
+  subscriptionLabels,
+  subscriptionProviders,
+  subscriptionTarget,
+  taskModelKey,
+  type ApiTask,
+} from "../shared/model-api";
+import {
+  modelKeys,
+  type Detection,
+  type Provider,
+  type Settings,
+} from "../shared/types";
 
 type ModelKey = (typeof modelKeys)[number];
 
@@ -26,6 +38,10 @@ const fields: Record<ModelKey, { label: string; hint: string }> = {
     label: "Inbox matching",
     hint: "Links replies to your applications.",
   },
+  cvModels: {
+    label: "CV analysis and translation",
+    hint: "Reads your CV and prepares its translation.",
+  },
 };
 
 export function modelChoices(settings: Settings, detection?: Detection) {
@@ -49,6 +65,41 @@ export function modelChoices(settings: Settings, detection?: Detection) {
       placeholder:
         selected?.label ?? (saved === preferred.id ? preferred.label : saved),
     };
+  });
+}
+
+export function subscriptionModelChoices(
+  settings: Settings,
+  detections: Partial<Record<Provider, Detection>>,
+) {
+  return subscriptionProviders.flatMap((provider) => {
+    const detection = detections[provider];
+    if (detection?.signIn !== "subscription") return [];
+    const choices = modelChoices({ ...settings, provider }, detection);
+    const models = detection.models?.length
+      ? detection.models
+      : [
+          ...new Map(
+            choices.map(({ value, placeholder }) => [
+              value,
+              { id: value, label: placeholder },
+            ]),
+          ).values(),
+        ];
+    return [
+      {
+        provider,
+        options: models.map(({ id, label }) => ({
+          value: subscriptionTarget(provider, id),
+          label: `${label} · ${subscriptionLabels[provider]}`,
+        })),
+        model: (task: ApiTask) =>
+          subscriptionTarget(
+            provider,
+            choices.find(({ key }) => key === taskModelKey[task])!.value,
+          ),
+      },
+    ];
   });
 }
 

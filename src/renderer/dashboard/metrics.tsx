@@ -4,6 +4,12 @@ import { SaveActions, SaveButton, stamp } from "../ui";
 import { cx, useDash } from "./state";
 import { Panel } from "./ui";
 import { displayQuotaLabel } from "../../shared/quota";
+import {
+  apiProviderNames,
+  apiProviders,
+  routedSubscriptions,
+  subscriptionLabels,
+} from "../../shared/model-api";
 
 const usd = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -39,10 +45,12 @@ function Meter({
 
 export function SubscriptionUse() {
   const { go, data } = useDash();
-  const codex = data.settings.provider === "codex";
-  const provider = codex ? "Codex" : "Claude Code";
+  const subscriptions = [...routedSubscriptions(data.settings.modelApi, data.settings.provider)];
+  const connectedApis = apiProviders.filter((provider) =>
+    data.connections.some(({ kind }) => kind === provider),
+  );
   const quota =
-    codex && data.providers.codex?.signIn === "subscription"
+    data.providers.codex?.signIn === "subscription"
       ? data.quota
       : null;
   const apifyConnected = data.connections.some(({ kind }) => kind === "apify");
@@ -53,7 +61,12 @@ export function SubscriptionUse() {
     <Panel
       title="Usage"
       className="db-usage-card"
-      note={[provider, apifyConnected && "Apify", jevEnabled && "Jev"]
+      note={[
+        ...subscriptions.map((provider) => subscriptionLabels[provider]),
+        ...connectedApis.map((api) => apiProviderNames[api]),
+        apifyConnected && "Apify",
+        jevEnabled && "Jev",
+      ]
         .filter(Boolean)
         .join(" · ")}
       action={
@@ -67,33 +80,55 @@ export function SubscriptionUse() {
       }
     >
       <div className="db-usage-body db-scroll">
-        <div className="db-usage-group">
-          <h3 className="db-usage-label">{provider} subscription</h3>
-          {quota?.length ? (
-            <ul className="db-meters">
-              {quota.map((limit) => (
-                <Meter
-                  key={limit.label}
-                  label={displayQuotaLabel(limit.label)}
-                  value={`${Math.round(limit.usedPercent)}% used`}
-                  used={limit.usedPercent / 100}
-                  note={
-                    limit.resetsAt
-                      ? `Resets ${stamp(limit.resetsAt)}`
-                      : undefined
-                  }
-                />
-              ))}
-            </ul>
-          ) : (
-            <p className="db-metric-note">
-              <Gauge size={14} />
-              {codex
-                ? "Usage limits unavailable."
-                : "Check plan limits with /usage in Claude Code."}
-            </p>
-          )}
-        </div>
+        {subscriptions.map((provider) => (
+          <div className="db-usage-group" key={provider}>
+            <h3 className="db-usage-label">{subscriptionLabels[provider]} subscription</h3>
+            {provider === "codex" && quota?.length ? (
+              <ul className="db-meters">
+                {quota.map((limit) => (
+                  <Meter
+                    key={limit.label}
+                    label={displayQuotaLabel(limit.label)}
+                    value={`${Math.round(limit.usedPercent)}% used`}
+                    used={limit.usedPercent / 100}
+                    note={
+                      limit.resetsAt
+                        ? `Resets ${stamp(limit.resetsAt)}`
+                        : undefined
+                    }
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="db-metric-note">
+                <Gauge size={14} />
+                {provider === "codex"
+                  ? "Usage limits unavailable."
+                  : "Check plan limits with /usage in Claude Code."}
+              </p>
+            )}
+          </div>
+        ))}
+        {apiProviders.map((provider) => {
+          const usage = data.modelApiUsage?.[provider];
+          const connected = data.connections.some(
+            ({ kind }) => kind === provider,
+          );
+          if (!usage) return null;
+          const tokens = usage.input + usage.output;
+          if (!connected && !tokens) return null;
+          return (
+            <div className="db-usage-group" key={provider}>
+              <h3 className="db-usage-label">{apiProviderNames[provider]}</h3>
+              <p className="db-metric-note">
+                {count.format(tokens)} tokens used by Falcon this month.
+              </p>
+              {usage.blocked && (
+                <p className="db-metric-note">{usage.blocked.message}</p>
+              )}
+            </div>
+          );
+        })}
         {apifyConnected && (
           <div className="db-usage-group">
             <h3 className="db-usage-label">Apify</h3>

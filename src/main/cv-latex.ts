@@ -3,9 +3,9 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { PDFDocument } from "pdf-lib";
 import type { Language, Resume } from "../shared/types.js";
-import { cvReviewModels } from "./defaults.js";
 import { translateLatexSkill } from "./skills/cv-layout.js";
 import { requestModel, type SessionRunner } from "./subscription.js";
+import type { ModelApi } from "./model-api.js";
 import { compileTex, texCompiler } from "./tectonic.js";
 import type { Store } from "./store.js";
 
@@ -60,6 +60,7 @@ export async function rewriteCvTex(
   source: string,
   resume: Omit<Resume, "layout"> & { profile?: string },
   runner?: SessionRunner,
+  api?: ModelApi,
 ) {
   const { tex } = await requestModel(
     store,
@@ -76,6 +77,8 @@ export async function rewriteCvTex(
       return { tex: result.tex };
     },
     runner,
+    undefined,
+    { task: jobId === null ? "cv" : "tailoring", api },
   );
   return tex;
 }
@@ -86,6 +89,7 @@ export async function buildCvLayout(
   uploaded: { filename: string; source: string; pdf: Buffer },
   runner?: SessionRunner,
   onRender?: () => void,
+  api?: ModelApi,
 ) {
   const settings = store.settings();
   const { source, originalLanguage, masters } = settings.profile;
@@ -98,13 +102,14 @@ export async function buildCvLayout(
   const content = { ...translated, layout: undefined };
   const tex = await rewriteCvTex(
     store,
-    { ...settings, models: cvReviewModels },
+    { ...settings, models: settings.cvModels },
     "Translate CV LaTeX",
     null,
     translateLatexSkill(other === "de" ? "German" : "English"),
     uploaded.source,
     content,
     runner,
+    api,
   );
   const id = randomUUID();
   const folder = cvLocation(root, id);

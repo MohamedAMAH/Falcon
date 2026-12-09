@@ -168,17 +168,6 @@ function App() {
   const index = data.settings.step;
   async function advance(patch?: Partial<Settings>) {
     if (!data) return;
-    const settings = { ...data.settings, ...patch };
-    const { providers } = data;
-    if (
-      index === SETUP_STEP.ai &&
-      providers[settings.provider]?.signIn !== "subscription"
-    ) {
-      setError(
-        "Check the sign-in for the selected subscription before continuing.",
-      );
-      return;
-    }
     await run(
       { type: "settings", patch: { ...patch, step: index + 1 } },
       "forward",

@@ -14,6 +14,17 @@ import type {
 } from "../shared/types.js";
 import { appInfo } from "./app-info.js";
 import { quotaLabel, quotaPeriod } from "../shared/quota.js";
+import {
+  apiModelIdentity,
+  apiModelTarget,
+  modelEffortLevels,
+  modelRoute,
+  readSubscriptionTarget,
+  type ApiTask,
+  type ApiModel,
+  type ReasoningEffort,
+} from "../shared/model-api.js";
+import { ModelApiUnavailable, type ModelApi } from "./model-api.js";
 import { now, type Store } from "./store.js";
 
 type Json = Record<string, unknown>;
@@ -243,7 +254,7 @@ export async function detectProvider(provider: Provider): Promise<Detection> {
   if (detection.signIn !== "subscription") return detection;
   try {
     if (provider === "codex") {
-      const models = new Map<string, { id: string; label: string }>();
+      const models = new Map<string, NonNullable<Detection["models"]>[number]>();
       const cursors = new Set<string>();
       let cursor: string | null = null;
       do {
@@ -259,6 +270,11 @@ export async function detectProvider(provider: Provider): Promise<Detection> {
             models.set(id, {
               id,
               label: string(row.displayName)?.trim() || id,
+              efforts: modelEffortLevels(
+                Array.isArray(row.supportedReasoningEfforts)
+                  ? row.supportedReasoningEfforts.map((item) => object(item).reasoningEffort)
+                  : undefined,
+              ),
             });
         }
         cursor = string(result.nextCursor);
@@ -314,11 +330,15 @@ export async function detectProvider(provider: Provider): Promise<Detection> {
         !Array.isArray(rows)
       )
         continue;
-      const models = new Map<string, { id: string; label: string }>();
+      const models = new Map<string, NonNullable<Detection["models"]>[number]>();
       for (const row of rows.map(object)) {
         const id = string(row.value)?.trim();
         if (!id || id === "default" || models.has(id)) continue;
-        models.set(id, { id, label: string(row.displayName)?.trim() || id });
+        models.set(id, {
+          id,
+          label: string(row.displayName)?.trim() || id,
+          efforts: modelEffortLevels(row.supportedEffortLevels),
+        });
       }
       return { ...detection, models: [...models.values()] };
     }
@@ -347,6 +367,7 @@ export class ModelResponseError extends Error {
     super(message);
   }
 }
+class SubscriptionUnavailable extends Error {}
 
 export interface SetupTurn {
   directory: string;
@@ -355,14 +376,16 @@ export interface SetupTurn {
 }
 
 export async function subscription(
-  settings: Pick<Settings, "provider" | "models">,
+  settings: Pick<Settings, "provider" | "models"> & { reasoningEffort?: ReasoningEffort },
   prompt: string,
   schema: Json,
   setup?: SetupTurn,
 ): Promise<SessionResult> {
   const { provider } = settings;
+  const effort = settings.reasoningEffort ?? (setup ? "high" : undefined);
   const auth = await detect(provider);
-  if (auth.signIn !== "subscription") throw new Error(auth.detail);
+  if (auth.signIn !== "subscription")
+    throw new SubscriptionUnavailable(auth.detail);
   const cwd = await mkdtemp(join(tmpdir(), "falcon-session-"));
   try {
     if (setup) await mkdir(setup.directory, { recursive: true });
@@ -392,9 +415,8 @@ export async function subscription(
             ...(setup?.resume ? ["resume", setup.resume] : []),
             "--ignore-user-config",
             "--ignore-rules",
-            ...(setup
-              ? ["-c", 'model_reasoning_effort="high"']
-              : ["--ephemeral"]),
+            ...(!setup ? ["--ephemeral"] : []),
+            ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
             "--skip-git-repo-check",
             ...(setup?.resume
               ? ["-c", 'sandbox_mode="read-only"']
@@ -414,13 +436,9 @@ export async function subscription(
           ]
         : [
             "-p",
-            ...(setup
-              ? [
-                  "--effort",
-                  "high",
-                  ...(setup.resume ? ["--resume", setup.resume] : []),
-                ]
-              : ["--no-session-persistence"]),
+            ...(setup?.resume ? ["--resume", setup.resume] : []),
+            ...(!setup ? ["--no-session-persistence"] : []),
+            ...(effort ? ["--effort", effort] : []),
             "--settings",
             '{"hooks":{},"disableAllHooks":true}',
             "--setting-sources",
@@ -557,6 +575,29 @@ export async function subscription(
 }
 
 export type SessionRunner = typeof subscription;
+
+export function subscriptionPausedUntil(store: Store, provider: Provider) {
+  const until = store.get<Partial<Record<Provider, string>>>(
+    "providerPause",
+    {},
+  )[provider];
+  return until && Date.parse(until) > Date.now() ? until : null;
+}
+
+export function subscriptionRoutePause(
+  store: Store,
+  settings: Settings,
+  task: ApiTask,
+) {
+  const { primary, fallback } = modelRoute(settings.modelApi, task);
+  const selected = [primary, fallback].filter((target) => target !== undefined);
+  const pauses = selected.map((target) => {
+    const subscription = readSubscriptionTarget(target, settings.provider);
+    return subscription ? subscriptionPausedUntil(store, subscription.provider) : null;
+  });
+  return pauses.every((until) => until !== null) ? pauses.sort()[0] : null;
+}
+
 export async function requestModel<T>(
   store: Store,
   settings: Settings,
@@ -567,6 +608,107 @@ export async function requestModel<T>(
   validate: (value: unknown) => T,
   runner: SessionRunner = subscription,
   acceptedVerdict?: (value: T) => Verdict,
+  routing?: { task: ApiTask; api?: ModelApi; images?: readonly Buffer[] },
+): Promise<T> {
+  const route = routing && modelRoute(settings.modelApi, routing.task);
+  if (!route || (route.primary === "subscription" && !route.fallback))
+    return runValidatedModel(
+      store,
+      settings,
+      task,
+      jobId,
+      prompt,
+      schema,
+      validate,
+      runner,
+      acceptedVerdict,
+    );
+
+  const delays: ModelApiUnavailable[] = [];
+  for (const target of [route.primary, route.fallback]) {
+    if (!target) continue;
+    const choice = readSubscriptionTarget(target, settings.provider);
+    const effort = target === route.primary ? route.effort : undefined;
+    try {
+      if (choice) {
+        const { provider, model } = choice;
+        const until = subscriptionPausedUntil(store, provider);
+        if (until)
+          throw new ModelApiUnavailable(
+            "The subscription limit was reached.",
+            until,
+          );
+        return await runValidatedModel(
+          store,
+          {
+            ...settings,
+            provider,
+            models: model ? { ...settings.models, [provider]: model } : settings.models,
+            reasoningEffort: effort,
+          },
+          task,
+          jobId,
+          prompt,
+          schema,
+          validate,
+          runner,
+          acceptedVerdict,
+        );
+      }
+      const api = routing?.api;
+      const identity = apiModelIdentity(target);
+      if (!api || !identity)
+        throw new Error("Falcon could not open the model API connection.");
+      const selected = apiModelTarget(identity.provider, identity.id);
+      return await runValidatedModel(
+        store,
+        settings,
+        task,
+        jobId,
+        prompt,
+        schema,
+        validate,
+        (_settings, input, format) =>
+          api.run(selected, input, format, routing?.task, routing?.images, effort),
+        acceptedVerdict,
+        selected,
+      );
+    } catch (error) {
+      if (error instanceof ModelApiUnavailable) {
+        delays.push(error);
+      } else if (error instanceof SubscriptionUnavailable) {
+        delays.push(
+          new ModelApiUnavailable(
+            error.message,
+            new Date(Date.now() + 15 * 60_000).toISOString(),
+          ),
+        );
+      } else if (choice && error instanceof ModelFailure && error.rateLimited) {
+        const until = subscriptionPausedUntil(store, choice.provider);
+        if (!until) throw error;
+        delays.push(
+          new ModelApiUnavailable("The subscription limit was reached.", until),
+        );
+      } else {
+        throw error;
+      }
+    }
+  }
+  delays.sort((a, b) => a.retryAt.localeCompare(b.retryAt));
+  throw delays[0] ?? new Error("Choose a model to run this task.");
+}
+
+async function runValidatedModel<T>(
+  store: Store,
+  settings: Settings & { reasoningEffort?: ReasoningEffort },
+  task: string,
+  jobId: number | null,
+  prompt: string,
+  schema: Json,
+  validate: (value: unknown) => T,
+  runner: SessionRunner,
+  acceptedVerdict?: (value: T) => Verdict,
+  apiModel?: ApiModel,
 ): Promise<T> {
   if (prompt.length > settings.contextChars)
     throw new Error(
@@ -575,14 +717,18 @@ export async function requestModel<T>(
   let issue = "Malformed output";
   let correction =
     "Return valid JSON and satisfy every stated validation rule.";
+  const apiIdentity = apiModelIdentity(apiModel);
   for (const attempt of [1, 2]) {
     let session: SessionResult | undefined;
     const record = (outcome: string, verdict?: Verdict) =>
       store.addSession({
         task,
-        provider: settings.provider,
+        provider: apiIdentity?.provider ?? settings.provider,
         jobId,
-        model: session?.model ?? (settings.models[settings.provider] || null),
+        model:
+          session?.model ??
+          apiIdentity?.id ??
+          (settings.models[settings.provider] || null),
         attempt,
         sessionId: session?.id ?? null,
         usage: session?.usage ?? unknownUsage,
@@ -600,7 +746,9 @@ export async function requestModel<T>(
       );
     } catch (error) {
       if (error instanceof ModelFailure) session = error.result;
-      record("Session failed");
+      record(
+        error instanceof ModelApiUnavailable ? error.message : "Session failed",
+      );
       if (error instanceof ModelFailure && error.rateLimited) {
         const windows =
           settings.provider === "codex" ? await codexQuota() : null;

@@ -37,6 +37,7 @@ import {
 } from "./portal-logins.js";
 import { folderName, now, type Store } from "./store.js";
 import type { SessionRunner } from "./subscription.js";
+import { ModelApiUnavailable, type ModelApi } from "./model-api.js";
 import type { Transport } from "./sources.js";
 
 type Checkpoint = {
@@ -491,6 +492,7 @@ export async function runApplication(
     runner?: SessionRunner;
     browser?: (resume?: PortalTab) => Promise<ApplicationBrowser>;
     logins?: (url: URL) => SiteLogin[];
+    modelApi?: ModelApi;
   } = {},
 ) {
   if (store.application(task.jobId)?.state === "queued") {
@@ -501,6 +503,7 @@ export async function runApplication(
       settings,
       options.transport,
       options.runner,
+      options.modelApi,
     );
     if (waiting && "wait" in waiting) return waiting;
   }
@@ -518,6 +521,7 @@ export async function runApplication(
       options.browser ?? neoApplicationBrowser,
       options.runner,
       options.logins,
+      options.modelApi,
     );
 }
 
@@ -529,6 +533,7 @@ async function fillAndSubmit(
   open: (resume?: PortalTab) => Promise<ApplicationBrowser>,
   runner?: SessionRunner,
   savedLogins?: (url: URL) => SiteLogin[],
+  api?: ModelApi,
 ) {
   const job = store.job(item.jobId);
   const folder = join(root, "applications", folderName(job));
@@ -940,6 +945,7 @@ async function fillAndSubmit(
             saved[key as keyof typeof saved]?.trim(),
           ),
           runner,
+          api,
         );
         unknown.forEach((field, index) =>
           matched.set(
@@ -1122,6 +1128,7 @@ async function fillAndSubmit(
     );
   } catch (error) {
     if (!submitting) {
+      if (error instanceof ModelApiUnavailable) throw error;
       pause(
         error instanceof Error
           ? error.message

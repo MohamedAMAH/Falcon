@@ -240,7 +240,6 @@ kbd {
 }
 .sp-head p {
   margin-top: 6px;
-  max-width: 62ch;
   color: var(--muted);
   font-size: 0.93rem;
   line-height: 1.5;
@@ -396,15 +395,14 @@ kbd {
   width: 100%;
   min-height: 38px;
   border-radius: 10px;
-  border: 1px solid var(--rule);
-  background: #fcfcf7;
+  border: 0;
+  background: #fcfcf8;
+  box-shadow: inset 0 0 0 1px var(--line);
   padding: 0 36px 0 12px;
   appearance: none;
   outline: none;
   caret-color: var(--forest);
-  transition:
-    border-color 160ms,
-    box-shadow 160ms;
+  transition: box-shadow 160ms var(--out);
 }
 .sp-input {
   padding-right: 12px;
@@ -419,12 +417,20 @@ kbd {
 }
 .sp-select select:hover,
 .sp-input:hover {
-  border-color: var(--sage);
+  box-shadow: inset 0 0 0 1px var(--rule);
 }
-.sp-select select:focus-visible,
-.sp-input:focus-visible {
-  border-color: var(--moss);
-  box-shadow: 0 0 0 3px #d4e47f99;
+.sp-select select:focus,
+.sp-input:focus {
+  box-shadow: inset 0 0 0 1px var(--moss);
+}
+/* Number fields are plain fields: no spinner arrows */
+.sp-input[type="number"] {
+  -moz-appearance: textfield;
+}
+.sp-input[type="number"]::-webkit-inner-spin-button,
+.sp-input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 input::placeholder {
   color: var(--placeholder);
@@ -460,7 +466,7 @@ input::placeholder {
   color: var(--muted);
   font-size: 0.79rem;
 }
-.sp-tile:hover {
+button.sp-tile:hover {
   box-shadow: inset 0 0 0 1px var(--sage);
 }
 .sp-tile[aria-checked="true"] {
@@ -483,6 +489,13 @@ input::placeholder {
   background: var(--forest);
   box-shadow: none;
   animation: sp-pop 380ms var(--out);
+}
+.sp-account-tile .sp-quiet {
+  justify-self: start;
+  margin-top: 4px;
+}
+.sp-account-tile .sp-account-hint {
+  display: block;
 }
 .sp-ok {
   width: 7px;
@@ -1210,8 +1223,9 @@ button.save-button:hover:not(:disabled) svg {
   gap: 8px;
   padding: 0 9px 0 11px;
   border-radius: 8px;
-  border: 1px solid var(--rule);
-  background: #fcfcf7;
+  border: 0;
+  background: #fcfcf8;
+  box-shadow: inset 0 0 0 1px var(--line);
   font-size: 0.84rem;
   text-align: left;
   transition:
@@ -1220,13 +1234,12 @@ button.save-button:hover:not(:disabled) svg {
     background 160ms;
 }
 .sp-picker-trigger:hover {
-  border-color: var(--sage);
+  box-shadow: inset 0 0 0 1px var(--rule);
 }
 .sp-picker-trigger:focus-visible,
 .sp-picker[data-open] .sp-picker-trigger {
   outline: none;
-  border-color: var(--moss);
-  box-shadow: 0 0 0 3px #d4e47f99;
+  box-shadow: inset 0 0 0 1px var(--moss);
 }
 .sp-picker-trigger > svg {
   flex: none;
@@ -1995,4 +2008,15 @@ code {
 }
 .sp-gmail-guide li strong:first-child {
   color: var(--ink);
+}
+
+/* Review: every row rises in turn, however many there are */
+.sp-summary {
+  width: min(100%, 520px);
+}
+.sp-summary div:nth-child(n + 5) {
+  --n: 4;
+}
+.sp-summary dd {
+  text-align: right;
 }

@@ -41,6 +41,7 @@ export const modelDefaults = {
   tailoringModels: fastModels,
   applyingModels: capableModels,
   inboxModels: fastModels,
+  cvModels: capableModels,
 };
 
 const modelIds = ({ codex, claude }: typeof fastModels) => ({
@@ -74,6 +75,7 @@ export const defaultSettings: Settings = {
   tailoringModels: modelIds(modelDefaults.tailoringModels),
   applyingModels: modelIds(modelDefaults.applyingModels),
   inboxModels: modelIds(modelDefaults.inboxModels),
+  cvModels: cvReviewModels,
   jev: { sorting: false, inbox: false },
   contextChars: 160_000,
   concurrency: 2,

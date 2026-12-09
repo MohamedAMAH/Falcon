@@ -1,16 +1,29 @@
 import { ChevronRight } from "lucide-react";
 import type { BrowserStatus, Settings } from "../../shared/types";
 import { fieldFor } from "../../shared/occupations";
+import {
+  apiModelIdentity,
+  apiModelInfo,
+  apiTasks,
+  modelRoute,
+  readSubscriptionTarget,
+  subscriptionLabels,
+  taskModelKey,
+  type ApiModelCatalog,
+  type ModelTarget,
+} from "../../shared/model-api";
 export function Complete({
   browser,
   settings,
   gmailConnected,
+  catalog,
   onReview,
   onFinish,
 }: {
   browser: BrowserStatus | null;
   settings: Settings;
   gmailConnected: boolean;
+  catalog?: ApiModelCatalog;
   onReview: () => void;
   onFinish: () => void;
 }) {
@@ -18,8 +31,45 @@ export function Complete({
     .filter((source) => source.enabled)
     .map((source) => source.label);
   const occupations = settings.preferences.occupations;
+  const tailored = settings.profile.cvMode === "latex";
+  const runs = (target: ModelTarget, task: keyof typeof taskModelKey) => {
+    const subscription = readSubscriptionTarget(target, settings.provider);
+    if (subscription) {
+      const { provider, model } = subscription;
+      return `${subscriptionLabels[provider]} (${model ?? settings[taskModelKey[task]][provider]})`;
+    }
+    return apiModelInfo(target, catalog)?.label ?? apiModelIdentity(target)?.id ?? target;
+  };
+  const routes = apiTasks
+    .filter(({ task }) => tailored || task !== "tailoring")
+    .map(({ task, label }) => {
+      const route = modelRoute(settings.modelApi, task);
+      return [
+        label,
+        route.fallback
+          ? `${runs(route.primary, task)}, then ${runs(route.fallback, task)}`
+          : runs(route.primary, task),
+      ];
+    });
+  const jev = settings.jev ?? { sorting: false, inbox: false };
   const summary = [
-    ["AI", settings.provider === "codex" ? "Codex" : "Claude Code"],
+    [
+      "Approach",
+      `${tailored ? "Tailored for each job" : "Your CV as it is"}${
+        settings.profile.coverLetter ? ", with cover letters" : ""
+      }`,
+    ],
+    ...routes,
+    [
+      "Jev",
+      jev.sorting && jev.inbox
+        ? "Sorting and inbox matching"
+        : jev.sorting
+          ? "Sorting"
+          : jev.inbox
+            ? "Inbox matching"
+            : "Off",
+    ],
     ["Browser", browser === "ready" ? "BrowserOS Neo" : "Not connected"],
     [
       "Search",

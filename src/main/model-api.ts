@@ -1,0 +1,366 @@
+import {
+  apiModelIdentity,
+  apiModelInfo,
+  apiModelOptions,
+  apiProviderNames,
+  apiProviders,
+  firstApiModel,
+  supportsApiTask,
+  type ApiModel,
+  type ApiModelCatalog,
+  type ApiProvider,
+  type ApiTask,
+  type ModelApiUsage,
+  type ReasoningEffort,
+} from "../shared/model-api.js";
+import type { SessionResult } from "../shared/types.js";
+import { fetchApiModelCatalog } from "./model-catalog.js";
+import type { Store } from "./store.js";
+
+type Json = Record<string, unknown>;
+const outputLimits: Record<ApiTask, number> = {
+  sorting: 1024,
+  inbox: 1024,
+  applying: 4096,
+  tailoring: 16_384,
+  cv: 16_384,
+};
+const endpoints = {
+  openai: "https://api.openai.com/v1",
+  anthropic: "https://api.anthropic.com/v1",
+} as const;
+const catalogKey = "model-api-catalog";
+const catalogTtl = 24 * 60 * 60_000;
+const object = (value: unknown) =>
+  value && typeof value === "object" ? (value as Json) : {};
+const array = (value: unknown): unknown[] =>
+  Array.isArray(value) ? value : [];
+const tokens = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : 0;
+const monthOf = (time: number) => new Date(time).toISOString().slice(0, 7);
+export class ModelApiUnavailable extends Error {
+  constructor(
+    message: string,
+    readonly retryAt: string,
+  ) {
+    super(message);
+  }
+}
+
+function headers(provider: ApiProvider, key: string) {
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${key}`,
+    ...(provider === "anthropic" && { "anthropic-version": "2026-10-21" }),
+  };
+}
+
+export async function checkModelApiKey(
+  provider: ApiProvider,
+  key: string,
+  transport = fetch,
+  model = firstApiModel(provider),
+  modelLabel?: string,
+) {
+  const identity = apiModelIdentity(model);
+  if (!identity || identity.provider !== provider)
+    throw new Error(`Choose a model for ${apiProviderNames[provider]}.`);
+  const response = await transport(
+    `${endpoints[provider]}/models/${encodeURIComponent(identity.id)}`,
+    {
+      headers: headers(provider, key),
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
+    },
+  ).catch(() => null);
+  if (!response)
+    throw new Error(
+      `Falcon could not reach ${apiProviderNames[provider]}. Try again.`,
+    );
+  if (response.ok) return;
+  throw new Error(
+    response.status === 401 || response.status === 403
+      ? `${apiProviderNames[provider]} rejected the key. Check its permissions.`
+      : `${apiProviderNames[provider]} could not confirm access to ${modelLabel ?? apiModelInfo(model)?.label ?? identity.id}.`,
+  );
+}
+
+function readResponse(provider: ApiProvider, data: Json) {
+  const usage = object(data.usage);
+  const details = object(usage.input_tokens_details);
+  const anthropic = provider === "anthropic";
+  const cached = tokens(
+    anthropic ? usage.cache_read_input_tokens : details.cached_tokens,
+  );
+  const written = tokens(
+    anthropic ? usage.cache_creation_input_tokens : details.cache_write_tokens,
+  );
+  const rawInput = tokens(usage.input_tokens);
+  const input = anthropic ? rawInput + cached + written : rawInput;
+  const output = tokens(usage.output_tokens);
+  const blocks = anthropic
+    ? array(data.content)
+    : array(data.output).flatMap((node) =>
+        object(node).type === "message" ? array(object(node).content) : [],
+      );
+  const text = blocks
+    .map(object)
+    .filter((block) => block.type === (anthropic ? "text" : "output_text"))
+    .map((block) => (typeof block.text === "string" ? block.text : ""))
+    .join("");
+  return { input, output, cached, text };
+}
+
+function nextRetry(response: Response, time: number) {
+  const header = response.headers.get("retry-after");
+  const seconds = Number(header);
+  if (header?.trim() && Number.isFinite(seconds) && seconds >= 0)
+    return new Date(time + Math.max(1000, seconds * 1000)).toISOString();
+  const date = header ? Date.parse(header) : NaN;
+  return new Date(date > time ? date : time + 60_000).toISOString();
+}
+
+export class ModelApi {
+  private readonly catalogRequests = new Map<ApiProvider, Promise<void>>();
+  private readonly lastCatalogAttempt = new Map<ApiProvider, number>();
+  private savedCatalog: ApiModelCatalog;
+
+  constructor(
+    private readonly store: Store,
+    private readonly credential: (provider: ApiProvider) => string | null,
+    private readonly transport = fetch,
+    private readonly clock = Date.now,
+  ) {
+    this.savedCatalog = store.get<ApiModelCatalog>(catalogKey, {});
+  }
+
+  catalog() {
+    return this.savedCatalog;
+  }
+
+  async refreshCatalog(providers: readonly ApiProvider[] = apiProviders) {
+    await Promise.all(
+      providers.map((provider) => this.refreshProviderCatalog(provider)),
+    );
+    return this.catalog();
+  }
+
+  private refreshProviderCatalog(provider: ApiProvider) {
+    const pending = this.catalogRequests.get(provider);
+    if (pending) return pending;
+    const time = this.clock();
+    const saved = this.savedCatalog[provider];
+    const attempted = this.lastCatalogAttempt.get(provider);
+    if (
+      (saved && time - saved.updatedAt < catalogTtl &&
+        saved.models.every(({ efforts }) => efforts !== undefined)) ||
+      (attempted !== undefined && time - attempted < 60_000)
+    )
+      return;
+    this.lastCatalogAttempt.set(provider, time);
+    const request = fetchApiModelCatalog(provider, this.transport, time)
+      .catch(() => undefined)
+      .then((catalog) => {
+        if (!catalog) return;
+        this.savedCatalog = { ...this.savedCatalog, [provider]: catalog };
+        this.store.set(catalogKey, this.savedCatalog);
+      })
+      .finally(() => this.catalogRequests.delete(provider));
+    this.catalogRequests.set(provider, request);
+    return request;
+  }
+
+  checkKey(provider: ApiProvider, key: string, model?: ApiModel) {
+    const models = apiModelOptions(this.catalog(), provider);
+    const preferred = firstApiModel(provider);
+    const selected =
+      model ??
+      (models.some(({ target }) => target === preferred)
+        ? preferred
+        : models[0]?.target);
+    return checkModelApiKey(
+      provider,
+      key,
+      this.transport,
+      selected,
+      apiModelInfo(selected, this.catalog())?.label,
+    );
+  }
+
+  private readUsage(provider: ApiProvider, month: string) {
+    return this.store.get<ModelApiUsage>(
+      `model-api-usage:${provider}:${month}`,
+      {
+        month,
+        input: 0,
+        output: 0,
+      },
+    );
+  }
+
+  private coolDown(provider: ApiProvider) {
+    const block = this.store.get<ModelApiUsage["blocked"]>(
+      `model-api-limit:${provider}`,
+      undefined,
+    );
+    if (block && Date.parse(block.until) > this.clock()) return block;
+  }
+
+  clearLimit(provider: ApiProvider) {
+    this.store.set(`model-api-limit:${provider}`, null);
+  }
+
+  usage(provider: ApiProvider): ModelApiUsage {
+    const usage = this.readUsage(provider, monthOf(this.clock()));
+    return { ...usage, blocked: this.coolDown(provider) };
+  }
+
+  async run(
+    model: ApiModel,
+    prompt: string,
+    schema: Json,
+    task: ApiTask = "sorting",
+    images: readonly Buffer[] = [],
+    effort?: ReasoningEffort,
+  ): Promise<SessionResult> {
+    const identity = apiModelIdentity(model);
+    if (!identity) throw new Error("Choose an API model.");
+    const { provider, id } = identity;
+    const label = apiProviderNames[provider];
+    const time = this.clock();
+    const month = monthOf(time);
+    const usageKey = `model-api-usage:${provider}:${month}`;
+    const block = this.coolDown(provider);
+    if (block) throw new ModelApiUnavailable(block.message, block.until);
+    const key = this.credential(provider);
+    if (!key)
+      throw new ModelApiUnavailable(
+        `Save an API key for ${label} in Connections.`,
+        new Date(time + 15 * 60_000).toISOString(),
+      );
+
+    if (this.catalog()[provider]) await this.refreshCatalog([provider]);
+    const modelInfo = apiModelInfo(model, this.catalog());
+    if (!modelInfo || !supportsApiTask(modelInfo, task))
+      throw new ModelApiUnavailable(
+        `${id} is unavailable for this task. Choose another model in Connections.`,
+        new Date(time + 15 * 60_000).toISOString(),
+      );
+    const maxOutput = Math.min(
+      outputLimits[task],
+      modelInfo.maxOutput ?? Infinity,
+    );
+    const selectedEffort = effort && modelInfo.efforts?.includes(effort)
+      ? effort
+      : undefined;
+
+    const format = { type: "json_schema", schema };
+    const openai = provider === "openai";
+    const vision = images.map((image) => ({
+      mediaType:
+        image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png",
+      data: image.toString("base64"),
+    }));
+    const body = openai
+      ? {
+          model: id,
+          input: vision.length
+            ? [
+                {
+                  role: "user",
+                  content: [
+                    { type: "input_text", text: prompt },
+                    ...vision.map(({ mediaType, data }) => ({
+                      type: "input_image",
+                      image_url: `data:${mediaType};base64,${data}`,
+                    })),
+                  ],
+                },
+              ]
+            : prompt,
+          store: false,
+          max_output_tokens: maxOutput,
+          ...(selectedEffort && { reasoning: { effort: selectedEffort } }),
+          text: {
+            format: { ...format, name: "falcon_result", strict: true },
+          },
+        }
+      : {
+          model: id,
+          messages: [
+            {
+              role: "user",
+              content: vision.length
+                ? [
+                    { type: "text", text: prompt },
+                    ...vision.map(({ mediaType, data }) => ({
+                      type: "image",
+                      source: { type: "base64", media_type: mediaType, data },
+                    })),
+                  ]
+                : prompt,
+            },
+          ],
+          max_tokens: maxOutput,
+          output_config: { format, ...(selectedEffort && { effort: selectedEffort }) },
+        };
+    const path = openai ? "responses" : "messages";
+    const response = await this.transport(`${endpoints[provider]}/${path}`, {
+      method: "POST",
+      headers: headers(provider, key),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(
+        task === "cv" || task === "tailoring" ? 180_000 : 60_000,
+      ),
+      redirect: "error",
+    }).catch(() => null);
+
+    if (!response || response.status === 429 || response.status >= 500) {
+      const message =
+        response?.status === 429
+          ? `${label} reached a request or account limit.`
+          : `${label} is temporarily unavailable.`;
+      const until = response
+        ? nextRetry(response, this.clock())
+        : new Date(this.clock() + 60_000).toISOString();
+      this.store.set(`model-api-limit:${provider}`, { message, until });
+      throw new ModelApiUnavailable(message, until);
+    }
+    if ([401, 402, 403, 404].includes(response.status)) {
+      const message = `Check the key, model access, and billing for ${label} in Connections.`;
+      const until = new Date(this.clock() + 15 * 60_000).toISOString();
+      this.store.set(`model-api-limit:${provider}`, { message, until });
+      throw new ModelApiUnavailable(message, until);
+    }
+    if (!response.ok)
+      throw new Error(
+        `${label} rejected the request (HTTP ${response.status}).`,
+      );
+
+    const data = object(await response.json());
+    const { input, output, cached, text } = readResponse(provider, data);
+    const previous = this.readUsage(provider, month);
+    this.store.set(usageKey, {
+      month,
+      input: previous.input + input,
+      output: previous.output + output,
+    });
+    return {
+      id:
+        typeof data.id === "string"
+          ? data.id
+          : response.headers.get("request-id"),
+      model: id,
+      usage: { input, output, cached },
+      output: openai
+        ? data.status === "completed"
+          ? text
+          : ""
+        : data.stop_reason === "end_turn"
+          ? text
+          : "",
+    };
+  }
+}

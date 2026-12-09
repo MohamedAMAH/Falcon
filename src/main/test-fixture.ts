@@ -259,5 +259,53 @@ export async function loadTestFixture(path: string) {
       usage: { input: 120, cached: null, output: 22 },
     } satisfies SessionResult;
   };
-  return { transport, runner };
+  const modelApiTransport: typeof fetch = async (target, init) => {
+    const url = new URL(target instanceof Request ? target.url : target);
+    const openai = url.hostname === "api.openai.com";
+    if (!openai && url.hostname !== "api.anthropic.com")
+      throw new Error("The model fixture has no matching provider.");
+    if (url.pathname.startsWith("/v1/models/"))
+      return Response.json({ id: url.pathname.split("/").at(-1) });
+    const request = JSON.parse(String(init?.body));
+    const input = openai ? request.input : request.messages[0].content;
+    const blocks =
+      openai && typeof input !== "string" ? input[0].content : input;
+    const prompt = typeof blocks === "string" ? blocks : blocks[0].text;
+    const schema = openai
+      ? request.text.format.schema
+      : request.output_config.format.schema;
+    const result = await runner(
+      {
+        provider: openai ? "codex" : "claude",
+        models: { codex: request.model, claude: request.model },
+      },
+      prompt,
+      schema,
+    );
+    const usage = {
+      input_tokens: result.usage.input,
+      output_tokens: result.usage.output,
+    };
+    return Response.json(
+      openai
+        ? {
+            id: result.id,
+            status: "completed",
+            usage,
+            output: [
+              {
+                type: "message",
+                content: [{ type: "output_text", text: result.output }],
+              },
+            ],
+          }
+        : {
+            id: result.id,
+            stop_reason: "end_turn",
+            usage,
+            content: [{ type: "text", text: result.output }],
+          },
+    );
+  };
+  return { transport, runner, modelApiTransport };
 }

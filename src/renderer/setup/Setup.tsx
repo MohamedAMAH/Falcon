@@ -38,12 +38,12 @@ const forms: Partial<Record<number, StepDef>> = {
 
 export const setupStepNames = [
   "Approach",
-  "AI provider",
+  "AI",
   "Documents",
   answers.short,
   search.short,
   sources.short,
-  "BrowserOS Neo",
+  "Browser",
   inbox.short,
 ];
 
@@ -221,6 +221,7 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
             <Complete
               browser={data.browser}
               settings={data.settings}
+              catalog={data.modelApiCatalog}
               gmailConnected={data.connections.some(
                 ({ kind, gmailReconnectReason }) =>
                   kind === "gmail" && !gmailReconnectReason,

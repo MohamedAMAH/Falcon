@@ -1,33 +1,23 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import {
-  Check,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Plus,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
-import { MAX_CONCURRENT_JOBS } from "../../shared/types";
-import type { Settings, Snapshot } from "../../shared/types";
-import { Dropdown } from "../dropdown";
-import { modelChoices, queueLimits, selectedModels } from "../model-choices";
-import {
-  authLabels,
-  authState,
-  BrowserStatusView,
-  providers,
-} from "../setup-connections";
+  apiModelIdentity,
+  apiModelInfo,
+  apiProviders,
+  apiTasks,
+  modelRoute,
+  routedSubscriptions,
+  supportsApiTask,
+} from "../../shared/model-api";
+import type { Settings } from "../../shared/types";
+import { queueLimits, subscriptionModelChoices } from "../model-choices";
+import { AiRoutes } from "../setup-engine";
+import { authState, BrowserStatusView } from "../setup-connections";
 import { LiveInbox } from "../setup/live-forms";
-import {
-  CredentialInput,
-  Notice,
-  Section,
-  Stepper,
-  Switch,
-} from "../setup/steps";
+import { CredentialInput, Section, Stepper, Switch } from "../setup/steps";
 import { SaveButton, SaveReveal } from "../ui";
 import { cx, useDash, type ConnectionTab } from "./state";
+import { AiAccounts, modelApiChanged } from "./model-api";
 
 const tabs: {
   id: ConnectionTab;
@@ -39,7 +29,7 @@ const tabs: {
     id: "ai",
     label: "AI Integration",
     title: "AI Integration",
-    note: "Falcon uses your own Codex or Claude subscription to sort, tailor and apply.",
+    note: "Choose a subscription or an API for each AI task.",
   },
   {
     id: "browser",
@@ -85,7 +75,7 @@ export function ConnectionsScreen() {
   const current = tabs.find((item) => item.id === selected) ?? tabs[0];
   const tab = current.id;
   const aiChanged =
-    aiDraft !== null && hasAiChanges(data.settings, aiDraft, data.providers);
+    aiDraft !== null && hasAiChanges(data.settings, aiDraft);
 
   async function onSave(patch: Partial<Settings>) {
     if (saving || !aiChanged) return;
@@ -180,7 +170,7 @@ export function ConnectionsScreen() {
                 onSave={onSave}
                 onChange={(next) =>
                   setAiDraft(
-                    hasAiChanges(data.settings, next, data.providers)
+                    hasAiChanges(data.settings, next)
                       ? next
                       : null,
                   )
@@ -213,9 +203,29 @@ function connectionState(
       : "ok";
   }
   if (id === "ai") {
-    const detection = data.providers[data.settings.provider];
-    if (!detection) return null;
-    return authState(detection) === "subscription" ? "ok" : "problem";
+    const config = data.settings.modelApi;
+    if (
+      apiTasks.some(({ task }) =>
+        [
+          modelRoute(config, task).primary,
+          modelRoute(config, task).fallback,
+        ].some((target) => {
+          const identity = apiModelIdentity(target);
+          if (!identity) return false;
+          const model = apiModelInfo(target, data.modelApiCatalog);
+          return (
+            !model || !supportsApiTask(model, task) ||
+            !data.connections.some(({ kind }) => kind === identity.provider)
+          );
+        }),
+      )
+    )
+      return "problem";
+    const accounts = [...routedSubscriptions(config, data.settings.provider)];
+    if (accounts.some((provider) => !data.providers[provider])) return null;
+    return accounts.every((provider) => authState(data.providers[provider]) === "subscription")
+      ? "ok"
+      : "problem";
   }
   if (id === "browser")
     return data.browser === null
@@ -232,28 +242,12 @@ function connectionState(
   return null;
 }
 
-function hasAiChanges(
-  saved: Settings,
-  draft: Settings,
-  providers: Snapshot["providers"],
-) {
+function hasAiChanges(saved: Settings, draft: Settings) {
   return (
     saved.provider !== draft.provider ||
     saved.contextChars !== draft.contextChars ||
-    queueLimits.some(({ field }) => saved[field] !== draft[field]) ||
-    (["codex", "claude"] as const).some((provider) => {
-      const savedModels = modelChoices(
-        { ...saved, provider },
-        providers[provider],
-      );
-      const draftModels = modelChoices(
-        { ...draft, provider },
-        providers[provider],
-      );
-      return draftModels.some(
-        ({ value }, index) => value !== savedModels[index].value,
-      );
-    })
+    modelApiChanged(saved.modelApi, draft.modelApi) ||
+    queueLimits.some(({ field }) => saved[field] !== draft[field])
   );
 }
 
@@ -266,189 +260,103 @@ function AiSettings({
   onSave: (patch: Partial<Settings>) => Promise<void>;
   onChange: (form: Settings) => void;
 }) {
-  const { data, run } = useDash();
-  const [checking, setChecking] = useState(false);
-  const hints = useId();
-  const provider = form.provider;
-  const detection = data.providers[provider];
-  const auth = authState(detection);
-  const ready = auth === "subscription";
-  const models = modelChoices(form, detection);
-  const chosen = providers[provider];
-  const total = queueLimits.reduce((sum, { field }) => sum + form[field], 0);
-  async function recheck() {
-    setChecking(true);
-    try {
-      await run({ type: "detect" });
-    } finally {
-      setChecking(false);
-    }
-  }
+  const { data } = useDash();
+  const [advanced, setAdvanced] = useState(false);
+  useEffect(() => {
+    void window.falcon.refreshApiModelCatalog().catch(() => {});
+  }, []);
+  const subscriptions = subscriptionModelChoices(form, data.providers);
+  const connected = apiProviders.filter((provider) =>
+    data.connections.some(({ kind }) => kind === provider),
+  );
+  const jev = data.connections.some(({ kind }) => kind === "typesafe")
+    ? form.jev
+    : undefined;
+  const tasks = apiTasks.filter(
+    ({ task }) => form.profile.cvMode !== "original-pdf" || task !== "tailoring",
+  );
   return (
     <form
       id={aiFormId}
-      className="sp-stack"
+      className="sp-stack db-ai"
       onSubmit={(event) => {
         event.preventDefault();
         void onSave({
-          provider,
-          ...selectedModels(form, models),
+          provider: form.provider,
           concurrency: form.concurrency,
           tailoringConcurrency: form.tailoringConcurrency,
           applyingConcurrency: form.applyingConcurrency,
           contextChars: form.contextChars,
+          ...(modelApiChanged(data.settings.modelApi, form.modelApi) && {
+            modelApi: form.modelApi ?? {},
+          }),
         });
       }}
     >
+      <AiAccounts
+        provider={form.provider}
+        config={form.modelApi}
+        onDefault={(provider) => change({ ...form, provider })}
+      />
       <Section
-        title="Subscription"
+        title="Tasks"
+        note="Pick the model for each task, and a fallback for when it reaches a limit."
+      >
+        <AiRoutes
+          value={{ routes: form.modelApi?.routes, jev }}
+          onChange={(update) =>
+            change({
+              ...form,
+              modelApi: {
+                ...form.modelApi,
+                routes: update({ routes: form.modelApi?.routes, jev }).routes,
+              },
+            })
+          }
+          tasks={tasks}
+          providers={connected}
+          catalog={data.modelApiCatalog ?? {}}
+          detections={data.providers}
+          subscriptions={subscriptions}
+          defaultProvider={form.provider}
+          limits={{
+            concurrency: form.concurrency,
+            tailoringConcurrency: form.tailoringConcurrency,
+            applyingConcurrency: form.applyingConcurrency,
+          }}
+          onLimit={(field, value) => change({ ...form, [field]: value })}
+          note=""
+        />
+      </Section>
+      <Section
+        title="Advanced"
         action={
           <button
             type="button"
             className="sp-ghost sp-compact-action"
-            disabled={checking}
-            onClick={() => void recheck()}
+            aria-expanded={advanced}
+            onClick={() => setAdvanced((open) => !open)}
           >
-            <RefreshCw
-              size={13}
-              className={checking ? "sp-spin" : undefined}
-              aria-hidden="true"
-            />
-            {checking ? "Checking…" : "Check again"}
+            {advanced ? "Hide" : "Show"}
           </button>
         }
       >
-        <div className="sp-tiles" role="radiogroup" aria-label="Subscription">
-          {(["codex", "claude"] as const).map((key) => {
-            const state = authState(data.providers[key]);
-            return (
-              <button
-                key={key}
-                type="button"
-                role="radio"
-                aria-checked={provider === key}
-                className={cx(
-                  "sp-tile",
-                  state !== "subscription" && "is-unready",
-                )}
-                onClick={() => change({ ...form, provider: key })}
-              >
-                <span className="sp-tile-mark">
-                  {provider === key && (
-                    <Check size={13} strokeWidth={3} aria-hidden="true" />
-                  )}
-                </span>
-                <strong>{providers[key].name}</strong>
-                <small>
-                  <i
-                    className={`sp-status is-${state === "other" ? "api-key" : state}`}
-                  />
-                  {checking
-                    ? "Checking"
-                    : state === "subscription"
-                      ? `Signed in with ${providers[key].account}`
-                      : authLabels[state]}
-                </small>
-              </button>
-            );
-          })}
-        </div>
-        {!ready && !checking && auth !== "pending" && (
-          <Notice
-            tone={auth === "missing" ? "warn" : "error"}
-            title={`${chosen.name} · ${authLabels[auth]}`}
-            action={
-              auth === "missing" ? (
-                <button
-                  type="button"
-                  className="sp-quiet"
-                  onClick={() =>
-                    void run({ type: "provider-install", provider })
-                  }
-                >
-                  <ExternalLink size={14} aria-hidden="true" /> How to install
-                </button>
-              ) : undefined
-            }
-          >
-            {auth === "missing" ? (
-              "Install it, sign in with your subscription, then check again."
-            ) : auth === "unknown" ? (
-              "Check again to confirm your subscription sign-in."
-            ) : (
-              <>
-                Run <code>{chosen.login}</code> in a terminal and sign in with{" "}
-                {chosen.account}, then check again.
-              </>
-            )}
-          </Notice>
-        )}
-      </Section>
-      <Section
-        title="Models"
-        note="Each job uses a model per task. Smaller models are faster and use less of your limit."
-      >
-        <div className="sp-pair">
-          {models.map(({ key, label, hint, value, options, placeholder }) => (
-            <div className="sp-field" key={key}>
-              <span className="sp-field-label">{label}</span>
-              <Dropdown
-                appearance="setup"
-                label={`${label} model`}
-                descriptionId={`${hints}-${key}`}
-                value={value}
-                options={ready && !checking ? options : []}
-                placeholder={ready ? placeholder : "Choose a model"}
-                onChange={(value) =>
-                  change({
-                    ...form,
-                    [key]: { ...form[key], [provider]: value },
-                  })
-                }
-              />
-              <small id={`${hints}-${key}`}>
-                {ready ? hint : "Sign in to choose a model."}
-              </small>
-            </div>
-          ))}
-        </div>
-      </Section>
-      <Section
-        title="Limits"
-        note={
-          <span aria-live="polite">
-            Up to <strong>{total} jobs at once</strong> across sorting,
-            tailoring and applying.
-          </span>
-        }
-      >
-        <div className="db-ai-limits">
-          {queueLimits.map(({ field, label }) => (
-            <div className="sp-field" key={field}>
-              <span className="sp-field-label">{label}</span>
+        <div className={cx("sp-collapse", advanced && "is-open")} inert={!advanced}>
+          <div className="sp-collapse-body">
+            <div className="sp-field db-ai-context">
+              <span className="sp-field-label">Maximum request length</span>
               <Stepper
-                value={form[field]}
-                onChange={(value) => change({ ...form, [field]: value })}
-                min={1}
-                max={MAX_CONCURRENT_JOBS}
-                unit={form[field] === 1 ? "job" : "jobs"}
-                label={label}
+                value={form.contextChars}
+                onChange={(contextChars) => change({ ...form, contextChars })}
+                min={10_000}
+                max={2_000_000}
+                step={10_000}
+                unit="characters"
+                label="Maximum request length"
               />
+              <small>Falcon flags requests that exceed this limit.</small>
             </div>
-          ))}
-        </div>
-        <div className="sp-field">
-          <span className="sp-field-label">Maximum request length</span>
-          <Stepper
-            value={form.contextChars}
-            onChange={(contextChars) => change({ ...form, contextChars })}
-            min={10_000}
-            max={2_000_000}
-            step={10_000}
-            unit="characters"
-            label="Maximum request length"
-          />
-          <small>Falcon flags requests that exceed this limit.</small>
+          </div>
         </div>
       </Section>
     </form>

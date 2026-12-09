@@ -10,7 +10,12 @@ import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 import { FieldContext } from "./ui";
 
-type Option<Value> = { value: Value; label: string; disabled?: boolean };
+type Option<Value> = {
+  value: Value;
+  label: string;
+  detail?: string;
+  disabled?: boolean;
+};
 
 export function positionDropdown(
   button: HTMLElement,
@@ -62,7 +67,12 @@ export function Dropdown<Value extends string | number>({
   const items = options.map((option) =>
     typeof option === "object"
       ? option
-      : { value: option, label: String(option), disabled: false },
+      : {
+          value: option,
+          label: String(option),
+          disabled: false,
+          detail: undefined,
+        },
   );
   const selected = items.findIndex((option) => option.value === value);
   const enabled = items.flatMap((option, index) =>
@@ -207,6 +217,7 @@ export function Dropdown<Value extends string | number>({
         type="button"
         role="combobox"
         aria-label={label}
+        title={items[selected]?.detail}
         aria-labelledby={labelId}
         aria-describedby={descriptionId ?? field?.noteId}
         aria-expanded={open}
@@ -258,6 +269,7 @@ export function Dropdown<Value extends string | number>({
               >
                 <span className={setup ? "sp-picker-text" : undefined}>
                   {item.label}
+                  {item.detail && <small>{item.detail}</small>}
                 </span>
                 {selected === index &&
                   (setup ? (

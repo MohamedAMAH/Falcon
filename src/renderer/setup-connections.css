@@ -55,11 +55,6 @@ html[data-setup-motion]::view-transition-new(work-area) {
 .sp-desktop .sp-skip-link:focus {
   transform: none;
 }
-.sp-desktop .sp-picker-trigger:focus-visible {
-  box-shadow: none;
-  outline: 1px solid var(--moss);
-  outline-offset: 0;
-}
 .sp-desktop .sp-picker-trigger[aria-expanded="true"] > svg {
   rotate: 180deg;
 }
@@ -731,12 +726,6 @@ button.sp-upload-filename:hover {
     background 220ms,
     color 220ms;
 }
-.sp-choice-tiles.is-small .sp-choice-icon {
-  width: 30px;
-  height: 30px;
-  margin-bottom: 2px;
-  border-radius: 9px;
-}
 .sp-choice-tile[aria-checked="true"] .sp-choice-icon {
   background: var(--forest);
   color: var(--lime);
@@ -776,11 +765,10 @@ button.sp-upload-filename:hover {
     animation: sp-slide-under 900ms var(--out);
   }
 }
-.sp-letter-question h2 {
-  margin: 16px 0 0;
-  font-size: 1rem;
-  font-weight: 620;
-  letter-spacing: -0.015em;
+/* The space above the switch row sits inside the clipped box, so it opens
+   with the slide instead of appearing at once. */
+.sp-letter-question > .sp-row {
+  margin-top: 16px;
 }
 .sp-applying-note {
   margin: 16px 0 0;
@@ -800,4 +788,217 @@ button.sp-upload-filename:hover {
   35% {
     opacity: 0;
   }
+}
+
+/* AI step, first screen: three cards in one row, the plan warning below.
+   The warning's top margin sits inside its collapse, so it slides too. */
+.sp-engine .sp-choice-tiles.is-large {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sp-engine-note {
+  margin-top: 16px;
+}
+@media (max-width: 720px) {
+  .sp-engine .sp-choice-tiles.is-large {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* AI step, Jev screen: the key field opens under the switch */
+.sp-engine-jev-key {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+}
+.sp-engine-jev-key > small {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+/* AI step, summary: the task on the left, the picked model on the right */
+.sp-route-summary li {
+  min-height: 58px;
+  padding-block: 11px;
+}
+.sp-route-pick {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  text-align: right;
+}
+.sp-route-pick b {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.sp-route-pick small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.sp-route-pick small:empty {
+  display: none;
+}
+.sp-route-summary-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+.sp-route-summary-foot .sp-applying-note {
+  margin: 0;
+}
+
+/* AI step, who does what: one card per task */
+.sp-routes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.sp-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 140px;
+  grid-template-areas:
+    "task task task"
+    "model fallback limit";
+  gap: 10px 12px;
+  align-items: end;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.sp-route.has-effort {
+  grid-template-columns: minmax(0, 1.3fr) minmax(105px, 0.63fr) minmax(0, 1fr) 140px;
+  grid-template-areas:
+    "task task task task"
+    "model effort fallback limit";
+}
+.sp-route > .sp-route-task {
+  grid-area: task;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.sp-route-task strong {
+  font-size: 0.93rem;
+  font-weight: 620;
+}
+.sp-route-task small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.sp-route-jev {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--lime-soft);
+  color: var(--forest);
+  font-size: 0.72rem;
+  font-style: normal;
+  font-weight: 600;
+}
+.sp-route-model {
+  grid-area: model;
+}
+.sp-route > .sp-route-effort {
+  grid-area: effort;
+}
+.sp-route-fallback {
+  grid-area: fallback;
+}
+.sp-route > .sp-route-limit {
+  grid-area: limit;
+}
+/* The stepper and "One at a time" take the same box: full column, 38px */
+.sp-route-limit .sp-stepper {
+  width: 100%;
+  justify-content: space-between;
+  padding: 5px;
+}
+.sp-route-limit .sp-stepper output {
+  flex: 1;
+  min-width: 0;
+}
+.sp-route-limit > small {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  border-radius: 999px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+@media (max-width: 720px) {
+  .sp-route {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "task" "model" "fallback" "limit";
+  }
+  .sp-route.has-effort {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "task" "model" "effort" "fallback" "limit";
+  }
+}
+
+/* A block that slides open and closed in place, like the reveal rows */
+.sp-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 900ms var(--out);
+}
+.sp-collapse.is-open {
+  grid-template-rows: 1fr;
+}
+.sp-collapse-body {
+  min-height: 0;
+  overflow: hidden;
+}
+.sp-collapse-body > * {
+  opacity: 0;
+  translate: 0 -48px;
+  transition:
+    opacity 500ms var(--out),
+    translate 900ms var(--out);
+}
+.sp-collapse.is-open .sp-collapse-body > * {
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity 600ms 300ms var(--out),
+    translate 900ms var(--out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-collapse,
+  .sp-collapse-body > * {
+    transition: none;
+  }
+}
+
+/* A notice whose icon sits in its title line */
+.sp-notice-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sp-notice-title > svg {
+  flex: none;
+}
+.sp-notice.is-warn .sp-notice-title > svg {
+  color: var(--amber);
+}
+
+/* A subscription that is not ready yet: install and recheck sit inside its tile */
+.sp-account-tile .sp-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 6px;
+}
+.sp-account-tile .sp-account-actions .sp-quiet {
+  margin-top: 0;
 }

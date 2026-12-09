@@ -1,4 +1,4 @@
-import { useId, useState, type Ref } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import {
   AlertTriangle,
   ChevronLeft,
@@ -9,11 +9,7 @@ import {
   X,
 } from "lucide-react";
 import logo from "../../assets/falcon.svg";
-import {
-  MAX_CONCURRENT_JOBS,
-  ONBOARDING_COMPLETE,
-  SETUP_STEP,
-} from "../shared/types";
+import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
 import type {
   AttachmentChanges,
   BrowserStatus,
@@ -22,8 +18,7 @@ import type {
   Settings,
   Snapshot,
 } from "../shared/types";
-import { Dropdown } from "./dropdown";
-import { modelChoices, queueLimits, selectedModels } from "./model-choices";
+import { modelChoices, selectedModels, subscriptionModelChoices } from "./model-choices";
 import {
   emptyAttachmentRow,
   initialAttachmentRows,
@@ -35,9 +30,31 @@ import {
   setupCvDocuments,
 } from "../shared/setup-cv";
 import type { Run } from "./ui";
-import { useSetupDraft } from "./setup-draft";
+import { animateNavigation, type Slide } from "./navigation-motion";
+import { useSetupDraft, useSetupSecret } from "./setup-draft";
 import { ApplyingChoice, applyingChosen } from "./setup-applying";
-import { Section, Stepper } from "./setup/steps";
+import {
+  AiRoutes,
+  ApiKeyFields,
+  choiceReady,
+  connectReady,
+  EngineChoice,
+  JevChoice,
+  jevReady,
+  keyed,
+  RoutesSummary,
+  routesReady,
+  withDefaultRoutes,
+} from "./setup-engine";
+import {
+  apiProviderNames,
+  apiProviders,
+  apiTasks,
+  subscriptionProviders,
+  type ApiModelCatalog,
+  type ApiProvider,
+} from "../shared/model-api";
+import { Section } from "./setup/steps";
 
 export const providers = {
   codex: { name: "Codex", account: "ChatGPT", login: "codex login" },
@@ -80,7 +97,10 @@ export function SetupWelcome({
             <h1 id="sp-title" tabIndex={-1}>
               <span>Welcome</span> <span>to</span> <span>Falcon</span>
             </h1>
-            <p>{ONBOARDING_COMPLETE} short steps, about ten minutes.</p>
+            <p>
+              {ONBOARDING_COMPLETE} short steps, about ten minutes. You can
+              change <strong>everything</strong> later.
+            </p>
             {error && <small role="alert">{error}</small>}
             <button
               type="button"
@@ -224,6 +244,7 @@ export function ConnectionSetup({
     | "documents"
     | "stagedAttachments"
     | "attachmentChanges"
+    | "modelApiCatalog"
   >;
   run: Run;
   dropCv?: (file: File) => Promise<boolean>;
@@ -241,6 +262,7 @@ export function ConnectionSetup({
     tailoringModels,
     applyingModels,
     inboxModels,
+    cvModels,
   } = data.settings;
   const [providerDraft, setDraft] = useSetupDraft(
     "provider",
@@ -250,6 +272,7 @@ export function ConnectionSetup({
       tailoringModels,
       applyingModels,
       inboxModels,
+      cvModels,
     },
     run,
   );
@@ -263,9 +286,33 @@ export function ConnectionSetup({
     data.setupDrafts?.applying ?? {},
     run,
   );
-  const draft = { ...data.settings, ...providerDraft };
+  const [engine, setEngine] = useSetupDraft(
+    "engine",
+    data.setupDrafts?.engine ?? {},
+    run,
+  );
+  const [openaiKey, setOpenaiKey] = useSetupSecret("openai", run);
+  const [anthropicKey, setAnthropicKey] = useSetupSecret("anthropic", run);
+  const [typesafeKey, setTypesafeKey] = useSetupSecret("typesafe", run);
+  const enteredKeys = { openai: openaiKey, anthropic: anthropicKey };
+  const setApiKey = (key: ApiProvider, value: string) =>
+    (key === "openai" ? setOpenaiKey : setAnthropicKey)(value);
+  const apiKeys =
+    engine.heavy === "subscription" ? { openai: "", anthropic: "" } : enteredKeys;
+  const phase = engine.screen ?? (engine.routes ? "routes" : "choose");
+  const [customizing, setCustomizing] = useState(false);
+  const draft = {
+    ...data.settings,
+    ...providerDraft,
+    cvModels: providerDraft.cvModels ?? cvModels,
+  };
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loadedCatalog, setLoadedCatalog] = useState<ApiModelCatalog>();
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const catalog = loadedCatalog ?? data.modelApiCatalog ?? {};
+  const keyedProviders = apiProviders.filter((provider) => apiKeys[provider].trim());
+  const builtInProviders = keyedProviders.filter((provider) => !catalog[provider]);
   const [documentBusy, setDocumentBusy] = useState("");
   const [emptyAttachment] = useState(emptyAttachmentRow);
   const [editedAttachments, setEditedAttachments] =
@@ -282,29 +329,74 @@ export function ConnectionSetup({
         : [emptyAttachment],
     removed,
   };
-  const hints = useId();
   const choosing = data.settings.step === SETUP_STEP.approach;
+  const aiStep = data.settings.step === SETUP_STEP.ai;
+  const choosingEngine = aiStep && phase === "choose";
+  const connecting = aiStep && phase === "connect";
+  const routing = aiStep && phase === "routes";
+  const jevScreen = aiStep && phase === "jev";
+  const apiSelection = routing
+    ? JSON.stringify([
+        Object.values(engine.routes ?? {}).map(({ primary, fallback }) => [primary, fallback]),
+        catalog.openai?.updatedAt,
+        catalog.anthropic?.updatedAt,
+      ])
+    : null;
+  const [checkedApiSelection, setCheckedApiSelection] = useState<string | null>(
+    null,
+  );
+  const checkingApiKeys =
+    apiSelection !== null && checkedApiSelection !== apiSelection;
+  useEffect(() => {
+    if (apiSelection === null) {
+      setCheckedApiSelection(null);
+      return;
+    }
+    let active = true;
+    void window.falcon
+      .verifySetupApiKeys()
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCheckedApiSelection(apiSelection);
+      });
+    return () => {
+      active = false;
+    };
+  }, [apiSelection]);
+  const needsCatalog = connecting || (routing && keyedProviders.length > 0);
+  useEffect(() => {
+    if (!needsCatalog) return;
+    let active = true;
+    setLoadingCatalog(true);
+    void window.falcon
+      .refreshApiModelCatalog()
+      .then((models) => {
+        if (active) setLoadedCatalog(models);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingCatalog(false);
+      });
+    return () => { active = false; };
+  }, [needsCatalog]);
   const browser = data.settings.step === SETUP_STEP.browser;
   const documents = data.settings.step === SETUP_STEP.documents;
   const { profile } = data.settings;
   const step = data.settings.step + 1;
-  const provider = draft.provider;
-  const chosen = providers[provider];
-  const detection = data.providers[provider];
-  const auth = authState(detection);
-  const ready = auth === "subscription";
-  const models = modelChoices(draft, detection);
-  // Without tailoring, its model and queue limit are left out of setup.
+  const signedIn = subscriptionModelChoices(draft, data.providers);
+  const selectedSubscriptions = engine.subscriptions ?? [];
+  const chosenSubscriptions = signedIn.filter(({ provider }) => selectedSubscriptions.includes(provider));
+  const subscriptions = engine.heavy === "api" ? [] : chosenSubscriptions;
+  const provider = subscriptions.some(({ provider }) => provider === draft.provider)
+    ? draft.provider
+    : subscriptions[0]?.provider ?? draft.provider;
+  const ready = chosenSubscriptions.length > 0;
   const { mode } = setupApplying(profile, applying);
   const tailored = mode === "tailored";
-  const shownModels = models.filter(
-    ({ key }) => tailored || key !== "tailoringModels",
-  );
-  const shownLimits = queueLimits.filter(
-    ({ field }) => tailored || field !== "tailoringConcurrency",
-  );
   const { concurrency, tailoringConcurrency, applyingConcurrency } = draft;
-  const total = shownLimits.reduce((sum, { field }) => sum + draft[field], 0);
+  const routeTasks = apiTasks.filter(
+    ({ task }) => tailored || task !== "tailoring",
+  );
   const busy = checking || saving || !!documentBusy;
   const cvIssue = documents
     ? cvSetupIssue(data.documents, profile, cvDraft, mode)
@@ -315,16 +407,39 @@ export function ConnectionSetup({
     (tailored || setupCvDocuments(data.documents, profile, mode).length > 0);
   const blocked = choosing
     ? !applyingChosen(applying)
-    : documents
-      ? Boolean(cvIssue || documentBusy)
-      : !browser && (checking || !ready);
+    : choosingEngine
+      ? !choiceReady(engine)
+      : connecting
+        ? checking || !connectReady(engine, apiKeys, ready)
+        : jevScreen
+          ? !jevReady(engine, typesafeKey)
+          : routing
+          ? checkingApiKeys ||
+            !routesReady(engine, routeTasks, subscriptions, apiKeys, provider, catalog)
+          : documents
+            ? Boolean(cvIssue || documentBusy)
+            : !browser && (checking || !ready);
   const title = choosing
     ? "How should Falcon apply?"
-    : documents
-      ? "Bring your CV"
-      : browser
-        ? "Connect the browser"
-        : "Choose your AI";
+    : choosingEngine
+      ? "What should Falcon run on?"
+      : connecting
+        ? engine.heavy === "api"
+          ? "Add your API keys"
+          : engine.heavy === "both"
+            ? "Connect your subscription and API key"
+            : "Connect your subscription"
+        : jevScreen
+          ? "Let Jev take the bulk work"
+          : routing
+            ? customizing
+              ? "Choose who does what"
+              : "Here’s who does what"
+            : documents
+            ? "Bring your CV"
+            : browser
+              ? "Connect the browser"
+              : "Choose your AI";
 
   async function recheck() {
     setChecking(true);
@@ -340,8 +455,63 @@ export function ConnectionSetup({
     void run({ type: "edit-attachments", changes });
   }
 
+  // Moving between AI screens focuses the new heading.
+  const phaseShown = useRef(phase);
+  useEffect(() => {
+    if (phaseShown.current === phase) return;
+    phaseShown.current = phase;
+    document.getElementById("sp-title")?.focus({ preventScroll: true });
+  }, [phase]);
+
+  /* The AI step's screens slide like the setup steps: forward to the
+     left, back to the right. */
+  function slideTo(
+    change: (current: typeof engine) => typeof engine,
+    direction: Slide,
+  ) {
+    void animateNavigation(() => setEngine(change), direction);
+  }
+
+  function previous() {
+    if (routing)
+      slideTo((current) => ({ ...current, screen: "jev" }), "back");
+    else if (jevScreen)
+      slideTo((current) => ({ ...current, screen: "connect" }), "back");
+    else if (connecting)
+      slideTo((current) => ({ ...current, screen: "choose" }), "back");
+    else back();
+  }
+
   async function next() {
     if (saving || blocked) return;
+    if (choosingEngine) {
+      slideTo((current) => ({ ...current, screen: "connect" }), "forward");
+      return;
+    }
+    if (connecting) {
+      setSaving(true);
+      try {
+        const models = keyedProviders.length
+          ? await window.falcon.refreshApiModelCatalog().catch(() => catalog)
+          : catalog;
+        setLoadedCatalog(models);
+        slideTo(
+          (current) => ({
+            ...withDefaultRoutes(current, subscriptions, apiKeys, provider, models),
+            screen: "jev",
+          }),
+          "forward",
+        );
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+    if (jevScreen) {
+      setCustomizing(false);
+      slideTo((current) => ({ ...current, screen: "routes" }), "forward");
+      return;
+    }
     setSaving(true);
     try {
       if (documents) await finishDocuments(attachmentChanges);
@@ -349,7 +519,10 @@ export function ConnectionSetup({
       else
         await advance({
           provider,
-          ...selectedModels(draft, shownModels),
+          ...(data.providers[provider]?.models?.length && selectedModels(
+            { ...draft, provider },
+            modelChoices({ ...draft, provider }, data.providers[provider]),
+          )),
           concurrency,
           ...(tailored && { tailoringConcurrency }),
           applyingConcurrency,
@@ -359,6 +532,77 @@ export function ConnectionSetup({
     }
   }
 
+  const subscriptionAccount = (
+    <div className="sp-stack">
+      <div className="sp-tiles" role="group" aria-label="Subscriptions">
+        {subscriptionProviders.map((key) => {
+          const account = providers[key];
+          const status = authState(data.providers[key]);
+          const connected = status === "subscription";
+          const selected = selectedSubscriptions.includes(key);
+          if (connected)
+            return (
+              <button
+                className="sp-tile"
+                key={key}
+                type="button"
+                role="checkbox"
+                aria-checked={selected}
+                disabled={checking || saving}
+                onClick={() =>
+                  setEngine((current) => {
+                    const selected = current.subscriptions ?? selectedSubscriptions;
+                    return {
+                      ...current,
+                      subscriptions: selected.includes(key)
+                        ? selected.filter((item) => item !== key)
+                        : [...selected, key],
+                    };
+                  })
+                }
+              >
+                <span className="sp-tile-mark">
+                  {selected && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                </span>
+                <strong>{account.name}</strong>
+                <small>
+                  <i className="sp-status is-subscription" />
+                  {checking ? "Checking" : `Signed in with ${account.account}`}
+                </small>
+              </button>
+            );
+          return (
+            <div className="sp-tile sp-account-tile" key={key}>
+              <strong>{account.name}</strong>
+              <small>
+                <i className={`sp-status is-${status === "other" ? "api-key" : status}`} />
+                {checking ? "Checking" : authLabels[status]}
+              </small>
+              {!checking && (status === "signed-out" || status === "other") && (
+                <small className="sp-account-hint">
+                  Run <code>{account.login}</code> to sign in, then check again.
+                </small>
+              )}
+              {/* Only accounts that are not ready yet need a recheck. */}
+              <span className="sp-account-actions">
+                {!checking && status === "missing" && (
+                  <button
+                    type="button"
+                    className="sp-quiet"
+                    onClick={() => void run({ type: "provider-install", provider: key })}
+                  >
+                    <ExternalLink size={14} aria-hidden="true" /> Install {account.name}
+                  </button>
+                )}
+                <Recheck checking={checking} onClick={() => void recheck()} />
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <div
       className="sp-app sp-desktop"
@@ -366,7 +610,7 @@ export function ConnectionSetup({
         if (event.defaultPrevented) return;
         if (event.altKey && event.key === "ArrowLeft" && !busy) {
           event.preventDefault();
-          back();
+          previous();
         } else if (
           event.key === "Enter" &&
           !event.altKey &&
@@ -391,15 +635,7 @@ export function ConnectionSetup({
         <div className="sp-progress">
           <span className="sp-count">
             Step <b>{step}</b> of {steps.length}
-            <span className="sp-count-name">
-              {choosing
-                ? "Approach"
-                : documents
-                  ? "Documents"
-                  : browser
-                    ? "Browser"
-                    : "Assistant"}
-            </span>
+            <span className="sp-count-name">{steps[step - 1]}</span>
           </span>
           <ol className="sp-pips" aria-label="Setup progress">
             {steps.map((label, index) => (
@@ -437,7 +673,7 @@ export function ConnectionSetup({
         </div>
       </header>
       <main id="workspace" ref={main} tabIndex={-1} className="sp-main">
-        <div className="sp-content" key={step}>
+        <div className="sp-content" key={`${step}-${phase}`}>
           <section className="sp-step" aria-labelledby="sp-title">
             <div className="sp-head">
               <h1 id="sp-title" tabIndex={-1}>
@@ -446,13 +682,27 @@ export function ConnectionSetup({
               <p>
                 {choosing
                   ? "Choose once. Falcon sets up the rest around your choice."
-                  : documents
-                    ? mode === "as-is"
-                      ? "Upload the PDF Falcon sends with every application."
-                      : "Upload your LaTeX CV and approve how it looks in English and German."
-                    : browser
-                      ? "Falcon opens application pages in BrowserOS Neo."
-                      : "Falcon uses your own subscription to read postings and write documents."}
+                  : choosingEngine
+                    ? "Everything that uses AI runs on it, from sorting jobs to applying."
+                    : connecting
+                      ? engine.heavy === "api"
+                        ? "Add at least one key."
+                        : engine.heavy === "both"
+                          ? "Select a subscription and add at least one API key."
+                          : "Select Codex, Claude Code, or both."
+                      : jevScreen
+                        ? "Optional. Jev by TypeSafe is a small, fast model. Choose what it handles, or skip it."
+                        : routing
+                          ? customizing
+                            ? "Pick a model for each task from your signed-in subscriptions and connected APIs."
+                            : "Falcon picked a model for each task. Customize it if you like."
+                          : documents
+                          ? mode === "as-is"
+                            ? "Upload the PDF Falcon sends with every application."
+                            : "Upload your LaTeX CV and approve how it looks in English and German."
+                          : browser
+                            ? "Falcon opens application pages in BrowserOS Neo."
+                            : "Falcon uses your own subscription to read postings and write documents."}
               </p>
             </div>
             {error && (
@@ -466,8 +716,54 @@ export function ConnectionSetup({
                 {cvIssue}
               </p>
             )}
+            {routing && builtInProviders.length > 0 && (
+              <p className="sp-cv-status" role="status">
+                {loadingCatalog
+                  ? "Loading the API model catalog…"
+                  : `The live catalog is unavailable. Showing built-in models for ${builtInProviders.map((provider) => apiProviderNames[provider]).join(" and ")}.`}
+              </p>
+            )}
             {choosing ? (
               <ApplyingChoice value={applying} onChange={setApplying} />
+            ) : choosingEngine ? (
+              <EngineChoice value={engine} onChange={setEngine} />
+            ) : jevScreen ? (
+              <JevChoice
+                value={engine}
+                onChange={setEngine}
+                typesafe={typesafeKey}
+                setTypesafe={setTypesafeKey}
+              />
+            ) : routing && !customizing ? (
+              <RoutesSummary
+                value={engine}
+                tasks={routeTasks}
+                catalog={catalog}
+                subscriptions={subscriptions}
+                defaultProvider={provider}
+                onCustomize={() =>
+                  void animateNavigation(() => setCustomizing(true), "forward")
+                }
+              />
+            ) : routing ? (
+              <AiRoutes
+                value={engine}
+                onChange={setEngine}
+                tasks={routeTasks}
+                providers={keyed(apiKeys)}
+                catalog={catalog}
+                detections={data.providers}
+                subscriptions={subscriptions}
+                defaultProvider={provider}
+                limits={{
+                  concurrency,
+                  tailoringConcurrency,
+                  applyingConcurrency,
+                }}
+                onLimit={(field, value) =>
+                  setDraft((current) => ({ ...current, [field]: value }))
+                }
+              />
             ) : documents ? (
               <SetupDocuments
                 data={data}
@@ -508,183 +804,21 @@ export function ConnectionSetup({
               />
             ) : (
               <div className="sp-stack">
-                <div
-                  className="sp-tiles"
-                  role="radiogroup"
-                  aria-label="Subscription"
-                  onKeyDown={(event) => {
-                    if (
-                      ![
-                        "ArrowLeft",
-                        "ArrowRight",
-                        "ArrowUp",
-                        "ArrowDown",
-                      ].includes(event.key)
-                    )
-                      return;
-                    const other = provider === "codex" ? "claude" : "codex";
-                    event.preventDefault();
-                    setDraft((current) => ({ ...current, provider: other }));
-                    event.currentTarget
-                      .querySelector<HTMLElement>(`[data-provider=${other}]`)
-                      ?.focus();
-                  }}
-                >
-                  {(["codex", "claude"] as const).map((key) => {
-                    const status = authState(data.providers[key]);
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        role="radio"
-                        data-provider={key}
-                        tabIndex={provider === key ? 0 : -1}
-                        aria-checked={provider === key}
-                        className={`sp-tile${status === "subscription" ? "" : " is-unready"}`}
-                        onClick={() =>
-                          setDraft((current) => ({ ...current, provider: key }))
-                        }
-                      >
-                        <span className="sp-tile-mark">
-                          {provider === key && (
-                            <Check
-                              size={13}
-                              strokeWidth={3}
-                              aria-hidden="true"
-                            />
-                          )}
-                        </span>
-                        <strong>{providers[key].name}</strong>
-                        <small>
-                          <i
-                            className={`sp-status is-${status === "other" ? "api-key" : status}`}
-                          />
-                          {checking
-                            ? "Checking"
-                            : status === "subscription"
-                              ? `Signed in with ${providers[key].account}`
-                              : authLabels[status]}
-                        </small>
-                      </button>
-                    );
-                  })}
-                </div>
-                {!ready && !checking && auth !== "pending" && (
-                  <div
-                    className={`sp-notice is-${auth === "missing" ? "warn" : "error"}`}
-                    role="status"
-                  >
-                    <AlertTriangle size={17} aria-hidden="true" />
-                    <span>
-                      <strong>
-                        {chosen.name} · {authLabels[auth]}
-                      </strong>
-                      <small>
-                        {auth === "missing" ? (
-                          "Install it, sign in with your subscription, then check again."
-                        ) : auth === "unknown" ? (
-                          "Check again to confirm your subscription sign-in."
-                        ) : (
-                          <>
-                            Run <code>{chosen.login}</code> and sign in with{" "}
-                            {chosen.account}, then check again.
-                          </>
-                        )}
-                      </small>
-                    </span>
-                    {auth === "missing" && (
-                      <button
-                        type="button"
-                        className="sp-quiet"
-                        onClick={() =>
-                          void run({ type: "provider-install", provider })
-                        }
-                      >
-                        <ExternalLink size={14} aria-hidden="true" /> How to
-                        install
-                      </button>
-                    )}
-                  </div>
+                {engine.heavy === "api" ? (
+                  <ApiKeyFields keys={enteredKeys} setKey={setApiKey} />
+                ) : engine.heavy === "both" ? (
+                  <>
+                    {subscriptionAccount}
+                    <Section
+                      title="API keys"
+                      note="They take over when your plan runs out. Add at least one."
+                    >
+                      <ApiKeyFields keys={enteredKeys} setKey={setApiKey} />
+                    </Section>
+                  </>
+                ) : (
+                  subscriptionAccount
                 )}
-                <div className="sp-meta">
-                  <small aria-live="polite">
-                    {checking || auth === "pending"
-                      ? "Looking up your accounts"
-                      : "Subscription status"}
-                  </small>
-                  <Recheck checking={checking} onClick={() => void recheck()} />
-                </div>
-                <div className="sp-pair">
-                  {shownModels.map(
-                    ({ key, label, hint, value, options, placeholder }) => (
-                      <div className="sp-field" key={key}>
-                        <span className="sp-field-label">{label}</span>
-                        <Dropdown
-                          appearance="setup"
-                          label={`${label} model`}
-                          descriptionId={`${hints}-${key}`}
-                          value={value}
-                          options={ready && !checking ? options : []}
-                          placeholder={ready ? placeholder : "Choose a model"}
-                          onChange={(value) =>
-                            setDraft((current) => ({
-                              ...current,
-                              [key]: { ...current[key], [provider]: value },
-                            }))
-                          }
-                        />
-                        <small id={`${hints}-${key}`}>
-                          {ready ? hint : "Sign in to choose a model."}
-                        </small>
-                      </div>
-                    ),
-                  )}
-                </div>
-                {ready && !checking && !detection?.models?.length && (
-                  <div className="sp-notice is-info" role="status">
-                    <AlertTriangle size={17} aria-hidden="true" />
-                    <span>
-                      <strong>The model list could not be loaded</strong>
-                      <small>
-                        Falcon keeps your configured models. Check again to load
-                        the list.
-                      </small>
-                    </span>
-                  </div>
-                )}
-                <Section
-                  title="Jobs at once"
-                  note={
-                    <span aria-live="polite">
-                      Up to <strong>{total} jobs at once</strong> across{" "}
-                      {tailored
-                        ? "sorting, tailoring and applying"
-                        : "sorting and applying"}
-                      .
-                    </span>
-                  }
-                >
-                  <div className="sp-ai-limits">
-                    {shownLimits.map(({ field, label }) => (
-                      <div className="sp-field" key={field}>
-                        <span className="sp-field-label">{label}</span>
-                        <Stepper
-                          label={label}
-                          value={draft[field]}
-                          min={1}
-                          max={MAX_CONCURRENT_JOBS}
-                          unit={draft[field] === 1 ? "job" : "jobs"}
-                          onChange={(value) =>
-                            setDraft((current) => ({
-                              ...current,
-                              [field]: value,
-                            }))
-                          }
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </Section>
               </div>
             )}
           </section>
@@ -695,7 +829,7 @@ export function ConnectionSetup({
           type="button"
           className="sp-back"
           disabled={busy}
-          onClick={() => back()}
+          onClick={previous}
         >
           <ChevronLeft size={16} aria-hidden="true" /> Back
         </button>
@@ -705,7 +839,13 @@ export function ConnectionSetup({
           disabled={blocked || saving}
           onClick={() => void next()}
         >
-          Continue <ChevronRight size={16} aria-hidden="true" />
+          {checkingApiKeys && keyedProviders.length > 0 ? (
+            <><RefreshCw className="sp-spin" size={16} aria-hidden="true" /> Checking API keys…</>
+          ) : connecting && saving ? (
+            <><RefreshCw className="sp-spin" size={16} aria-hidden="true" /> Loading models…</>
+          ) : (
+            <>Continue <ChevronRight size={16} aria-hidden="true" /></>
+          )}
         </button>
       </footer>
       <p className="sp-live" aria-live="polite">

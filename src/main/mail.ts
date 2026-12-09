@@ -13,6 +13,7 @@ import { requestModel, type SessionRunner } from "./subscription.js";
 import { inboxMatchingSkill } from "./skills/inbox-matching.js";
 import { plain } from "./sources.js";
 import { confidentChoice, type Jev } from "./jev.js";
+import type { ModelApi } from "./model-api.js";
 
 export interface Mail {
   id: string;
@@ -514,6 +515,7 @@ export async function matchMail(
   candidates: Candidate[],
   runner?: SessionRunner,
   jev?: Jev,
+  api?: ModelApi,
 ): Promise<Match> {
   const kind = detectMail(message);
   const text =
@@ -606,6 +608,8 @@ export async function matchMail(
       return match;
     },
     runner,
+    undefined,
+    { task: "inbox", api },
   );
 }
 
@@ -617,6 +621,7 @@ export async function syncMailbox(
   runner?: SessionRunner,
   clock = now(),
   jev?: Jev,
+  api?: ModelApi,
 ) {
   const candidates = store
     .applications()
@@ -639,7 +644,7 @@ export async function syncMailbox(
       )
     )
       continue;
-    const match = await matchMail(store, mail, candidates, runner, jev);
+    const match = await matchMail(store, mail, candidates, runner, jev, api);
     const application =
       match.jobId === null ? null : store.application(match.jobId);
     let updated: Application | null = null;

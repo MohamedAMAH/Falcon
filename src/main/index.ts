@@ -43,7 +43,25 @@ import {
   PROVIDER_INSTALL_URLS,
 } from "../shared/types.js";
 import { appInfo } from "./app-info.js";
+import {
+  apiModelIdentity,
+  apiModelInfo,
+  apiProviders,
+  apiProviderNames,
+  apiTasks,
+  isApiModel,
+  isApiProvider,
+  readSubscriptionTarget,
+  routeEffortLevels,
+  subscriptionLabels,
+  supportsApiTask,
+  type ApiModel,
+  type ApiProvider,
+  type ApiTask,
+  type ModelRoute,
+} from "../shared/model-api.js";
 import { gmailActivity } from "../shared/gmail-activity.js";
+import { modelDefaults } from "./defaults.js";
 import { engineRoot, localFiles } from "./paths.js";
 import { Store, folderName, now } from "./store.js";
 import { Engine } from "./engine.js";
@@ -66,6 +84,7 @@ import { compileTex, texCompiler } from "./tectonic.js";
 import { chooseDocuments } from "./document-dialog.js";
 import { AttachmentDrafts } from "./attachment-drafts.js";
 import { pruneEmptyApplicationFolders } from "./application-folders.js";
+import { ModelApi, ModelApiUnavailable } from "./model-api.js";
 import {
   cvSetupIssue,
   setupApplying,
@@ -120,6 +139,7 @@ let store: Store;
 let attachmentDrafts: AttachmentDrafts;
 let fixture: Awaited<ReturnType<typeof loadTestFixture>> | undefined;
 let engine: Engine;
+let modelApi: ModelApi;
 let root: string;
 let background: ReturnType<typeof setInterval>;
 let maintenanceRunning = false;
@@ -203,9 +223,17 @@ async function refreshApifyUsage() {
 }
 
 function setupSecretKey(kind: SetupSecretKind) {
-  if (kind !== "apify" && kind !== "gmail")
+  if (!["apify", "gmail", "openai", "anthropic", "typesafe"].includes(kind))
     throw new Error("Unknown setup credential.");
   return `setup-secret:${kind}`;
+}
+
+function readSetupSecret(kind: SetupSecretKind) {
+  const key = setupSecretKey(kind);
+  if (store.settings().step >= ONBOARDING_COMPLETE || !encryptionAvailable())
+    return "";
+  const cipher = store.get(key, "");
+  return cipher ? safeStorage.decryptString(Buffer.from(cipher, "base64")) : "";
 }
 
 function careerSiteLogins(url: URL) {
@@ -284,7 +312,10 @@ async function maintain() {
         store,
         () => applicationFolderOperations > 0,
       ).catch(() =>
-        store.event("Falcon could not check for empty application folders.", true),
+        store.event(
+          "Falcon could not check for empty application folders.",
+          true,
+        ),
       );
     }
     const today = dateInBerlin();
@@ -330,8 +361,14 @@ async function maintain() {
             undefined,
             undefined,
             store.settings().jev?.inbox ? configuredJev() : undefined,
+            modelApi,
           );
         } catch (error) {
+          if (error instanceof ModelApiUnavailable) {
+            nextMail = Math.min(nextMail, Date.parse(error.retryAt));
+            store.event(`Inbox matching is waiting. ${error.message}`, true);
+            continue;
+          }
           if (error instanceof GmailReconnectError && encrypted) {
             if (
               store.markGmailReconnectNeeded(account, encrypted, error.message)
@@ -361,6 +398,26 @@ async function maintain() {
   }
 }
 
+function checkSubscriptionTarget(
+  selection: NonNullable<ReturnType<typeof readSubscriptionTarget>>,
+  detections: Partial<Record<Provider, Detection>>,
+  settings: Settings,
+) {
+  const { provider, model } = selection;
+  const attached = detections[provider];
+  if (attached?.signIn !== "subscription")
+    throw new Error(`Sign in to ${subscriptionLabels[provider]} and check again.`);
+  if (
+    model &&
+    !(attached.models?.length
+      ? attached.models.some(({ id }) => id === model)
+      : modelKeys.some(
+          (key) => settings[key][provider] === model || modelDefaults[key][provider].id === model,
+        ))
+  )
+    throw new Error(`Choose a model from the current ${subscriptionLabels[provider]} list.`);
+}
+
 function settingsPatch(patch: Partial<Settings>) {
   const current = store.settings();
   if (
@@ -372,6 +429,61 @@ function settingsPatch(patch: Partial<Settings>) {
       "Setup is already complete. Use the sidebar to make changes.",
     );
   const updated = { ...current, ...patch };
+  const providers = store.get<Partial<Record<Provider, Detection>>>(
+    "providers",
+    {},
+  );
+  if (patch.modelApi !== undefined) {
+    const config = patch.modelApi;
+    if (!config || typeof config !== "object" || Array.isArray(config))
+      throw new Error("Check the API routing settings.");
+    const catalog = modelApi.catalog();
+    for (const [task, route] of Object.entries(config.routes ?? {})) {
+      if (
+        !apiTasks.some((item) => item.task === task) ||
+        !route ||
+        route.primary === route.fallback
+      )
+        throw new Error("Choose a different fallback model for this task.");
+      const saved = current.modelApi?.routes?.[task as ApiTask];
+      if (
+        route.effort !== undefined &&
+        (route.primary !== saved?.primary || route.effort !== saved?.effort) &&
+        !routeEffortLevels(route.primary, catalog, providers).includes(route.effort)
+      )
+        throw new Error("Choose an effort level supported by the selected model.");
+      const targets =
+        route.fallback === undefined
+          ? [route.primary]
+          : [route.primary, route.fallback];
+      for (const target of targets) {
+        const selection = readSubscriptionTarget(target, updated.provider);
+        if (selection) {
+          if (selection.model && target !== saved?.primary && target !== saved?.fallback)
+            checkSubscriptionTarget(selection, providers, updated);
+          continue;
+        }
+        const model = apiModelIdentity(target);
+        if (!model)
+          throw new Error("Choose an available API model.");
+        const info = apiModelInfo(target, catalog);
+        if (
+          (!info || !supportsApiTask(info, task as ApiTask)) &&
+          target !== saved?.primary && target !== saved?.fallback
+        )
+          throw new Error("Choose an API model that supports this task.");
+        if (
+          !decrypt(model.provider) &&
+          !Object.values(current.modelApi?.routes ?? {}).some(
+            (saved) => saved.primary === target || saved.fallback === target,
+          )
+        )
+          throw new Error(
+            `Save an API key for ${apiProviderNames[model.provider]} first.`,
+          );
+      }
+    }
+  }
   if (patch.jev) {
     if (
       typeof patch.jev.sorting !== "boolean" ||
@@ -381,10 +493,6 @@ function settingsPatch(patch: Partial<Settings>) {
     if ((patch.jev.sorting || patch.jev.inbox) && !decrypt("typesafe"))
       throw new Error("Save a TypeSafe API key before enabling Jev.");
   }
-  const providers = store.get<Partial<Record<Provider, Detection>>>(
-    "providers",
-    {},
-  );
   for (const provider of ["codex", "claude"] as const) {
     for (const key of modelKeys) {
       const model = updated[key][provider];
@@ -476,6 +584,165 @@ function settingsPatch(patch: Partial<Settings>) {
   }
 }
 
+function setupAiSelection() {
+  const drafts = store.setupDrafts();
+  const { mode } = setupApplying(store.settings().profile, drafts.applying);
+  const routes = apiTasks.map(({ task, label }) => ({
+    task,
+    label,
+    route: drafts.engine?.routes?.[
+      task === "tailoring" && mode === "as-is" ? "applying" : task
+    ],
+  }));
+  // "My subscription" uses no API keys, even if some were typed earlier.
+  const subscriptionOnly = drafts.engine?.heavy === "subscription";
+  const keys = Object.fromEntries(
+    apiProviders.map((provider) => [
+      provider,
+      subscriptionOnly ? "" : readSetupSecret(provider).trim(),
+    ]),
+  ) as Record<ApiProvider, string>;
+  const targets: Record<ApiProvider, Set<ApiModel>> = {
+    openai: new Set(),
+    anthropic: new Set(),
+  };
+  for (const { route } of routes) {
+    for (const target of [route?.primary, route?.fallback]) {
+      if (!isApiModel(target)) continue;
+      const model = apiModelInfo(target, modelApi.catalog());
+      if (model) targets[model.provider].add(target);
+    }
+  }
+  const checks = apiProviders.flatMap((provider) =>
+    keys[provider]
+      ? (targets[provider].size ? [...targets[provider]] : [undefined]).map(
+          (model) => ({ provider, model }),
+        )
+      : [],
+  );
+  return { draft: drafts.engine, routes, keys, checks };
+}
+
+type SetupApiCheck = {
+  done: Promise<void>;
+  result?: { error?: Error };
+};
+const setupApiChecks = new Map<ApiProvider, Map<ApiModel | undefined, SetupApiCheck>>();
+
+async function verifySetupApiKeys() {
+  if (store.settings().step !== SETUP_STEP.ai) return;
+  const { draft, keys, checks } = setupAiSelection();
+  if (!draft?.routes || (draft.screen && draft.screen !== "routes")) return;
+  await Promise.all(checks.map(({ provider, model }) => {
+    const saved = setupApiChecks.get(provider) ?? new Map<ApiModel | undefined, SetupApiCheck>();
+    setupApiChecks.set(provider, saved);
+    const current = saved.get(model);
+    if (current) return current.done;
+    const check: SetupApiCheck = {
+      done: modelApi.checkKey(provider, keys[provider], model).then(
+        () => { check.result = {}; },
+        (error: unknown) => {
+          check.result = {
+            error: error instanceof Error ? error : new Error("Falcon could not verify the API key."),
+          };
+        },
+      ),
+    };
+    saved.set(model, check);
+    return check.done;
+  }));
+}
+
+function saveAiSetup(patch: Partial<Settings>) {
+  const { draft, routes: choices, keys, checks } = setupAiSelection();
+  if (
+    draft?.heavy !== "api" &&
+    draft?.heavy !== "subscription" &&
+    draft?.heavy !== "both"
+  )
+    throw new Error("Choose how Falcon runs its AI before continuing.");
+  const jevTasks = {
+    sorting: Boolean(draft.jev?.sorting),
+    inbox: Boolean(draft.jev?.inbox),
+  };
+  const useJev = jevTasks.sorting || jevTasks.inbox;
+  const jevKey = useJev ? readSetupSecret("typesafe").trim() : "";
+  if (useJev && !jevKey)
+    throw new Error("Enter a TypeSafe API key or turn off Jev.");
+
+  const routes = Object.fromEntries(
+    choices.map(({ task, label, route }) => {
+      if (!route?.primary)
+        throw new Error(`Choose a model for ${label.toLowerCase()}.`);
+      if (route.primary === route.fallback)
+        throw new Error(`Choose a different fallback for ${label.toLowerCase()}.`);
+      return [task, route];
+    }),
+  ) as Record<ApiTask, ModelRoute>;
+  const settings = { ...store.settings(), ...patch };
+  const detections = store.get<Partial<Record<Provider, Detection>>>(
+    "providers",
+    {},
+  );
+  // "API keys" uses no subscriptions.
+  const enabled =
+    draft.heavy === "api" ? [] : (draft.subscriptions ?? []);
+  for (const { task, label } of apiTasks) {
+    const { primary, fallback } = routes[task];
+    for (const target of [primary, fallback]) {
+      if (target === undefined) continue;
+      const selection = readSubscriptionTarget(target, settings.provider);
+      if (selection) {
+        if (!enabled.includes(selection.provider))
+          throw new Error(`Select ${subscriptionLabels[selection.provider]} to use its models.`);
+        checkSubscriptionTarget(selection, detections, settings);
+        continue;
+      }
+      const info = apiModelInfo(target, modelApi.catalog());
+      if (!isApiModel(target) || !info || !supportsApiTask(info, task))
+        throw new Error(`Choose an available model for ${label.toLowerCase()}.`);
+      if (!keys[info.provider])
+        throw new Error(`Enter an API key for ${apiProviderNames[info.provider]}.`);
+    }
+  }
+
+  if (draft.heavy !== "subscription" && !apiProviders.some((provider) => keys[provider]))
+    throw new Error("Enter an OpenAI or Anthropic API key before continuing.");
+
+  if (
+    draft.heavy !== "api" &&
+    !enabled.some((provider) => detections[provider]?.signIn === "subscription")
+  )
+    throw new Error("Select at least one signed-in subscription.");
+
+  for (const { provider, model } of checks) {
+    const result = setupApiChecks.get(provider)?.get(model)?.result;
+    if (!result) throw new Error("Falcon is still checking the API keys.");
+    if (result.error) throw result.error;
+  }
+
+  store.atomic(() => {
+    for (const provider of apiProviders) {
+      if (keys[provider])
+        store.saveConnection(
+          { id: provider, kind: provider, label: apiProviderNames[provider] },
+          safeStorage.encryptString(keys[provider]),
+        );
+      else store.run("DELETE FROM connections WHERE id=?", provider);
+    }
+    if (jevKey) connect("typesafe", "Jev by TypeSafe", jevKey);
+    settingsPatch({
+      ...patch,
+      modelApi: { routes },
+      jev: {
+        sorting: Boolean(jevKey) && jevTasks.sorting,
+        inbox: Boolean(jevKey) && jevTasks.inbox,
+      },
+    });
+  });
+  setupApiChecks.clear();
+}
+
 let cvLayoutBusy = false;
 
 function reportCvProgress(stage: CvProgress) {
@@ -537,15 +804,17 @@ async function uploadSetupCvLatex(owner: BrowserWindow) {
         fixture?.runner,
         true,
         reportCvProgress,
+        modelApi,
       );
       reportCvProgress("translating");
-      await translateResume(store, fixture?.runner, root, true);
+      await translateResume(store, fixture?.runner, root, true, modelApi);
       await buildCvLayout(
         store,
         root,
         { filename, source, pdf },
         fixture?.runner,
         () => reportCvProgress("rendering-previews"),
+        modelApi,
       );
       store.saveSetupDraft({ cv: { selectedId: document.id } });
       return true;
@@ -575,8 +844,16 @@ async function run(command: Command) {
   if (!window) return;
   switch (command.type) {
     case "settings":
-      store.atomic(() => settingsPatch(command.patch));
-      engine.tick();
+      if (
+        store.settings().step === SETUP_STEP.ai &&
+        command.patch.step === SETUP_STEP.documents
+      )
+        saveAiSetup(command.patch);
+      else store.atomic(() => settingsPatch(command.patch));
+      if (command.patch.modelApi !== undefined) {
+        engine.resumeModelApiWork();
+        nextMail = 0;
+      } else engine.tick();
       return;
     case "setup-draft": {
       const { step } = store.settings();
@@ -594,11 +871,13 @@ async function run(command: Command) {
       )
         throw new Error("Choose a supported applying approach.");
       store.saveSetupDraft(command.patch);
+      if (command.patch.engine?.screen === "connect") setupApiChecks.clear();
       return;
     }
     case "setup-secret": {
       const key = setupSecretKey(command.kind);
       if (store.settings().step >= ONBOARDING_COMPLETE) return false;
+      if (isApiProvider(command.kind)) setupApiChecks.delete(command.kind);
       if (!command.value) {
         store.run("DELETE FROM kv WHERE key=?", key);
         return;
@@ -779,6 +1058,7 @@ async function run(command: Command) {
         fixture?.runner,
         setup,
         setup ? reportCvProgress : undefined,
+        modelApi,
       );
     }
     case "translate":
@@ -788,6 +1068,8 @@ async function run(command: Command) {
         store,
         fixture?.runner,
         store.settings().step === SETUP_STEP.documents ? root : undefined,
+        false,
+        modelApi,
       );
     case "upload-cv-latex":
       return uploadSetupCvLatex(window);
@@ -1042,6 +1324,8 @@ async function run(command: Command) {
       return;
     }
     case "connection":
+      if (isApiProvider(command.kind))
+        throw new Error("Connect this key from AI Integration.");
       connect(command.kind, command.label, command.secret, command.identity);
       if (command.kind === "apify") {
         store.run("DELETE FROM kv WHERE key=?", setupSecretKey("apify"));
@@ -1049,6 +1333,28 @@ async function run(command: Command) {
         nextApifyUsage = 0;
       }
       return;
+    case "save-model-api-key":
+    case "check-model-api-key": {
+      const { provider } = command;
+      if (!isApiProvider(provider)) throw new Error("Choose an API provider.");
+      const key =
+        command.type === "save-model-api-key"
+          ? command.key.trim()
+          : decrypt(provider);
+      if (!key) throw new Error("Enter an API key.");
+      if (!encryptionAvailable())
+        throw new Error("Your operating-system secret store is unavailable.");
+      await modelApi.checkKey(provider, key);
+      if (command.type === "save-model-api-key")
+        store.saveConnection(
+          { id: provider, kind: provider, label: apiProviderNames[provider] },
+          safeStorage.encryptString(key),
+        );
+      modelApi.clearLimit(provider);
+      engine.resumeModelApiWork();
+      nextMail = 0;
+      return;
+    }
     case "save-portal-login": {
       const identity = command.identity.trim();
       if (!identity || !command.secret.trim())
@@ -1078,11 +1384,15 @@ async function run(command: Command) {
         clients: "/auth/clients",
       } as const;
       if (!Object.hasOwn(routes, command.page)) return false;
-      const url = new URL(routes[command.page], "https://console.cloud.google.com");
+      const url = new URL(
+        routes[command.page],
+        "https://console.cloud.google.com",
+      );
       if (command.page === "api" && typeof command.clientId === "string") {
-        const projectNumber = /^(\d+)-[a-z0-9_-]+\.apps\.googleusercontent\.com$/i.exec(
-          command.clientId.trim(),
-        )?.[1];
+        const projectNumber =
+          /^(\d+)-[a-z0-9_-]+\.apps\.googleusercontent\.com$/i.exec(
+            command.clientId.trim(),
+          )?.[1];
         if (projectNumber) url.searchParams.set("project", projectNumber);
       }
       return shell.openExternal(url.href);
@@ -1138,6 +1448,11 @@ async function run(command: Command) {
           });
         }
       });
+      if (isApiProvider(command.id)) {
+        modelApi.clearLimit(command.id);
+        engine.resumeModelApiWork();
+        nextMail = 0;
+      }
       return;
     case "reminder": {
       const item = store.application(command.id);
@@ -1187,10 +1502,12 @@ async function initialize() {
     testRoot && process.env.FALCON_TEST_FIXTURE
       ? await loadTestFixture(process.env.FALCON_TEST_FIXTURE)
       : undefined;
+  modelApi = new ModelApi(store, decrypt, fixture?.modelApiTransport);
   engine = new Engine(
     store,
     {
-      tailoring: (task) => tailor(store, root, task, store.settings(), fixture),
+      tailoring: (task) =>
+        tailor(store, root, task, store.settings(), { ...fixture, modelApi }),
       applying: (task) =>
         fixture
           ? prepareApplication(
@@ -1200,15 +1517,18 @@ async function initialize() {
               store.settings(),
               fixture.transport,
               fixture.runner,
+              modelApi,
             )
           : runApplication(store, root, task, store.settings(), {
               logins: careerSiteLogins,
+              modelApi,
             }),
     },
     {
       credential: () => decrypt("apify"),
       paid: !testRoot,
       jev: configuredJev,
+      modelApi,
       ...fixture,
     },
   );
@@ -1264,6 +1584,13 @@ async function initialize() {
             ? null
             : apifyUsage,
         jevInputTokens: jevUsage?.month === usageMonth() ? jevUsage.tokens : 0,
+        modelApiUsage: Object.fromEntries(
+          apiProviders.map((provider) => [
+            provider,
+            modelApi.usage(provider),
+          ]),
+        ),
+        modelApiCatalog: modelApi.catalog(),
         reminders: dueReminders(snapshot.applications).map(
           (item) => item.jobId,
         ),
@@ -1307,12 +1634,15 @@ async function initialize() {
   });
   ipcMain.handle("falcon:setup-secret", (event, kind: SetupSecretKind) => {
     requireMainFrame(event);
-    const key = setupSecretKey(kind);
-    if (store.settings().step >= ONBOARDING_COMPLETE || !encryptionAvailable())
-      return "";
-    const cipher = store.get(key, "");
-    if (!cipher) return "";
-    return safeStorage.decryptString(Buffer.from(cipher, "base64"));
+    return readSetupSecret(kind);
+  });
+  ipcMain.handle("falcon:verify-setup-api-keys", (event) => {
+    requireMainFrame(event);
+    return verifySetupApiKeys();
+  });
+  ipcMain.handle("falcon:api-model-catalog", (event) => {
+    requireMainFrame(event);
+    return modelApi.refreshCatalog();
   });
   // Only the Apify token and the Jev key can be shown again; other secrets never leave the store.
   ipcMain.handle("falcon:connection-secret", (event, id: string) => {

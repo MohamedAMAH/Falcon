@@ -13,6 +13,7 @@ import type { Store } from "./store.js";
 import { fieldFor } from "../shared/occupations.js";
 import { areaCityNames } from "../shared/places.js";
 import { isProbability, jevConfidence, type Jev } from "./jev.js";
+import type { ModelApi } from "./model-api.js";
 
 const verdicts = ["Strong match", "Possible match", "Filtered out"] as const;
 const schema = {
@@ -168,6 +169,7 @@ export async function sortJob(
   preferences: Preferences,
   runner?: SessionRunner,
   jev?: Jev,
+  api?: ModelApi,
 ) {
   const job = store.job(id);
   if (job.decision?.method === "user") return;
@@ -244,6 +246,7 @@ export async function sortJob(
     },
     runner,
     (decision) => decision.verdict,
+    { task: "sorting", api },
   );
   if (store.job(id).decision?.method === "user") return;
   store.decide(id, result);

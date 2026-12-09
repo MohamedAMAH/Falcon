@@ -1,14 +1,19 @@
 import { ONBOARDING_COMPLETE } from "../shared/types.js";
 import type {
   Lane,
-  Provider,
   QueueItem,
   SearchRun,
   Snapshot,
   SnapshotUpdate,
 } from "../shared/types.js";
 import { lanes, now, type Store } from "./store.js";
-import { ModelFailure, type SessionRunner } from "./subscription.js";
+import {
+  ModelFailure,
+  subscriptionPausedUntil,
+  subscriptionRoutePause,
+  type SessionRunner,
+} from "./subscription.js";
+import { ModelApiUnavailable, type ModelApi } from "./model-api.js";
 import { sortJob } from "./decisions.js";
 import type { Jev } from "./jev.js";
 import { collectSource, type Transport } from "./sources.js";
@@ -20,6 +25,7 @@ export class Engine {
   private readonly running = new Map<Lane, number>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private searchRunning = false;
+  private readonly modelRetry = new Map<Lane, number>();
   constructor(
     readonly store: Store,
     private readonly handlers: Pick<
@@ -32,6 +38,7 @@ export class Engine {
       transport?: Transport;
       runner?: SessionRunner;
       jev?: () => Jev | undefined;
+      modelApi?: ModelApi;
     },
   ) {}
 
@@ -111,13 +118,16 @@ export class Engine {
   }
 
   providerPause() {
-    const settings = this.store.settings();
-    const current = this.store.get<Partial<Record<Provider, string>>>(
-      "providerPause",
-      {},
+    return subscriptionPausedUntil(this.store, this.store.settings().provider);
+  }
+
+  resumeModelApiWork() {
+    this.modelRetry.clear();
+    this.store.run(
+      "UPDATE tasks SET available_at=? WHERE state='waiting'",
+      now(),
     );
-    const until = current[settings.provider];
-    return until && Date.parse(until) > Date.now() ? until : null;
+    this.tick();
   }
 
   async search(onlySource?: string) {
@@ -239,7 +249,10 @@ export class Engine {
       if (failed) throw failed.reason;
       current.finished = now();
       this.store.updateSearch(current);
-      const count = current.results.reduce((sum, source) => sum + source.count, 0);
+      const count = current.results.reduce(
+        (sum, source) => sum + source.count,
+        0,
+      );
       this.store.event(
         `The search finished. Falcon collected ${count} ${count === 1 ? "result" : "results"}.`,
       );
@@ -269,7 +282,12 @@ export class Engine {
       applying: settings.applyingConcurrency,
     };
     for (const lane of lanes) {
-      if (paused[lane] || (lane !== "applying" && this.providerPause()))
+      if (
+        paused[lane] ||
+        (this.modelRetry.get(lane) ?? 0) > Date.now() ||
+        (lane !== "applying" &&
+          subscriptionRoutePause(this.store, settings, lane))
+      )
         continue;
       while ((this.running.get(lane) ?? 0) < capacity[lane]) {
         const task = this.store.claim(lane);
@@ -295,6 +313,7 @@ export class Engine {
               recorded?.criteria ?? settings.preferences,
               this.options.runner,
               settings.jev?.sorting ? this.options.jev?.() : undefined,
+              this.options.modelApi,
             )
           : await this.handlers[task.lane](task);
       if (result?.wait)
@@ -308,7 +327,10 @@ export class Engine {
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "The background task failed.";
-      if (
+      if (error instanceof ModelApiUnavailable) {
+        this.modelRetry.set(task.lane, Date.parse(error.retryAt));
+        this.store.settle(task.id, "waiting", message, error.retryAt);
+      } else if (
         error instanceof ModelFailure &&
         error.rateLimited &&
         this.providerPause()
@@ -335,9 +357,12 @@ export class Engine {
         this.store.settle(task.id, "failed", message);
         this.store.event(
           {
-            sorting: "Falcon could not sort the posting. See the queue for details.",
-            tailoring: "Falcon could not tailor the draft. See the queue for details.",
-            applying: "Falcon could not continue the application. See the queue for details.",
+            sorting:
+              "Falcon could not sort the posting. See the queue for details.",
+            tailoring:
+              "Falcon could not tailor the draft. See the queue for details.",
+            applying:
+              "Falcon could not continue the application. See the queue for details.",
           }[task.lane],
           true,
         );

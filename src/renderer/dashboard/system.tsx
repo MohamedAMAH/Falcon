@@ -1,10 +1,10 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowRight, RefreshCw, Search } from "lucide-react";
+import { ArrowRight, ChevronDown, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
-import type { QueueItem } from "../../shared/types";
-import { SaveActions, SaveButton, stamp, SaveReveal } from "../ui";
+import type { QueueItem, SourceResult } from "../../shared/types";
+import { SaveActions, SaveButton, SaveReveal } from "../ui";
 import type { ActivityItem, Source } from "./data";
 import { isActive, laneLabels, modeList } from "./live";
 import { cx, useDash } from "./state";
@@ -76,8 +76,41 @@ export function Sources() {
 }
 
 /* Every search Falcon ran: when, what for, and how each source did. */
+const resultWord: Record<SourceResult["state"], string> = {
+  pending: "Waiting",
+  running: "Searching",
+  complete: "Complete",
+  "catching-up": "Still reading",
+  partial: "Partial",
+  capped: "Limit reached",
+  budget: "Budget reached",
+  failed: "Failed",
+};
+const resultDot: Record<SourceResult["state"], string> = {
+  pending: "is-off",
+  running: "is-running",
+  complete: "is-ok",
+  "catching-up": "is-ok",
+  partial: "is-limited",
+  capped: "is-limited",
+  budget: "is-limited",
+  failed: "is-failed",
+};
+const day = (value: string) =>
+  new Date(value).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+  });
+const time = (value: string) =>
+  new Date(value).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
 function SearchHistory() {
   const { data, sources } = useDash();
+  const name = (id: string) =>
+    sources.find((source) => source.id === id)?.name ?? id;
   return (
     <Panel
       title="Searches"
@@ -85,49 +118,99 @@ function SearchHistory() {
       className="db-history"
     >
       {data.searches.length ? (
-        <ul className="db-rows db-scroll">
-          {data.searches.map((search) => (
-            <li key={search.id} className="db-row">
-              <details>
-                <summary>
-                  {stamp(search.started)} ·{" "}
-                  {search.retry ? "Source retry" : "Search"} ·{" "}
-                  {search.finished ? "Finished" : "Running"}
-                </summary>
-                <p>
-                  {search.criteria.occupations
-                    .map((field) => fieldFor(field)?.label ?? field)
-                    .join(", ") || "All fields"}
-                </p>
-                {!!search.criteria.places.length && (
-                  <p>
-                    {search.criteria.places
-                      .map(
-                        (place) =>
-                          `${placeLabel(place)} (${modeList(place.modes, ", ")})`,
-                      )
-                      .join(" · ")}
-                  </p>
-                )}
-                <ul>
-                  {search.results.map((result) => (
-                    <li key={result.source}>
-                      {sources.find((source) => source.id === result.source)
-                        ?.name ?? result.source}{" "}
-                      ·{" "}
-                      {result.state === "catching-up"
-                        ? result.message
-                        : result.state}{" "}
-                      · {result.count} results
-                      {result.state !== "catching-up" &&
-                        result.message &&
-                        ` · ${result.message}`}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            </li>
-          ))}
+        <ul className="db-searches db-scroll">
+          {data.searches.map((search, index) => {
+            const failed = search.results.filter(
+              ({ state }) => state === "failed",
+            ).length;
+            const total = search.results.reduce(
+              (sum, { count }) => sum + count,
+              0,
+            );
+            const status = !search.finished
+              ? { dot: "is-running", word: "Running" }
+              : failed
+                ? {
+                    dot: "is-failed",
+                    word: `${failed} source${failed === 1 ? "" : "s"} failed`,
+                  }
+                : { dot: "is-ok", word: "Finished" };
+            const fields =
+              search.criteria.occupations
+                .map((field) => fieldFor(field)?.label ?? field)
+                .join(", ") || "All fields";
+            return (
+              <li key={search.id}>
+                <details className="db-search" open={index === 0}>
+                  <summary>
+                    <span className="db-search-when">
+                      <b>{day(search.started)}</b>
+                      <small>{time(search.started)}</small>
+                    </span>
+                    <span className="db-search-main">
+                      <strong>
+                        {search.retry ? "Source retry" : "Search"}
+                        <span className="db-search-status">
+                          <i className={cx("db-health-dot", status.dot)} />
+                          {status.word}
+                        </span>
+                      </strong>
+                      <small title={fields}>{fields}</small>
+                    </span>
+                    <span className="db-search-total">
+                      <b>{total.toLocaleString("en-GB")}</b>
+                      <small>results</small>
+                    </span>
+                    <ChevronDown
+                      className="db-search-chevron"
+                      size={16}
+                      aria-hidden="true"
+                    />
+                  </summary>
+                  <div className="db-search-body">
+                    {!!search.criteria.places.length && (
+                      <div className="db-search-places">
+                        {search.criteria.places.map((place) => (
+                          <span key={placeLabel(place)}>
+                            {placeLabel(place)}
+                            <small>{modeList(place.modes, " · ")}</small>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <ul className="db-search-sources">
+                      {search.results.map((result) => (
+                        <li
+                          key={result.source}
+                          className={cx(
+                            result.state === "failed" && "is-failed",
+                          )}
+                        >
+                          <i
+                            className={cx(
+                              "db-health-dot",
+                              resultDot[result.state],
+                            )}
+                          />
+                          <span>
+                            <strong>{name(result.source)}</strong>
+                            <small>
+                              {result.state === "catching-up"
+                                ? result.message
+                                : result.message
+                                  ? `${resultWord[result.state]}: ${result.message}`
+                                  : resultWord[result.state]}
+                            </small>
+                          </span>
+                          <b>{result.count.toLocaleString("en-GB")}</b>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </details>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <Empty icon={<Search size={18} />} title="No searches yet">

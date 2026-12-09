@@ -15,7 +15,7 @@ import {
   Pause,
   Play,
   Plug,
-  Radio,
+  Rss,
   RefreshCw,
   Search,
   Sun,
@@ -54,7 +54,7 @@ const nav = [
   { id: "profile", label: "Profile", icon: FileUser, group: "YOU" },
   { id: "search", label: "Search", icon: Search, group: "YOU" },
   { id: "workflow", label: "Workflow", icon: Gauge, group: "YOU" },
-  { id: "sources", label: "Sources", icon: Radio, group: "SYSTEM" },
+  { id: "sources", label: "Sources", icon: Rss, group: "SYSTEM" },
   { id: "connections", label: "Connections", icon: Plug, group: "SYSTEM" },
   { id: "activity", label: "Activity", icon: ActivityIcon, group: "SYSTEM" },
   {
@@ -286,16 +286,36 @@ export function Dashboard({
                     >
                       <Icon size={17} />
                       <span>{label}</span>
-                      {badge[id] && (
-                        <b
-                          className={cx(
-                            "db-badge",
-                            id === "sources" && "is-alert",
-                          )}
-                        >
-                          {badge[id]}
-                        </b>
-                      )}
+                      {badge[id] &&
+                        (id === "sources" ? (
+                          <b
+                            className="db-badge-fail"
+                            role="img"
+                            aria-label={`${failed} ${failed === 1 ? "source" : "sources"} failed`}
+                          >
+                            <svg
+                              width="10"
+                              height="10"
+                              viewBox="0 0 10 10"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d="M5 1.6v4"
+                                stroke="currentColor"
+                                strokeWidth="1.9"
+                                strokeLinecap="round"
+                              />
+                              <circle
+                                cx="5"
+                                cy="8.2"
+                                r="1.05"
+                                fill="currentColor"
+                              />
+                            </svg>
+                          </b>
+                        ) : (
+                          <b className="db-badge">{badge[id]}</b>
+                        ))}
                     </button>
                   ))}
               </div>
