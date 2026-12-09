@@ -158,10 +158,10 @@ export function JevSettings({ data, run }: ScreenProps) {
   const connected = data.connections.some(({ kind }) => kind === "typesafe");
   const enabled = data.settings.jev ?? { sorting: false, inbox: false };
   return (
-    <Panel title="Jev by TypeSafe">
+    <Panel title="Jev">
       <div className="stack">
         <p className="muted">
-          Sorting sends posting and CV details to TypeSafe. Inbox matching sends
+          Sorting sends posting and CV details to Jev. Inbox matching sends
           excerpts from new messages to check for application replies.
         </p>
         <form
@@ -175,7 +175,7 @@ export function JevSettings({ data, run }: ScreenProps) {
               await run({
                 type: "connection",
                 kind: "typesafe",
-                label: "TypeSafe",
+                label: "Jev",
                 secret,
               })
             )
@@ -183,7 +183,7 @@ export function JevSettings({ data, run }: ScreenProps) {
             setBusy(false);
           }}
         >
-          <Field label="TypeSafe API key">
+          <Field label="Jev API key">
             <input
               type="password"
               autoComplete="off"
@@ -888,7 +888,7 @@ export function Connections({
                         : item.kind === "apify"
                           ? "Apify"
                           : item.kind === "typesafe"
-                            ? "TypeSafe API key"
+                            ? "Jev API key"
                             : "Career-site identity"))}
                 </small>
                 {item.gmailReconnectReason && (
