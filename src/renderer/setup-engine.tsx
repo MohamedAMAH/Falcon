@@ -1,9 +1,10 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   CreditCard,
   KeyRound,
   Layers,
+  RotateCcw,
 } from "lucide-react";
 import {
   apiModelIdentity,
@@ -13,7 +14,7 @@ import {
   apiProviders,
   apiTasks,
   canUseFallback,
-  firstApiModel,
+  defaultApiModel,
   readSubscriptionTarget,
   routeEffortLevels,
   supportsApiTask,
@@ -23,13 +24,18 @@ import {
   type ModelRoute,
   type ModelTarget,
 } from "../shared/model-api";
-import { MAX_CONCURRENT_JOBS } from "../shared/types";
+import { MAX_CONCURRENCY } from "../shared/types";
 import type { Detection, Provider, SetupDrafts } from "../shared/types";
 import { Dropdown } from "./dropdown";
 import type { subscriptionModelChoices } from "./model-choices";
-import { ModelEffortPicker } from "./model-effort";
+import { effortLabel } from "./model-effort";
 import { ChoiceTiles, type Choice } from "./setup-applying";
-import { Choices, CredentialInput, Question, YesNo } from "./setup/steps";
+import {
+  CredentialInput,
+  Field,
+  Question,
+  YesNo,
+} from "./setup/steps";
 
 /* The AI step has four screens, one question each:
    1. choose: what Falcon runs on (subscription, API keys, or both);
@@ -161,14 +167,14 @@ const jevTasks = [
     question: "Screen postings with Jev?",
     text: (target: string) =>
       `Drops the clear misfits before ${target} sorts the rest.`,
-    sends: "Postings and your CV details go to TypeSafe.",
+    sends: "Postings and your CV details go to Jev.",
   },
   {
     task: "inbox" as const,
     question: "Match replies with Jev?",
     text: (target: string) =>
       `Links replies in your inbox to the right application, instead of ${target}.`,
-    sends: "Excerpts from emails that look like replies go to TypeSafe.",
+    sends: "Excerpts from emails that look like replies go to Jev.",
   },
 ];
 
@@ -206,18 +212,20 @@ export function JevChoice({
         <div className="sp-collapse-body">
           <div className="sp-engine-jev-key">
             <CredentialInput
-              label="TypeSafe API key"
+              label="Jev API key"
               showLabel
               value={typesafe}
               onChange={setTypesafe}
             />
+            <small>
+              Jev only does what you turned on above. When it is unsure about
+              a posting or a reply, or cannot be reached, {target} takes over,
+              so nothing is skipped. Falcon keeps the key in your system’s
+              secret store.
+            </small>
           </div>
         </div>
       </div>
-
-      <p className="sp-applying-note">
-        When Jev is unsure, {target} decides.
-      </p>
     </div>
   );
 }
@@ -234,7 +242,7 @@ export function ApiKeyFields({
   setKey: (provider: ApiProvider, key: string) => void;
 }) {
   return (
-    <div className="sp-stack">
+    <div className="sp-stack sp-api-key-fields">
       {apiProviders.map((provider) => (
         <CredentialInput
           key={provider}
@@ -265,8 +273,11 @@ const taskHint: Record<ApiTask, string> = {
   applying: "Fills in application forms from your answers.",
   inbox: "Links replies to your applications.",
 };
-const lightTasks: ApiTask[] = ["sorting", "inbox"];
-const perMillion = (nanos: number) => `$${(nanos / 1000).toFixed(2)}`;
+const perMillion = (nanos: number) => `${(nanos / 1000).toFixed(2)}`;
+const providerNames: Record<Provider, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+};
 
 type Subscriptions = ReturnType<typeof subscriptionModelChoices>;
 
@@ -341,24 +352,19 @@ export function withDefaultRoutes(
   for (const { task } of apiTasks) {
     const current = routes[task];
     const models = taskModels(catalog, providers, task);
-    const recommended =
-      provider &&
-      (lightTasks.includes(task)
-        ? firstApiModel(provider)
-        : provider === "openai"
-          ? "gpt-6.2-sol"
-          : "claude-sonnet-5-5");
-    const preferred =
-      models.find(({ target }) => target === recommended)?.target ??
-      models[0]?.target;
+    const preferred = provider && defaultApiModel(catalog, provider, task);
     const sub = subscription?.model(task);
-    const apiFirst = draft.heavy === "api" && preferred !== undefined;
+    const apiFirst = draft.heavy === "api";
     const primary =
       current &&
       targetValid(current.primary, subscriptions, models, defaultProvider)
         ? current.primary
-        : ((apiFirst ? preferred : sub) ?? "subscription");
-    const fallback = current ? current.fallback : apiFirst ? sub : preferred;
+        : apiFirst ? preferred : sub;
+    if (!primary) {
+      delete routes[task];
+      continue;
+    }
+    const fallback = current ? current.fallback : draft.heavy === "both" ? preferred : undefined;
     routes[task] = {
       primary,
       ...(current?.effort && primary === current.primary && { effort: current.effort }),
@@ -374,6 +380,9 @@ export function withDefaultRoutes(
 
 type LimitField = (typeof taskLimit)[keyof typeof taskLimit];
 
+/* Who does each task, on one page: a table with one row per task. Every
+   row shows the model, its effort (when the model has levels), a backup
+   and how many jobs run at once, all editable in place. */
 export function AiRoutes({
   value,
   onChange,
@@ -385,7 +394,7 @@ export function AiRoutes({
   defaultProvider,
   limits,
   onLimit,
-  note,
+  onReset,
 }: {
   value: EngineDraft;
   onChange: Change;
@@ -398,7 +407,9 @@ export function AiRoutes({
   defaultProvider: Provider;
   limits: Record<LimitField, number>;
   onLimit: (field: LimitField, value: number) => void;
-  /* Replaces the "You can change everything later." ending of the note */
+  /** Puts Falcon's own picks back; shown as a link under the table */
+  onReset?: () => void;
+  /** Kept for callers that still pass it; the table has its own note */
   note?: ReactNode;
 }) {
   const subscriptionOptions = subscriptions.flatMap(({ options }) => options);
@@ -422,40 +433,57 @@ export function AiRoutes({
     return field ? sum + limits[field] : sum;
   }, 0);
 
+  const rows = tasks.map(({ task, label }) => {
+    const options = [
+      ...subscriptionOptions,
+      ...taskModels(catalog, providers, task).map(({ target, model }) => ({
+        value: target,
+        label: model.label,
+        detail: `${apiProviderNames[model.provider]} · ${perMillion(model.input)} in, ${perMillion(model.output)} out per million tokens`,
+      })),
+    ];
+    const route: ModelRoute = value.routes?.[task] ?? { primary: "subscription" };
+    const resolve = (choice: ModelTarget) =>
+      choice === "subscription" ? (preferred?.model(task) ?? choice) : choice;
+    const primary = resolve(route.primary);
+    const fallback = route.fallback && resolve(route.fallback);
+    return {
+      task,
+      label,
+      route,
+      primary,
+      fallback,
+      options,
+      levels: routeEffortLevels(primary, catalog, detections),
+    };
+  });
+  const showEffort = rows.some(({ levels, route }) => levels.length || route.effort);
+
   return (
     <div className="sp-stack sp-applying">
-      <ul className="sp-routes" aria-label="Who does what">
-        {tasks.map(({ task, label }) => {
-          const options = [
-            ...subscriptionOptions,
-            ...taskModels(catalog, providers, task).map(
-              ({ target, model }) => ({
-                value: target,
-                label: model.label,
-                detail: `${apiProviderNames[model.provider]} · ${perMillion(model.input)} in, ${perMillion(model.output)} out per million tokens`,
-              }),
-            ),
-          ];
-          const route: ModelRoute = value.routes?.[task] ?? {
-            primary: "subscription",
-          };
+      <div
+        className={`sp-task-table${showEffort ? " has-effort" : ""}`}
+        role="table"
+        aria-label="Who does each task"
+      >
+        <div className="sp-task-row is-head" role="row">
+          <span role="columnheader">Task</span>
+          <span role="columnheader">Model</span>
+          {showEffort && <span role="columnheader">Effort</span>}
+          <span role="columnheader">Backup</span>
+          <span role="columnheader">At once</span>
+        </div>
+        {rows.map(({ task, label, route, primary, fallback, options, levels }) => {
           const set = (next: ModelRoute) =>
             onChange((current) => ({
               ...current,
               routes: { ...current.routes, [task]: next },
             }));
-          const target = (choice: ModelTarget) =>
-            choice === "subscription"
-              ? (preferred?.model(task) ?? choice)
-              : choice;
-          const primary = target(route.primary);
-          const fallback = route.fallback && target(route.fallback);
-          const effortLevels = routeEffortLevels(primary, catalog, detections);
           const primaryOptions = options.some(({ value }) => value === primary)
             ? options
             : [...options, unavailable(primary)];
-          const fallbackOptions = [
-            { value: "none" as const, label: "No fallback" },
+          const backupOptions = [
+            { value: "none" as const, label: "No backup" },
             ...options.filter(({ value }) =>
               canUseFallback(primary, value, defaultProvider),
             ),
@@ -468,20 +496,17 @@ export function AiRoutes({
             (task === "sorting" && value.jev?.sorting) ||
             (task === "inbox" && value.jev?.inbox);
           return (
-            <li className={effortLevels.length || route.effort ? "sp-route has-effort" : "sp-route"} key={task}>
-              <span className="sp-route-task">
+            <div className="sp-task-row" role="row" key={task}>
+              <span className="sp-task-name" role="rowheader">
                 <strong>{label}</strong>
                 <small>{taskHint[task]}</small>
                 {jev && (
                   <em className="sp-route-jev">
-                    {task === "sorting"
-                      ? "Jev screens postings first"
-                      : "Jev matches replies first"}
+                    {task === "sorting" ? "Jev screens first" : "Jev matches first"}
                   </em>
                 )}
               </span>
-              <span className="sp-field sp-route-model">
-                <span className="sp-field-label">Model</span>
+              <span role="cell">
                 <Dropdown<ModelTarget>
                   appearance="setup"
                   label={`${label} model`}
@@ -499,19 +524,38 @@ export function AiRoutes({
                   }
                 />
               </span>
-              <ModelEffortPicker
-                label={label}
-                levels={effortLevels}
-                value={route.effort}
-                onChange={(effort) => set({ primary, fallback, effort })}
-              />
-              <span className="sp-field sp-route-fallback">
-                <span className="sp-field-label">Fallback</span>
+              {showEffort && (
+                <span role="cell">
+                  {levels.length || route.effort ? (
+                    <Dropdown
+                      appearance="setup"
+                      label={`${label} effort`}
+                      value={route.effort ?? ""}
+                      options={[
+                        { value: "", label: "Default" },
+                        ...levels.map((level) => ({
+                          value: level,
+                          label: effortLabel(level),
+                        })),
+                        ...(route.effort && !levels.includes(route.effort)
+                          ? [{ value: route.effort, label: "Unavailable", disabled: true }]
+                          : []),
+                      ]}
+                      onChange={(effort) =>
+                        set({ primary, fallback, effort: effort || undefined })
+                      }
+                    />
+                  ) : (
+                    <span className="sp-task-none">Default</span>
+                  )}
+                </span>
+              )}
+              <span role="cell">
                 <Dropdown<ModelTarget | "none">
                   appearance="setup"
-                  label={`${label} fallback`}
+                  label={`${label} backup`}
                   value={fallback ?? "none"}
-                  options={fallbackOptions}
+                  options={backupOptions}
                   onChange={(choice) =>
                     set({
                       primary,
@@ -521,109 +565,297 @@ export function AiRoutes({
                   }
                 />
               </span>
-              <span className="sp-field sp-route-limit">
-                <span className="sp-field-label">At once</span>
+              <span role="cell">
                 {limit ? (
-                  <Choices
+                  <JobsField
                     label={`${label} at once`}
-                    layout="compact"
-                    options={[...new Set([1, 2, 3, 5, limits[limit]])]
-                      .filter((amount) => amount <= MAX_CONCURRENT_JOBS)
-                      .sort((a, b) => a - b)
-                      .map((amount) => ({ value: amount, label: String(amount) }))}
                     value={limits[limit]}
+                    max={MAX_CONCURRENCY[limit]}
+                    disabled={false}
                     onChange={(next) => onLimit(limit, next)}
                   />
                 ) : (
-                  <small>One at a time</small>
+                  <span className="sp-task-none">One at a time</span>
                 )}
               </span>
-            </li>
+            </div>
           );
         })}
-      </ul>
-      <p className="sp-applying-note">
-        Up to <strong>{total} jobs at once</strong>. The fallback takes over
-        when the model is unavailable or reaches a limit.{" "}
-        {note ?? (
-          <>
-            You can change <strong>everything</strong> later.
-          </>
+      </div>
+      <div className="sp-task-foot">
+        <p className="sp-applying-note">
+          Up to <strong>{total} jobs at once</strong>. The backup takes over
+          when the model is unavailable or reaches its limit.
+        </p>
+        {onReset && (
+          <button
+            type="button"
+            className="sp-ghost sp-compact-action"
+            onClick={onReset}
+          >
+            <RotateCcw size={13} aria-hidden="true" /> Use Falcon’s picks
+          </button>
         )}
-      </p>
+      </div>
     </div>
   );
 }
 
-/* The routes screen opens on this summary: one row per task with the model
-   Falcon picked and its fallback. Customize swaps in the cards above. */
-export function RoutesSummary({
+/* Setup's "Who does each task": one question per task, answered with a
+   model picker, like every other setup page. A backup is only asked when
+   the user picked "Both"; effort and jobs at once keep Falcon's defaults
+   here and can be changed later on the dashboard. */
+const taskQuestions: Record<Exclude<ApiTask, "cv">, { title: string; hint: string }> = {
+  sorting: {
+    title: "Which model should sort postings?",
+    hint: "It checks how well each posting fits you.",
+  },
+  tailoring: {
+    title: "Which model should tailor your CV?",
+    hint: "It adapts your CV and cover letter to each job.",
+  },
+  applying: {
+    title: "Which model should fill in applications?",
+    hint: "It fills in application forms from your answers.",
+  },
+  inbox: {
+    title: "Which model should match replies?",
+    hint: "It links replies in your inbox to your applications.",
+  },
+};
+
+export function TaskModels({
   value,
+  onChange,
   tasks,
+  providers,
   catalog,
+  detections,
   subscriptions,
   defaultProvider,
-  onCustomize,
+  backup,
+  limits,
+  onLimit,
 }: {
   value: EngineDraft;
+  onChange: Change;
   tasks: readonly { task: ApiTask; label: string }[];
+  providers: ApiProvider[];
   catalog: ApiModelCatalog;
+  detections: Partial<Record<Provider, Detection>>;
   subscriptions: Subscriptions;
   defaultProvider: Provider;
-  onCustomize: () => void;
+  /** Ask for a backup model too ("Both": the API key takes over) */
+  backup: boolean;
+  limits: Record<LimitField, number>;
+  onLimit: (field: LimitField, value: number) => void;
 }) {
+  const subscriptionOptions = subscriptions.flatMap(({ options }) => options);
   const preferred = subscriptions.find(
     ({ provider }) => provider === defaultProvider,
   );
-  const subscriptionOptions = subscriptions.flatMap(({ options }) => options);
-  const name = (target: ModelTarget, task: ApiTask) => {
-    const resolved =
-      target === "subscription" ? (preferred?.model(task) ?? target) : target;
-    const api = apiModelInfo(resolved, catalog);
-    return (
-      subscriptionOptions.find(({ value }) => value === resolved)?.label ??
-      (api
-        ? `${api.label} · ${apiProviderNames[api.provider]}`
-        : (readSubscriptionTarget(resolved, defaultProvider)?.model ??
-          "Your subscription"))
-    );
+  const unavailable = (target: ModelTarget) => ({
+    value: target,
+    label:
+      readSubscriptionTarget(target, defaultProvider)?.model ??
+      apiModelInfo(target, catalog)?.label ??
+      apiModelIdentity(target)?.id ??
+      "Subscription",
+    detail: "Unavailable. Check your connection.",
+    disabled: true,
+  });
+  /* What the chosen model costs, in words */
+  const modelHint = (target: ModelTarget | undefined) => {
+    const api = apiModelInfo(target, catalog);
+    if (api)
+      return `Billed to your ${apiProviderNames[api.provider]} key: ${perMillion(api.input)} in and ${perMillion(api.output)} out per million tokens.`;
+    const plan = readSubscriptionTarget(target, defaultProvider);
+    return plan
+      ? `Runs on your ${providerNames[plan.provider]} plan, at no extra cost.`
+      : "Choose a model for this task.";
   };
 
   return (
-    <div className="sp-stack sp-applying">
-      <ul className="sp-list sp-route-summary" aria-label="Who does what">
-        {tasks.map(({ task, label }) => {
-          const route = value.routes?.[task] ?? { primary: "subscription" };
-          const jev =
-            (task === "sorting" && value.jev?.sorting) ||
-            (task === "inbox" && value.jev?.inbox);
-          return (
-            <li key={task}>
-              <span>
-                <strong>{label}</strong>
-                <small>{taskHint[task]}</small>
-              </span>
-              <span className="sp-route-pick">
-                <b>{name(route.primary, task)}</b>
-                <small>
-                  {jev && "After Jev"}
-                  {jev && route.fallback && " · "}
-                  {route.fallback && `Fallback: ${name(route.fallback, task)}`}
-                </small>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <div className="sp-route-summary-foot">
-        <p className="sp-applying-note">
-          Falcon picked these from what you connected. You can change{" "}
-          <strong>everything</strong> later.
-        </p>
-        <button type="button" className="sp-ghost sp-compact-action" onClick={onCustomize}>
-          Customize
-        </button>
-      </div>
+    <div className="sp-stack sp-task-models">
+      {tasks.map(({ task, label }) => {
+        if (task === "cv") return null;
+        const options = [
+          ...subscriptionOptions,
+          ...taskModels(catalog, providers, task).map(({ target, model }) => ({
+            value: target,
+            label: `${model.label} · ${apiProviderNames[model.provider]}`,
+            detail: `${perMillion(model.input)} in, ${perMillion(model.output)} out per million tokens`,
+          })),
+        ];
+        const route = value.routes?.[task];
+        const resolve = (choice: ModelTarget) =>
+          choice === "subscription"
+            ? (preferred?.model(task) ?? choice)
+            : choice;
+        const primary = route && resolve(route.primary);
+        const fallback = route?.fallback && resolve(route.fallback);
+        const levels = routeEffortLevels(primary, catalog, detections);
+        const limit =
+          task in taskLimit ? taskLimit[task as keyof typeof taskLimit] : undefined;
+        const set = (next: ModelRoute) =>
+          onChange((current) => ({
+            ...current,
+            routes: { ...current.routes, [task]: next },
+          }));
+        const jev =
+          (task === "sorting" && value.jev?.sorting) ||
+          (task === "inbox" && value.jev?.inbox);
+        return (
+          <Question
+            key={task}
+            title={taskQuestions[task].title}
+            hint={`${taskQuestions[task].hint}${
+              jev
+                ? task === "sorting"
+                  ? " Jev screens the postings first."
+                  : " Jev looks at the replies first."
+                : ""
+            }`}
+          >
+            <div className="sp-task-fields">
+              <Field label="Model" hint={modelHint(primary)}>
+                <Dropdown<ModelTarget | "">
+                  appearance="setup"
+                  label={`${label} model`}
+                  value={primary ?? ""}
+                  options={
+                    primary && !options.some(({ value }) => value === primary)
+                      ? [...options, unavailable(primary)]
+                      : options
+                  }
+                  placeholder="Choose a model"
+                  onChange={(choice) =>
+                    choice && set({
+                      primary: choice,
+                      ...(fallback &&
+                        canUseFallback(choice, fallback, defaultProvider) && {
+                          fallback,
+                        }),
+                    })
+                  }
+                />
+              </Field>
+              <Field
+                label="Effort"
+                hint={
+                  levels.length
+                    ? "Higher thinks longer: better answers, but slower."
+                    : "This model has no effort setting."
+                }
+              >
+                <Dropdown
+                  appearance="setup"
+                  label={`${label} effort`}
+                  value={route?.effort ?? ""}
+                  options={[
+                    { value: "", label: "Default" },
+                    ...levels.map((level) => ({
+                      value: level,
+                      label: effortLabel(level),
+                    })),
+                    ...(route?.effort && !levels.includes(route.effort)
+                      ? [{ value: route.effort, label: "Unavailable", disabled: true }]
+                      : []),
+                  ]}
+                  onChange={(effort) =>
+                    primary && set({ primary, fallback, effort: effort || undefined })
+                  }
+                />
+              </Field>
+              <Field
+                label="Jobs at once"
+                hint={
+                  limit
+                    ? `Jobs it works on side by side, 1 to ${MAX_CONCURRENCY[limit]}. More is faster.`
+                    : "Always one at a time."
+                }
+              >
+                <JobsField
+                  label={`${label} jobs at once`}
+                  value={limit ? limits[limit] : 1}
+                  max={limit ? MAX_CONCURRENCY[limit] : 1}
+                  disabled={!limit}
+                  onChange={(next) => limit && onLimit(limit, next)}
+                />
+              </Field>
+              {backup && (
+                <Field
+                  label="When your plan runs out"
+                  hint="This model takes over until your plan resets."
+                >
+                  <Dropdown<ModelTarget | "none">
+                    appearance="setup"
+                    label={`${label} backup`}
+                    value={fallback ?? "none"}
+                    options={[
+                      { value: "none" as const, label: "Wait for the plan" },
+                      ...options.filter(({ value }) =>
+                        primary && canUseFallback(primary, value, defaultProvider),
+                      ),
+                      ...(fallback &&
+                      !options.some(({ value }) => value === fallback)
+                        ? [unavailable(fallback)]
+                        : []),
+                    ]}
+                    onChange={(choice) =>
+                      primary && set({
+                        primary,
+                        effort: route?.effort,
+                        ...(choice !== "none" && { fallback: choice }),
+                      })
+                    }
+                  />
+                </Field>
+              )}
+            </div>
+          </Question>
+        );
+      })}
     </div>
+  );
+}
+
+/* A plain number field for jobs at once: digits only, no arrows, kept
+   between 1 and the limit when the field is left. */
+function JobsField({
+  label,
+  value,
+  max,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  max: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+}) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return (
+    <input
+      className="sp-input sp-input-jobs"
+      type="text"
+      inputMode="numeric"
+      maxLength={String(max).length}
+      aria-label={label}
+      disabled={disabled}
+      value={typed ?? String(value)}
+      onChange={(event) => {
+        const digits = event.target.value.replace(/\D/g, "");
+        setTyped(digits);
+        const number = Number(digits);
+        if (digits && number >= 1 && number <= max) onChange(number);
+      }}
+      onBlur={() => {
+        const number = Math.min(max, Math.max(1, Number(typed ?? value) || 1));
+        setTyped(null);
+        onChange(number);
+      }}
+    />
   );
 }

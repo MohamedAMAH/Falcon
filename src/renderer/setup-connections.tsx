@@ -40,7 +40,6 @@ import { useSetupDraft, useSetupSecret } from "./setup-draft";
 import { screenIndex, setupScreens, SetupPips } from "./setup/progress";
 import { ApplyingChoice, applyingChosen } from "./setup-applying";
 import {
-  AiRoutes,
   ApiKeyFields,
   choiceReady,
   connectReady,
@@ -48,8 +47,8 @@ import {
   JevChoice,
   jevReady,
   keyed,
-  RoutesSummary,
   routesReady,
+  TaskModels,
   withDefaultRoutes,
 } from "./setup-engine";
 import {
@@ -337,7 +336,6 @@ export function ConnectionSetup({
       ? { openai: "", anthropic: "" }
       : enteredKeys;
   const phase = engine.screen ?? (engine.routes ? "routes" : "choose");
-  const [customizing, setCustomizing] = useState(false);
   const draft = {
     ...data.settings,
     ...providerDraft,
@@ -351,7 +349,7 @@ export function ConnectionSetup({
   const keyedProviders = apiProviders.filter((provider) =>
     apiKeys[provider].trim(),
   );
-  const builtInProviders = keyedProviders.filter(
+  const unavailableCatalogs = keyedProviders.filter(
     (provider) => !catalog[provider],
   );
   const [documentBusy, setDocumentBusy] = useState("");
@@ -376,23 +374,30 @@ export function ConnectionSetup({
   const connecting = aiStep && phase === "connect";
   const routing = aiStep && phase === "routes";
   const jevScreen = aiStep && phase === "jev";
-  const apiSelection = routing
+  const routeTargets = (routes: typeof engine.routes) =>
+    apiTasks.map(({ task }) => [routes?.[task]?.primary, routes?.[task]?.fallback]);
+  const selectedTargets = routeTargets(engine.routes);
+  const savedEngine = data.setupDrafts?.engine;
+  const savedPhase = savedEngine?.screen ?? (savedEngine?.routes ? "routes" : undefined);
+  const needsApiCheck = routing && keyedProviders.length > 0;
+  const apiSelection = needsApiCheck
     ? JSON.stringify([
-        Object.values(engine.routes ?? {}).map(({ primary, fallback }) => [
-          primary,
-          fallback,
-        ]),
+        selectedTargets,
         catalog.openai?.updatedAt,
         catalog.anthropic?.updatedAt,
       ])
     : null;
+  // The key check reads persisted routes in the main process.
+  const routesSaved =
+    savedPhase === "routes" &&
+    JSON.stringify(routeTargets(savedEngine?.routes)) === JSON.stringify(selectedTargets);
   const [checkedApiSelection, setCheckedApiSelection] = useState<string | null>(
     null,
   );
   const checkingApiKeys =
-    apiSelection !== null && checkedApiSelection !== apiSelection;
+    needsApiCheck && (!routesSaved || checkedApiSelection !== apiSelection);
   useEffect(() => {
-    if (apiSelection === null) {
+    if (apiSelection === null || !routesSaved) {
       setCheckedApiSelection(null);
       return;
     }
@@ -406,7 +411,7 @@ export function ConnectionSetup({
     return () => {
       active = false;
     };
-  }, [apiSelection]);
+  }, [apiSelection, routesSaved]);
   const needsCatalog = connecting || (routing && keyedProviders.length > 0);
   useEffect(() => {
     if (!needsCatalog) return;
@@ -447,6 +452,11 @@ export function ConnectionSetup({
   const routeTasks = apiTasks.filter(
     ({ task }) => tailored || task !== "tailoring",
   );
+  const cvModelUnavailable =
+    routing &&
+    !loadingCatalog &&
+    unavailableCatalogs.length === 0 &&
+    !routesReady(engine, [{ task: "cv" }], subscriptions, apiKeys, provider, catalog);
   const busy = checking || saving || !!documentBusy;
   const cvIssue = documents
     ? cvSetupIssue(data.documents, profile, cvDraft, mode)
@@ -489,9 +499,7 @@ export function ConnectionSetup({
         : jevScreen
           ? "A helper for the bulk work"
           : routing
-            ? customizing
-              ? "Who does each task"
-              : "Who does each task"
+            ? "Who does each task"
             : documents
               ? "Bring your CV"
               : browser
@@ -570,7 +578,6 @@ export function ConnectionSetup({
       return;
     }
     if (jevScreen) {
-      setCustomizing(false);
       slideTo((current) => ({ ...current, screen: "routes" }), "forward");
       return;
     }
@@ -730,16 +737,14 @@ export function ConnectionSetup({
                     ? "Everything that uses AI runs on it, from sorting jobs to applying."
                     : connecting
                       ? engine.heavy === "api"
-                        ? "Add at least one key."
+                        ? "Paste a key from OpenAI, Anthropic, or both. Falcon keeps them in your system’s secret store."
                         : engine.heavy === "both"
                           ? "Select a subscription and add at least one API key."
-                          : "Select Codex, Claude Code, or both."
+                          : "Falcon found these on your computer. Pick the ones it should use."
                       : jevScreen
-                        ? "Optional. Jev by TypeSafe is a small, fast model that can take the bulk work off your AI."
+                        ? "Jev is a small, fast model that can take the bulk work off your AI."
                         : routing
-                          ? customizing
-                            ? "Pick a model for each task from your signed-in subscriptions and connected APIs."
-                            : "Falcon picked a model for each task. Customize it if you like."
+                          ? "Review your models. Falcon sends your CV to your AI provider for analysis."
                           : documents
                             ? mode === "as-is"
                               ? "Upload the PDF Falcon sends with every application."
@@ -760,11 +765,16 @@ export function ConnectionSetup({
                 {cvIssue}
               </p>
             )}
-            {routing && builtInProviders.length > 0 && (
+            {routing && unavailableCatalogs.length > 0 && (
               <p className="sp-cv-status" role="status">
                 {loadingCatalog
                   ? "Loading the API model catalog…"
-                  : `The live catalog is unavailable. Showing built-in models for ${builtInProviders.map((provider) => apiProviderNames[provider]).join(" and ")}.`}
+                  : `Falcon couldn’t load the model catalog for ${unavailableCatalogs.map((provider) => apiProviderNames[provider]).join(" and ")}. Go back to Connect to try again.`}
+              </p>
+            )}
+            {cvModelUnavailable && (
+              <p className="sp-cv-status" role="status">
+                Falcon couldn’t find a model to read your CV. Go back to Connect to check your AI connection.
               </p>
             )}
             {choosing ? (
@@ -782,27 +792,17 @@ export function ConnectionSetup({
                 typesafe={typesafeKey}
                 setTypesafe={setTypesafeKey}
               />
-            ) : routing && !customizing ? (
-              <RoutesSummary
-                value={engine}
-                tasks={routeTasks}
-                catalog={catalog}
-                subscriptions={subscriptions}
-                defaultProvider={provider}
-                onCustomize={() =>
-                  void animateNavigation(() => setCustomizing(true), "forward")
-                }
-              />
             ) : routing ? (
-              <AiRoutes
+              <TaskModels
                 value={engine}
                 onChange={setEngine}
                 tasks={routeTasks}
                 providers={keyed(apiKeys)}
                 catalog={catalog}
-                detections={data.providers}
                 subscriptions={subscriptions}
                 defaultProvider={provider}
+                backup={engine.heavy === "both"}
+                detections={data.providers}
                 limits={{
                   concurrency,
                   tailoringConcurrency,

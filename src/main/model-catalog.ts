@@ -14,6 +14,9 @@ const strings = (value: unknown) =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
     : [];
+const string = (value: unknown) => typeof value === "string" ? value : "";
+const specializedName = /\b(?:cyber(?:security)?|health[ -]?care|clinical|medical)\b/i;
+const specializedDescription = /\b(?:cybersecurity (?:models?|work|research)|clinical questions|(?:healthcare|medical) models?)\b/i;
 
 // Models.dev quotes USD per million tokens. Falcon stores nanos per token.
 function price(value: unknown) {
@@ -35,11 +38,16 @@ export function parseApiModelCatalog(
   const models: ApiModelInfo[] = [];
   for (const [id, value] of Object.entries(object(entry.models))) {
     const model = object(value);
+    const family = string(model.family);
+    const releaseDate = string(model.release_date);
+    const canonicalId = string(model.canonical_id);
     const modalities = object(model.modalities);
     const input = strings(modalities.input);
     if (
       !/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(id) ||
       id !== model.id ||
+      [id, model.name, family, canonicalId].some((value) => specializedName.test(string(value))) ||
+      specializedDescription.test(string(model.description)) ||
       model.type !== "chat" ||
       ["deprecated", "retired"].includes(String(model.status)) ||
       !object(model.api)[protocol] ||
@@ -63,6 +71,12 @@ export function parseApiModelCatalog(
     models.push({
       provider,
       id,
+      family,
+      releaseDate: /^\d{4}-\d{2}-\d{2}$/.test(releaseDate) ? releaseDate : undefined,
+      alias: Boolean(canonicalId && canonicalId !== `${provider}/${id}` && canonicalId !== id),
+      experimental:
+        model.experimental === true ||
+        ["alpha", "beta", "preview", "experimental"].includes(string(model.status)),
       label:
         typeof model.name === "string"
           ? model.name.trim().slice(0, 100) || id

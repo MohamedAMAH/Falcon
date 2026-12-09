@@ -1,7 +1,7 @@
 import type { ReasoningEffort } from "../shared/model-api";
 import { Dropdown } from "./dropdown";
 
-function effortLabel(level: ReasoningEffort) {
+export function effortLabel(level: ReasoningEffort) {
   if (level === "xhigh") return "Extra high";
   if (level === "max") return "Maximum";
   return level.charAt(0).toUpperCase() + level.slice(1).replace(/[_-]/g, " ");

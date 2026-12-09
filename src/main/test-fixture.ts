@@ -261,6 +261,35 @@ export async function loadTestFixture(path: string) {
   };
   const modelApiTransport: typeof fetch = async (target, init) => {
     const url = new URL(target instanceof Request ? target.url : target);
+    if (url.hostname === "models.dev") {
+      const openai = url.pathname.endsWith("/openai.json");
+      const provider = openai ? "openai" : "anthropic";
+      const protocol = openai ? "responses" : "messages";
+      const names = openai
+        ? [
+            ["gpt-6-luna", "GPT-6 Luna", "gpt-luna"],
+            ["gpt-6.2-sol", "GPT-6.2 Sol", "gpt-sol"],
+            ["gpt-6.1-terra", "GPT-6.1 Terra", "gpt-terra"],
+          ]
+        : [
+            ["claude-haiku-5-5", "Claude Haiku 5.5", "claude-haiku"],
+            ["claude-sonnet-5-5", "Claude Sonnet 5.5", "claude-sonnet"],
+          ];
+      return Response.json({
+        id: provider,
+        models: Object.fromEntries(names.map(([id, name, family]) => [id, {
+          id,
+          name,
+          family,
+          release_date: "2026-11-17",
+          type: "chat",
+          api: { [protocol]: {} },
+          capabilities: { structured_output: true },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          cost: { text: { input: { price: 1 }, output: { price: 1 } } },
+        }])),
+      });
+    }
     const openai = url.hostname === "api.openai.com";
     if (!openai && url.hostname !== "api.anthropic.com")
       throw new Error("The model fixture has no matching provider.");

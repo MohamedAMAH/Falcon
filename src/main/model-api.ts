@@ -4,7 +4,6 @@ import {
   apiModelOptions,
   apiProviderNames,
   apiProviders,
-  firstApiModel,
   supportsApiTask,
   type ApiModel,
   type ApiModelCatalog,
@@ -29,7 +28,7 @@ const endpoints = {
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
 } as const;
-const catalogKey = "model-api-catalog";
+const catalogKey = "model-api-catalog-v2";
 const catalogTtl = 24 * 60 * 60_000;
 const object = (value: unknown) =>
   value && typeof value === "object" ? (value as Json) : {};
@@ -60,8 +59,8 @@ function headers(provider: ApiProvider, key: string) {
 export async function checkModelApiKey(
   provider: ApiProvider,
   key: string,
-  transport = fetch,
-  model = firstApiModel(provider),
+  transport: typeof fetch,
+  model: ApiModel,
   modelLabel?: string,
 ) {
   const identity = apiModelIdentity(model);
@@ -83,7 +82,7 @@ export async function checkModelApiKey(
   throw new Error(
     response.status === 401 || response.status === 403
       ? `${apiProviderNames[provider]} rejected the key. Check its permissions.`
-      : `${apiProviderNames[provider]} could not confirm access to ${modelLabel ?? apiModelInfo(model)?.label ?? identity.id}.`,
+      : `${apiProviderNames[provider]} could not confirm access to ${modelLabel ?? identity.id}.`,
   );
 }
 
@@ -137,7 +136,10 @@ export class ModelApi {
   }
 
   catalog() {
-    return this.savedCatalog;
+    const time = this.clock();
+    return Object.fromEntries(
+      Object.entries(this.savedCatalog).filter(([, entry]) => time - entry.updatedAt < catalogTtl),
+    ) as ApiModelCatalog;
   }
 
   async refreshCatalog(providers: readonly ApiProvider[] = apiProviders) {
@@ -154,8 +156,7 @@ export class ModelApi {
     const saved = this.savedCatalog[provider];
     const attempted = this.lastCatalogAttempt.get(provider);
     if (
-      (saved && time - saved.updatedAt < catalogTtl &&
-        saved.models.every(({ efforts }) => efforts !== undefined)) ||
+      (saved && time - saved.updatedAt < catalogTtl) ||
       (attempted !== undefined && time - attempted < 60_000)
     )
       return;
@@ -172,20 +173,18 @@ export class ModelApi {
     return request;
   }
 
-  checkKey(provider: ApiProvider, key: string, model?: ApiModel) {
-    const models = apiModelOptions(this.catalog(), provider);
-    const preferred = firstApiModel(provider);
-    const selected =
-      model ??
-      (models.some(({ target }) => target === preferred)
-        ? preferred
-        : models[0]?.target);
+  async checkKey(provider: ApiProvider, key: string, model?: ApiModel) {
+    const catalog = await this.refreshCatalog([provider]);
+    const selected = model ?? apiModelOptions(catalog, provider)[0]?.target;
+    const info = apiModelInfo(selected, catalog);
+    if (!selected || !info)
+      throw new Error(`The model catalog for ${apiProviderNames[provider]} is unavailable. Try again shortly.`);
     return checkModelApiKey(
       provider,
       key,
       this.transport,
       selected,
-      apiModelInfo(selected, this.catalog())?.label,
+      info.label,
     );
   }
 
@@ -241,8 +240,13 @@ export class ModelApi {
         new Date(time + 15 * 60_000).toISOString(),
       );
 
-    if (this.catalog()[provider]) await this.refreshCatalog([provider]);
-    const modelInfo = apiModelInfo(model, this.catalog());
+    const catalog = await this.refreshCatalog([provider]);
+    if (!catalog[provider])
+      throw new ModelApiUnavailable(
+        `Falcon couldn’t load the model catalog for ${label}.`,
+        new Date(time + 60_000).toISOString(),
+      );
+    const modelInfo = apiModelInfo(model, catalog);
     if (!modelInfo || !supportsApiTask(modelInfo, task))
       throw new ModelApiUnavailable(
         `${id} is unavailable for this task. Choose another model in Connections.`,

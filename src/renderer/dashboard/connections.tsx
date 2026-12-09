@@ -54,7 +54,7 @@ const tabs: {
   {
     id: "jev",
     label: "Jev",
-    title: "Jev by TypeSafe",
+    title: "Jev",
     note: "An optional fast model for sorting jobs and matching emails.",
   },
   {
@@ -585,12 +585,12 @@ function JevSettings() {
     <div className="sp-stack">
       <Section
         title="API key"
-        note="Sorting sends posting and CV details to TypeSafe. Inbox matching sends excerpts from new messages to check for application replies."
+        note="Sorting sends posting and CV details to Jev. Inbox matching sends excerpts from new messages to check for application replies."
       >
         {connected ? (
           <SavedToken
             id="typesafe"
-            label="TypeSafe API key"
+            label="Jev API key"
             trailing={
               <button
                 type="button"
@@ -621,7 +621,7 @@ function JevSettings() {
                 await run({
                   type: "connection",
                   kind: "typesafe",
-                  label: "TypeSafe",
+                  label: "Jev",
                   secret,
                 })
               )
@@ -630,7 +630,7 @@ function JevSettings() {
             }}
           >
             <TokenEntry
-              label="TypeSafe API key"
+              label="Jev API key"
               value={key}
               onChange={setKey}
               busy={busy}
@@ -648,12 +648,12 @@ function JevSettings() {
               [
                 "sorting",
                 "Sorting jobs",
-                `Jev decides how well each posting fits, instead of ${subscription}. Postings and your CV details go to TypeSafe.`,
+                `Jev decides how well each posting fits, instead of ${subscription}. Postings and your CV details go to Jev.`,
               ],
               [
                 "inbox",
                 "Matching emails",
-                `Jev links replies to the right application, instead of ${subscription}. Emails that look like replies go to TypeSafe.`,
+                `Jev links replies to the right application, instead of ${subscription}. Emails that look like replies go to Jev.`,
               ],
             ] as const
           ).map(([task, label, hint]) => (

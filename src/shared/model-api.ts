@@ -21,44 +21,27 @@ export const apiProviderNames: Record<ApiProvider, string> = {
   anthropic: "Anthropic API",
 };
 
-// Standard global prices in billionths of a US dollar per token.
-type ModelPricing = {
+// Older workspaces stored these model IDs without a provider prefix.
+// The mapping identifies saved routes and supplies no catalog entries.
+const legacyApiProviders = {
+  "gpt-6-luna": "openai",
+  "gpt-6.2-sol": "openai",
+  "claude-haiku-5-5": "anthropic",
+  "claude-sonnet-5-5": "anthropic",
+} as const satisfies Record<string, ApiProvider>;
+type LegacyApiModel = keyof typeof legacyApiProviders;
+export type ApiModel = LegacyApiModel | `api:${ApiProvider}:${string}`;
+export type ApiModelInfo = {
+  id: string;
   provider: ApiProvider;
   label: string;
+  family?: string;
+  releaseDate?: string;
+  alias?: boolean;
+  experimental?: boolean;
+  // Standard prices in billionths of a US dollar per token.
   input: number;
   output: number;
-};
-export const apiModels = {
-  "gpt-6-luna": {
-    provider: "openai",
-    label: "GPT-6 Luna",
-    input: 100,
-    output: 500,
-  },
-  "gpt-6.2-sol": {
-    provider: "openai",
-    label: "GPT-6.2 Sol",
-    input: 2000,
-    output: 10000,
-  },
-  "claude-haiku-5-5": {
-    provider: "anthropic",
-    label: "Claude Haiku 5.5",
-    input: 100,
-    output: 500,
-  },
-  "claude-sonnet-5-5": {
-    provider: "anthropic",
-    label: "Claude Sonnet 5.5",
-    input: 2000,
-    output: 10000,
-  },
-} satisfies Record<string, ModelPricing>;
-
-type BundledApiModel = keyof typeof apiModels;
-export type ApiModel = BundledApiModel | `api:${ApiProvider}:${string}`;
-export type ApiModelInfo = ModelPricing & {
-  id: string;
   supportsImages: boolean;
   maxOutput?: number;
   efforts?: readonly ReasoningEffort[];
@@ -74,14 +57,14 @@ export type ApiModelCatalog = Partial<
 >;
 
 export function apiModelTarget(provider: ApiProvider, id: string): ApiModel {
-  return isBundledApiModel(id) && apiModels[id].provider === provider
+  return isLegacyApiModel(id) && legacyApiProviders[id] === provider
     ? id
     : `api:${provider}:${id}`;
 }
 
 export function apiModelIdentity(value: unknown) {
-  if (isBundledApiModel(value))
-    return { provider: apiModels[value].provider, id: value };
+  if (isLegacyApiModel(value))
+    return { provider: legacyApiProviders[value], id: value };
   if (typeof value !== "string") return;
   const parsed =
     /^api:(openai|anthropic):([A-Za-z0-9][A-Za-z0-9._-]{0,119})$/.exec(value);
@@ -95,23 +78,14 @@ export function apiModelInfo(
   const identity = apiModelIdentity(value);
   if (!identity) return;
   const { provider, id } = identity;
-  return (
-    catalog[provider]?.models.find((model) => model.id === id) ??
-    (isBundledApiModel(value)
-      ? { ...apiModels[value], id, supportsImages: true }
-      : undefined)
-  );
+  return catalog[provider]?.models.find((model) => model.id === id);
 }
 
 export function apiModelOptions(
   catalog: ApiModelCatalog,
   provider: ApiProvider,
 ) {
-  const models =
-    catalog[provider]?.models ??
-    (Object.keys(apiModels) as BundledApiModel[])
-      .filter((id) => apiModels[id].provider === provider)
-      .map((id) => ({ ...apiModels[id], id, supportsImages: true }));
+  const models = catalog[provider]?.models ?? [];
   return models.map((model) => ({
     target: apiModelTarget(provider, model.id),
     model,
@@ -121,8 +95,38 @@ export function apiModelOptions(
 export const supportsApiTask = (model: ApiModelInfo, task: ApiTask) =>
   task !== "cv" || model.supportsImages;
 
+const preferredApiFamilies: Record<ApiProvider, Record<ApiTask, string>> = {
+  openai: {
+    cv: "gpt-sol",
+    sorting: "gpt-luna",
+    tailoring: "gpt-terra",
+    applying: "gpt-terra",
+    inbox: "gpt-luna",
+  },
+  anthropic: {
+    cv: "claude-sonnet",
+    sorting: "claude-haiku",
+    tailoring: "claude-sonnet",
+    applying: "claude-sonnet",
+    inbox: "claude-haiku",
+  },
+};
+
+export function defaultApiModel(catalog: ApiModelCatalog, provider: ApiProvider, task: ApiTask) {
+  const family = preferredApiFamilies[provider][task];
+  return apiModelOptions(catalog, provider)
+    .filter(({ model }) =>
+      model.family === family && model.releaseDate &&
+      !model.alias && !model.experimental && supportsApiTask(model, task),
+    )
+    .sort((a, b) =>
+      b.model.releaseDate!.localeCompare(a.model.releaseDate!) ||
+      b.model.id.localeCompare(a.model.id, "en", { numeric: true }),
+    )[0]?.target;
+}
+
 export function routeEffortLevels(
-  target: ModelTarget,
+  target: ModelTarget | undefined,
   catalog: ApiModelCatalog | undefined,
   detections: Partial<Record<Provider, Detection>>,
 ) {
@@ -205,8 +209,8 @@ export function isApiProvider(value: unknown): value is ApiProvider {
   return value === "openai" || value === "anthropic";
 }
 
-function isBundledApiModel(value: unknown): value is BundledApiModel {
-  return typeof value === "string" && Object.hasOwn(apiModels, value);
+function isLegacyApiModel(value: unknown): value is LegacyApiModel {
+  return typeof value === "string" && Object.hasOwn(legacyApiProviders, value);
 }
 
 export function isApiModel(value: unknown): value is ApiModel {
@@ -237,8 +241,4 @@ export function routedSubscriptions(
     }
   }
   return used;
-}
-
-export function firstApiModel(provider: ApiProvider): ApiModel {
-  return provider === "openai" ? "gpt-6-luna" : "claude-haiku-5-5";
 }

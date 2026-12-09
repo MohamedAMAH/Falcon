@@ -18,13 +18,16 @@ import {
 } from "../dist/desktop/main/applications.js";
 import { tailor, translateResume } from "../dist/desktop/main/documents.js";
 import { rewriteCvTex } from "../dist/desktop/main/cv-latex.js";
+import { parseApiModelCatalog } from "../dist/desktop/main/model-catalog.js";
 import {
   requestModel,
   subscriptionRoutePause,
 } from "../dist/desktop/main/subscription.js";
 import {
   apiModelInfo,
+  apiModelOptions,
   apiModelTarget,
+  defaultApiModel,
   routeEffortLevels,
   subscriptionTarget,
 } from "../dist/desktop/shared/model-api.js";
@@ -32,14 +35,43 @@ import { ONBOARDING_COMPLETE } from "../dist/desktop/shared/types.js";
 import { posting, sampleProfile } from "./samples.mjs";
 
 const clock = () => Date.parse("2026-12-07T10:00:00Z");
-function workspace(t) {
+function workspace(t, withCatalog = true) {
   const store = new Store(":memory:");
   t.after(() => store.db.close());
+  if (withCatalog) {
+    const catalog = (provider, ids) => ({
+      updatedAt: Date.now(),
+      models: ids.map((id) => ({
+        provider, id, label: id, input: 100, output: 500, supportsImages: true, efforts: [],
+      })),
+    });
+    store.set("model-api-catalog-v2", {
+      openai: catalog("openai", ["gpt-6-luna", "gpt-6.2-sol"]),
+      anthropic: catalog("anthropic", ["claude-haiku-5-5", "claude-sonnet-5-5"]),
+    });
+  }
   return store;
 }
 
+test("an unavailable catalog offers no built-in models and makes no inference requests", async (t) => {
+  const store = workspace(t, false);
+  const requests = [];
+  const api = new ModelApi(store, () => "fixture", async (url) => {
+    requests.push(new URL(url).hostname);
+    return new Response(null, { status: 503 });
+  });
+  await assert.rejects(api.checkKey("openai", "fixture"), /catalog.*unavailable/);
+  assert.deepEqual(apiModelOptions(api.catalog(), "openai"), []);
+  assert.equal(apiModelInfo("gpt-6-luna", api.catalog()), undefined);
+  await assert.rejects(
+    api.run("gpt-6-luna", "Sort this posting.", {}),
+    ModelApiUnavailable,
+  );
+  assert.deepEqual(requests, ["models.dev"]);
+});
+
 test("the public catalog supplies models, prices, and advertised effort levels without credentials", async (t) => {
-  const store = workspace(t);
+  const store = workspace(t, false);
   const model = "discovered-vision";
   const target = apiModelTarget("openai", model);
   const entry = {
@@ -151,7 +183,69 @@ test("the public catalog supplies models, prices, and advertised effort levels w
   time += 25 * 60 * 60_000;
   offline = true;
   await restarted.refreshCatalog(["openai"]);
-  assert.deepEqual(restarted.catalog().openai.models, models);
+  assert.deepEqual(apiModelOptions(restarted.catalog(), "openai"), []);
+});
+
+test("API defaults use the latest eligible release in each task family", () => {
+  const entry = {
+    type: "chat",
+    capabilities: { structured_output: true },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    cost: { text: { input: { price: 1 }, output: { price: 1 } } },
+  };
+  const feed = (provider, rows) => ({
+    updatedAt: clock(),
+    models: parseApiModelCatalog(provider, {
+      id: provider,
+      models: Object.fromEntries(rows.map(([id, family, release_date, extra]) => [
+        id, {
+          ...entry, id, family, release_date,
+          api: provider === "openai" ? { responses: {} } : { messages: {} },
+          ...extra,
+        },
+      ])),
+    }),
+  });
+  const catalog = {
+    openai: feed("openai", [
+      ["gpt-6-luna", "gpt-luna", "2026-09-22"],
+      ["gpt-6.3-luna", "gpt-luna", "2026-12-01", { experimental: { modes: { fast: {} } } }],
+      ["gpt-6.4-luna", "gpt-luna", "2026-12-02", { experimental: true }],
+      ["gpt-luna-latest", "gpt-luna", "2026-12-03", { canonical_id: "openai/gpt-6.3-luna" }],
+      ["gpt-6.2-sol", "gpt-sol", "2026-11-17"],
+      ["gpt-6.3-sol", "gpt-sol", "2026-12-01", {
+        modalities: { input: ["text"], output: ["text"] },
+      }],
+      ["gpt-6.4-sol-healthcare", "gpt-sol", "2026-12-02"],
+      ["daybreak", "gpt-sol", "2026-12-03", { description: "An alias for advanced cybersecurity models." }],
+      ["gpt-6.1-terra", "gpt-terra", "2026-10-26"],
+    ]),
+    anthropic: feed("anthropic", [
+      ["claude-haiku-5-5", "claude-haiku", "2026-10-07"],
+      ["claude-haiku-5-6", "claude-haiku", "2026-12-01"],
+      ["claude-sonnet-5-5", "claude-sonnet", "2026-09-28"],
+      ["claude-sonnet-5-6", "claude-sonnet", "2026-12-01"],
+      ["claude-cyber", "claude-sonnet", "2026-12-02"],
+    ]),
+  };
+  for (const [provider, defaults] of Object.entries({
+    openai: ["gpt-6.2-sol", "gpt-6.3-luna", "gpt-6.1-terra", "gpt-6.1-terra", "gpt-6.3-luna"],
+    anthropic: ["claude-sonnet-5-6", "claude-haiku-5-6", "claude-sonnet-5-6", "claude-sonnet-5-6", "claude-haiku-5-6"],
+  }))
+    assert.deepEqual(
+      ["cv", "sorting", "tailoring", "applying", "inbox"].map(
+        (task) => defaultApiModel(catalog, provider, task),
+      ),
+      defaults.map((id) => apiModelTarget(provider, id)),
+    );
+  assert.equal(defaultApiModel({ openai: feed("openai", [
+    ["gpt-6.2-sol", "gpt-sol", "2026-11-17"],
+  ]) }, "openai", "sorting"), undefined);
+  assert.ok(
+    Object.values(catalog).every(({ models }) =>
+      models.every(({ id }) => !/healthcare|cyber|daybreak/.test(id)),
+    ),
+  );
 });
 
 test("tasks use their selected subscription and can fall back to the other without an API", async (t) => {
@@ -476,13 +570,14 @@ test("key verification uses model metadata without an inference call", async () 
       assert.equal(init.headers.Authorization, "Bearer fixture");
       assert.equal(init.body, undefined);
       return Response.json({ id: model });
-    });
+    }, apiModelTarget(provider, model));
   }
   await assert.rejects(
     checkModelApiKey(
       "openai",
       "fixture",
       async () => new Response(null, { status: 401 }),
+      apiModelTarget("openai", "gpt-6-luna"),
     ),
     { message: "OpenAI API rejected the key. Check its permissions." },
   );

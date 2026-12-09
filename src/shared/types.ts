@@ -22,7 +22,19 @@ export const SETUP_STEP = {
   inbox: 7,
 } as const;
 export const ONBOARDING_COMPLETE = SETUP_STEP.inbox + 1;
-export const MAX_CONCURRENT_JOBS = 8;
+/* Jobs each lane works on at once: the default sits in the middle of the
+   allowed range, 1 to twice the default. */
+export const DEFAULT_CONCURRENCY = {
+  concurrency: 20,
+  tailoringConcurrency: 10,
+  applyingConcurrency: 5,
+} as const;
+export const MAX_CONCURRENCY = {
+  concurrency: 40,
+  tailoringConcurrency: 20,
+  applyingConcurrency: 10,
+} as const;
+export type ConcurrencyField = keyof typeof MAX_CONCURRENCY;
 export const modelKeys = [
   "models",
   "tailoringModels",

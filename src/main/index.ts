@@ -36,7 +36,7 @@ import type {
 } from "../shared/types.js";
 import {
   BROWSEROS_DOWNLOAD_URL,
-  MAX_CONCURRENT_JOBS,
+  MAX_CONCURRENCY,
   modelKeys,
   ONBOARDING_COMPLETE,
   SETUP_STEP,
@@ -491,7 +491,7 @@ function settingsPatch(patch: Partial<Settings>) {
     )
       throw new Error("Check the Jev settings before saving.");
     if ((patch.jev.sorting || patch.jev.inbox) && !decrypt("typesafe"))
-      throw new Error("Save a TypeSafe API key before enabling Jev.");
+      throw new Error("Save a Jev API key before turning Jev on.");
   }
   for (const provider of ["codex", "claude"] as const) {
     for (const key of modelKeys) {
@@ -509,13 +509,11 @@ function settingsPatch(patch: Partial<Settings>) {
     !Number.isInteger(updated.step) ||
     updated.step < 0 ||
     updated.step > ONBOARDING_COMPLETE ||
-    [
-      updated.concurrency,
-      updated.tailoringConcurrency,
-      updated.applyingConcurrency,
-    ].some(
-      (limit) =>
-        !Number.isInteger(limit) || limit < 1 || limit > MAX_CONCURRENT_JOBS,
+    (Object.keys(MAX_CONCURRENCY) as (keyof typeof MAX_CONCURRENCY)[]).some(
+      (field) =>
+        !Number.isInteger(updated[field]) ||
+        updated[field] < 1 ||
+        updated[field] > MAX_CONCURRENCY[field],
     ) ||
     !Number.isInteger(updated.contextChars) ||
     updated.contextChars < 1000 ||
@@ -668,7 +666,7 @@ function saveAiSetup(patch: Partial<Settings>) {
   const useJev = jevTasks.sorting || jevTasks.inbox;
   const jevKey = useJev ? readSetupSecret("typesafe").trim() : "";
   if (useJev && !jevKey)
-    throw new Error("Enter a TypeSafe API key or turn off Jev.");
+    throw new Error("Enter a Jev API key or turn Jev off.");
 
   const routes = Object.fromEntries(
     choices.map(({ task, label, route }) => {
@@ -730,7 +728,7 @@ function saveAiSetup(patch: Partial<Settings>) {
         );
       else store.run("DELETE FROM connections WHERE id=?", provider);
     }
-    if (jevKey) connect("typesafe", "Jev by TypeSafe", jevKey);
+    if (jevKey) connect("typesafe", "Jev", jevKey);
     settingsPatch({
       ...patch,
       modelApi: { routes },

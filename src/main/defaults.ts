@@ -2,6 +2,7 @@ import {
   SETUP_STEP,
   type Settings,
   type SourceConfig,
+  DEFAULT_CONCURRENCY,
 } from "../shared/types.js";
 
 export const places = [
@@ -78,9 +79,7 @@ export const defaultSettings: Settings = {
   cvModels: cvReviewModels,
   jev: { sorting: false, inbox: false },
   contextChars: 160_000,
-  concurrency: 2,
-  tailoringConcurrency: 1,
-  applyingConcurrency: 1,
+  ...DEFAULT_CONCURRENCY,
   sources: [
     {
       id: "arbeitnow",

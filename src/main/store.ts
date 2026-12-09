@@ -653,10 +653,9 @@ export class Store {
     return {
       ...saved,
       cvModels: saved.cvModels ?? defaultSettings.cvModels,
-      tailoringConcurrency:
-        saved.tailoringConcurrency ?? defaultSettings.tailoringConcurrency,
-      applyingConcurrency:
-        saved.applyingConcurrency ?? defaultSettings.applyingConcurrency,
+      // Settings saved before these lanes existed ran one job at a time.
+      tailoringConcurrency: saved.tailoringConcurrency ?? 1,
+      applyingConcurrency: saved.applyingConcurrency ?? 1,
     };
   }
   setupDrafts() {

@@ -680,7 +680,7 @@ button.sp-upload-filename:hover {
 }
 .sp-letter-question {
   @apply grid;
-  gap: 10px;
+  gap: 0;
   @apply min-h-0 overflow-hidden;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -691,13 +691,8 @@ button.sp-upload-filename:hover {
     animation: sp-slide-under 900ms var(--out);
   }
 }
-/* The space above the switch row sits inside the clipped box, so it opens
-   with the slide instead of appearing at once. */
-.sp-letter-question > .sp-row {
-  margin-top: 16px;
-}
 .sp-applying-note {
-  margin: 16px 0 0;
+  margin: var(--sp-attached-gap) 0 0;
   @apply text-muted;
   font-size: 0.8rem;
 }
@@ -722,7 +717,7 @@ button.sp-upload-filename:hover {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .sp-engine-note {
-  margin-top: 16px;
+  margin-top: var(--sp-attached-gap);
 }
 @media (max-width: 720px) {
   .sp-engine .sp-choice-tiles.is-large {
@@ -731,10 +726,20 @@ button.sp-upload-filename:hover {
 }
 
 /* AI step, Jev screen: the key field opens under the switch */
+/* The key reads as one more question: same space above, same title */
 .sp-engine-jev-key {
   @apply grid;
-  gap: 6px;
-  padding-top: 12px;
+  gap: 10px;
+  padding-top: var(--sp-question-gap);
+}
+.sp-engine-jev-key .sp-field {
+  gap: 10px;
+}
+.sp-engine-jev-key .sp-field-label {
+  @apply text-ink;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .sp-engine-jev-key > small {
   @apply text-muted;
