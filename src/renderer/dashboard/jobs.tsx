@@ -404,7 +404,7 @@ export function Jobs() {
                   if (view === "matches") setView("filtered");
                   setFitFilter(toggle(fitFilter, kind));
                 }}
-                dot={<i className="db-fdot is-filtered" />}
+                dot={<i className={cx("db-fdot", `is-${kind}`)} />}
                 label={label}
                 count={counts.blocking.get(kind) ?? 0}
               />

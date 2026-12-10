@@ -1503,6 +1503,12 @@
 .db-fdot.is-filtered {
   @apply bg-rust;
 }
+.db-fdot.is-seniority {
+  background: var(--p5);
+}
+.db-fdot.is-german {
+  background: var(--p4);
+}
 .db-fdot.is-werk {
   background: #c28a2c;
 }
