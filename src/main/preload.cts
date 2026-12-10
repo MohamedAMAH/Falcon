@@ -15,7 +15,6 @@ const bridge: DesktopApi = {
   jobText: (id) => ipcRenderer.invoke("falcon:job-text", id),
   run: (command) => ipcRenderer.invoke("falcon:run", command),
   setupSecret: (kind) => ipcRenderer.invoke("falcon:setup-secret", kind),
-  verifySetupApiKeys: () => ipcRenderer.invoke("falcon:verify-setup-api-keys"),
   refreshApiModelCatalog: () => ipcRenderer.invoke("falcon:api-model-catalog"),
   connectionSecret: (id) => ipcRenderer.invoke("falcon:connection-secret", id),
   windowControl: (action) => ipcRenderer.invoke("falcon:window", action),

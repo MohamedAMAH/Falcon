@@ -10,6 +10,7 @@ import { animate } from "framer-motion/dom/mini";
 import { reduceMotion } from "../navigation-motion";
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   ChevronUp,
   Eye,
@@ -17,7 +18,9 @@ import {
   Info,
   MapPin,
   Minus,
+  PlugZap,
   Plus,
+  RefreshCw,
   X,
 } from "lucide-react";
 import {
@@ -246,6 +249,7 @@ export function CredentialInput({
   value,
   onChange,
   preventEnter = false,
+  readOnly = false,
 }: {
   label: string;
   placeholder?: string;
@@ -253,6 +257,7 @@ export function CredentialInput({
   value: string;
   onChange: (value: string) => void;
   preventEnter?: boolean;
+  readOnly?: boolean;
 }) {
   const id = useId();
   const [visible, setVisible] = useState(false);
@@ -264,6 +269,7 @@ export function CredentialInput({
         className="sp-input"
         type={visible ? "text" : "password"}
         value={value}
+        readOnly={readOnly}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={showLabel ? undefined : label}
@@ -297,6 +303,69 @@ export function CredentialInput({
     </div>
   ) : (
     field
+  );
+}
+
+/* A key field with a Test button: the label above, the field and the
+   button side by side, and a short note when the key works. */
+export function KeyWithTest({
+  label,
+  placeholder,
+  value,
+  onChange,
+  onTest,
+  verified = false,
+}: {
+  label: string;
+  placeholder?: string;
+  value: string;
+  onChange: (value: string) => void;
+  onTest: (key: string) => Promise<boolean>;
+  verified?: boolean;
+}) {
+  const id = useId();
+  const [testing, setTesting] = useState(false);
+  return (
+    <div className="sp-field sp-key-field" role="group" aria-labelledby={id}>
+      <span id={id} className="sp-field-label">
+        {label}
+      </span>
+      <div className="sp-token-line">
+        <CredentialInput
+          label={label}
+          placeholder={placeholder}
+          value={value}
+          onChange={onChange}
+          preventEnter
+          readOnly={testing}
+        />
+        <button
+          type="button"
+          className="sp-primary sp-token-test"
+          disabled={!value.trim() || testing || verified}
+          onClick={async () => {
+            setTesting(true);
+            try {
+              await onTest(value);
+            } finally {
+              setTesting(false);
+            }
+          }}
+        >
+          {testing ? (
+            <RefreshCw size={14} className="sp-spin" aria-hidden="true" />
+          ) : (
+            <PlugZap size={15} aria-hidden="true" />
+          )}
+          {testing ? "Testing…" : "Test"}
+        </button>
+      </div>
+      {verified && (
+        <small className="sp-key-works" role="status">
+          <Check size={13} aria-hidden="true" /> The key works.
+        </small>
+      )}
+    </div>
   );
 }
 
@@ -398,28 +467,6 @@ function coverageHint(place: Place, higherChoices: readonly Place[]) {
   }
 }
 
-/* The places most people pick, offered as one click answers */
-const quickPlaces: [PlaceOption["kind"], string][] = [
-  ["municipality", "Berlin"],
-  ["municipality", "Hamburg"],
-  ["municipality", "München"],
-  ["municipality", "Köln"],
-  ["municipality", "Frankfurt am Main"],
-  ["municipality", "Düsseldorf"],
-  ["municipality", "Stuttgart"],
-  ["municipality", "Dortmund"],
-  ["region", "Ruhrgebiet"],
-];
-const allPlaces = placeGroups.flatMap(({ options }) => options);
-const quickPicks = [
-  nationwidePlace,
-  ...quickPlaces.flatMap(([kind, name]) => {
-    const found = allPlaces.find(
-      (option) => option.kind === kind && option.name === name,
-    );
-    return found ? [found] : [];
-  }),
-];
 const toPlace = (option: PlaceOption): Place => ({
   name: option.name,
   kind: option.kind,
@@ -427,8 +474,8 @@ const toPlace = (option: PlaceOption): Place => ({
   modes: workModes.map(([mode]) => mode),
 });
 
-/* Places in order of preference: quick picks, a search for any other place,
-   then the chosen places as a numbered list whose order is the ranking. */
+/* Places in order of preference: a search adds a place, and the chosen
+   places form a numbered list whose order is the ranking. */
 export function PlaceRanking({
   places,
   onChange,
@@ -443,9 +490,6 @@ export function PlaceRanking({
   const swaps = useRef(new WeakMap<HTMLElement, { stop(): void }>());
   const added = new Set(places.map(placeKey));
   const hasRankedArea = places.some((place) => areaCityNames(place).length > 0);
-  const pickedQuick = quickPicks
-    .map(placeKey)
-    .filter((key) => added.has(key));
   const add = (option: PlaceOption) => {
     if (!added.has(placeKey(option))) onChange([...places, toPlace(option)]);
   };
@@ -491,188 +535,141 @@ export function PlaceRanking({
   return (
     <Question
       title="Where do you want to work?"
-      hint="Pick every place you would work in. Falcon ranks jobs by the order below."
+      hint="Add every place you would work in. Falcon ranks jobs by this order, so put your favourite first."
     >
-      <MultiChoices
-        label="Popular places"
-        options={quickPicks.map((option) => ({
-          value: placeKey(option),
-          label: option === nationwidePlace ? "All of Germany" : option.label,
-        }))}
-        values={pickedQuick}
-        onChange={(keys) => {
-          const removed = pickedQuick.filter((key) => !keys.includes(key));
-          const next = places.filter(
-            (place) => !removed.includes(placeKey(place)),
-          );
-          for (const key of keys)
-            if (!added.has(key)) {
-              const option = quickPicks.find((item) => placeKey(item) === key);
-              if (option) next.push(toPlace(option));
-            }
-          onChange(next);
-        }}
-      />
       {hasAvailablePlaces && (
-        <div className="sp-q-part">
-          <small>Another place</small>
-          <div className="sp-add-row">
-            <PlacePicker
-              nationwide={nationwidePlace}
-              groups={placeGroups}
-              added={added}
-              onChange={add}
-            />
-          </div>
+        <div className="sp-add-row">
+          <PlacePicker
+            nationwide={nationwidePlace}
+            groups={placeGroups}
+            added={added}
+            onChange={add}
+          />
         </div>
       )}
-      <div className="sp-q-part">
-        <small>
-          Your order. Put smaller places above any area that covers them.
-        </small>
-      <ol ref={ranking} className="sp-list sp-ranking">
-        {places.map((place, index) => {
-          const key = placeKey(place);
-          const hint =
-            key === nationwideKey && index > 0
-              ? "Nationwide fallback"
-              : placeOption(key)?.hint;
-          const coverage = coverageHint(place, places.slice(0, index));
-          const areaCities = areaCityNames(place);
-          const cities = areaCities.length ? areaCities : stateCityNames(place);
-          const count = areaCities.length
-            ? `${cities.length} cities and towns`
-            : `${cities.length} cities`;
-          const expanded = expandedPlace === key;
-          const cityListId = `${listId}-${index}`;
-          return (
-            <li
-              key={key}
-              className={cx(
-                "sp-place sp-ranked",
-                index === 0 && "is-first",
-                expanded && "has-open-cities",
-              )}
-            >
-              <span className="sp-rank" aria-hidden>
-                {index + 1}
-              </span>
-              <span className="sp-place-name">
-                <strong>
-                  {hint && place.kind === "municipality"
-                    ? place.name
-                    : placeLabel(place)}
-                </strong>
-                <small className="sp-ranked-detail">
-                  {ordinal(index + 1)} choice
-                  {cities.length > 1 ? (
-                    <>
-                      <span aria-hidden="true">·</span>
+      {places.length > 0 && (
+        <ol ref={ranking} className="sp-places">
+          {places.map((place, index) => {
+            const key = placeKey(place);
+            const hint =
+              key === nationwideKey && index > 0
+                ? "Nationwide fallback"
+                : placeOption(key)?.hint;
+            const coverage = coverageHint(place, places.slice(0, index));
+            const areaCities = areaCityNames(place);
+            const cities = areaCities.length
+              ? areaCities
+              : stateCityNames(place);
+            const count = areaCities.length
+              ? `${cities.length} cities and towns`
+              : `${cities.length} cities`;
+            const expanded = expandedPlace === key;
+            const cityListId = `${listId}-${index}`;
+            const name =
+              hint && place.kind === "municipality"
+                ? place.name
+                : placeLabel(place);
+            return (
+              <li key={key} className="sp-place-card">
+                <span className="sp-place-rank" aria-hidden>
+                  {index + 1}
+                </span>
+                <div className="sp-place-body">
+                  <div className="sp-place-top">
+                    <span className="sp-place-title">
+                      <strong>{name}</strong>
+                      <small>
+                        {ordinal(index + 1)} choice
+                        {cities.length > 1 ? (
+                          <>
+                            {" · "}
+                            <button
+                              type="button"
+                              className="sp-ranked-city-toggle"
+                              aria-label={`${count} in ${placeLabel(place)}`}
+                              aria-expanded={expanded}
+                              aria-controls={expanded ? cityListId : undefined}
+                              onClick={() =>
+                                setExpandedPlace(expanded ? undefined : key)
+                              }
+                            >
+                              {count}
+                              <ChevronDown size={13} aria-hidden="true" />
+                            </button>
+                          </>
+                        ) : (
+                          hint && ` · ${hint}`
+                        )}
+                      </small>
+                    </span>
+                    <span className="sp-place-tools">
                       <button
                         type="button"
-                        className="sp-ranked-city-toggle"
-                        aria-label={`${count} in ${placeLabel(place)}`}
-                        aria-expanded={expanded}
-                        aria-controls={expanded ? cityListId : undefined}
-                        onClick={() =>
-                          setExpandedPlace(expanded ? undefined : key)
-                        }
+                        className="sp-icon"
+                        aria-label={`Move ${placeLabel(place)} up`}
+                        disabled={index === 0}
+                        onClick={() => move(index, -1)}
                       >
-                        {count}
-                        <ChevronDown size={13} aria-hidden="true" />
+                        <ChevronUp size={15} />
                       </button>
-                    </>
-                  ) : (
-                    !cities.length && hint && ` · ${hint}`
+                      <button
+                        type="button"
+                        className="sp-icon"
+                        aria-label={`Move ${placeLabel(place)} down`}
+                        disabled={index === places.length - 1}
+                        onClick={() => move(index, 1)}
+                      >
+                        <ChevronDown size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="sp-icon"
+                        aria-label={`Remove ${placeLabel(place)}`}
+                        onClick={() => {
+                          if (expanded) setExpandedPlace(undefined);
+                          onChange(places.filter((_, i) => i !== index));
+                        }}
+                      >
+                        <X size={15} />
+                      </button>
+                    </span>
+                  </div>
+                  {expanded && (
+                    <p id={cityListId} className="sp-ranked-cities">
+                      {cities.join(", ")}
+                    </p>
                   )}
-                </small>
-                {coverage && (
-                  <span className="sp-place-coverage">
-                    <Info size={13} aria-hidden="true" />
-                    {coverage}
-                  </span>
-                )}
-              </span>
-              <span className="sp-place-actions">
-                <span
-                  className="sp-toggles sp-toggles-small"
-                  role="group"
-                  aria-label={`How you can work in ${placeLabel(place)}`}
-                >
-                  {workModes.map(([mode, label]) => {
-                    const on = place.modes.includes(mode);
-                    return (
-                      <button
-                        type="button"
-                        key={mode}
-                        aria-pressed={on}
-                        disabled={on && place.modes.length === 1}
-                        onClick={() =>
-                          update(index, {
-                            modes: on
-                              ? place.modes.filter((item) => item !== mode)
-                              : [...place.modes, mode],
-                          })
-                        }
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </span>
-                <span className="sp-icon-toggles">
-                  <button
-                    type="button"
-                    className="sp-icon"
-                    aria-label={`Move ${placeLabel(place)} up`}
-                    disabled={index === 0}
-                    onClick={() => move(index, -1)}
-                  >
-                    <ChevronUp size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="sp-icon"
-                    aria-label={`Move ${placeLabel(place)} down`}
-                    disabled={index === places.length - 1}
-                    onClick={() => move(index, 1)}
-                  >
-                    <ChevronDown size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="sp-icon"
-                    aria-label={`Remove ${placeLabel(place)}`}
-                    onClick={() => {
-                      if (expanded) setExpandedPlace(undefined);
-                      onChange(places.filter((_, i) => i !== index));
+                  {coverage && (
+                    <span className="sp-place-coverage">
+                      <Info size={13} aria-hidden="true" />
+                      {coverage}
+                    </span>
+                  )}
+                  <MultiChoices
+                    label={`How you can work in ${placeLabel(place)}`}
+                    layout="small"
+                    options={workModes.map(([mode, label]) => ({
+                      value: mode,
+                      label,
+                    }))}
+                    values={place.modes}
+                    onChange={(modes) => {
+                      // At least one way of working stays on.
+                      if (modes.length) update(index, { modes });
                     }}
-                  >
-                    <X size={15} />
-                  </button>
-                </span>
-              </span>
-              {expanded && (
-                <p id={cityListId} className="sp-ranked-cities">
-                  {cities.join(", ")}
-                </p>
-              )}
-            </li>
-          );
-        })}
-        <li className="sp-place sp-ranked">
-          <span className="sp-rank" aria-hidden>
-            <MapPin size={14} />
-          </span>
-          <span className="sp-place-name">
-            <strong>Other</strong>
-            <small>
-              {places.length ? "Everywhere else in Germany" : "All of Germany"}
-            </small>
-          </span>
-        </li>
-      </ol>
-      </div>
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <p className="sp-place-rest">
+        <MapPin size={14} aria-hidden="true" />
+        {places.length
+          ? "Everywhere else in Germany comes after these."
+          : "No places yet: Falcon looks everywhere in Germany."}
+      </p>
       {hasRankedArea && (
         <p className="sp-area-credit">
           Area boundaries © BKG (2026), dl-de/by-2-0 (data adapted). Cities from
@@ -682,6 +679,7 @@ export function PlaceRanking({
     </Question>
   );
 }
+
 
 export function OpportunityChoices({
   selected,
@@ -795,7 +793,7 @@ export function Choices<T extends string | number>({
   options: readonly ChoiceOption<T>[];
   value: T | undefined;
   onChange: (value: T) => void;
-  layout?: "row" | "grid" | "compact";
+  layout?: "row" | "grid" | "compact" | "small";
 }) {
   const selected = options.findIndex((option) => option.value === value);
   return (
@@ -845,7 +843,7 @@ export function MultiChoices<T extends string>({
   options: readonly ChoiceOption<T>[];
   values: readonly T[];
   onChange: (values: T[]) => void;
-  layout?: "row" | "grid";
+  layout?: "row" | "grid" | "small";
 }) {
   return (
     <div

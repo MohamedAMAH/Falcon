@@ -244,6 +244,8 @@ kbd {
 .sp-primary,
 .sp-back,
 .sp-quiet,
+.sp-foot-next > .sp-ghost,
+.sp-dialog-actions > .sp-ghost,
 .sp-add {
   @apply inline-flex items-center;
   gap: 7px;
@@ -1874,6 +1876,33 @@ code {
   justify-self: end;
   gap: 8px;
 }
+.sp-confirm-dialog {
+  width: min(420px, calc(100% - 32px));
+  margin: auto;
+  padding: 24px;
+  @apply bg-card text-ink;
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 18px 48px #1d231836;
+}
+.sp-confirm-dialog::backdrop {
+  background: #1d23184d;
+}
+.sp-confirm-dialog h2 {
+  font-size: 1.18rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sp-confirm-dialog p {
+  margin-top: 6px;
+  @apply text-muted;
+  line-height: 1.5;
+}
+.sp-dialog-actions {
+  @apply flex justify-end;
+  gap: 8px;
+  margin-top: 20px;
+}
 /* Steps start at the top instead of the middle of the window */
 .sp-content:has(.sp-step) {
   margin: 0 auto;
@@ -2299,4 +2328,142 @@ code {
 /* Parts inside one question (another place, your order) sit a little apart */
 .sp-q > .sp-q-part {
   margin-top: 6px;
+}
+
+/* Where do you want to work: one card per chosen place, in ranking order */
+.sp-q > .sp-add-row > * {
+  @apply flex-1;
+}
+.sp-places {
+  @apply grid list-none m-0 p-0;
+  gap: 8px;
+}
+.sp-place-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  padding: 14px 12px 14px 16px;
+  border-radius: 12px;
+  @apply bg-card;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.sp-place-rank {
+  @apply grid bg-lime text-forest;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: 1px;
+  border-radius: 50%;
+  font-size: 0.86rem;
+  font-weight: 650;
+}
+.sp-place-body {
+  @apply grid min-w-0;
+  gap: 10px;
+}
+.sp-place-top {
+  @apply flex items-start justify-between;
+  gap: 12px;
+}
+.sp-place-title {
+  @apply grid min-w-0;
+  gap: 2px;
+}
+.sp-place-title strong {
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.sp-place-title small {
+  @apply text-muted;
+  font-size: 0.84rem;
+  line-height: 1.4;
+}
+.sp-place-tools {
+  @apply flex flex-none;
+  gap: 2px;
+  margin: -4px -2px 0 0;
+}
+.sp-place-rest {
+  @apply flex items-center m-0 text-muted;
+  gap: 8px;
+  font-size: 0.86rem;
+}
+/* Small answers, such as how you can work in one place */
+.sp-chips.is-small {
+  gap: 6px;
+}
+.sp-chips.is-small .sp-chip {
+  gap: 8px;
+  min-height: 32px;
+  padding: 5px 12px 5px 10px;
+  border-radius: 10px;
+  font-size: 0.86rem;
+}
+.sp-chips.is-small .sp-chip-mark {
+  width: 14px;
+  height: 14px;
+}
+
+.sp-input.sp-input-interval {
+  width: 64px;
+  text-align: center;
+}
+
+/* Paid source extras: the space above each sits inside its collapse, so a
+   closed one leaves no gap and an opening one slides its space in too. */
+.sp-paid-extras {
+  @apply grid;
+  margin-top: -10px;
+}
+.sp-paid-extras .sp-paid-part {
+  padding-top: 14px;
+}
+
+/* Apify token: a plain field with its Test button beside it */
+.sp-token-line {
+  @apply flex items-center;
+  gap: 8px;
+}
+.sp-token-line > .sp-credential-input {
+  @apply flex-1 min-w-0;
+}
+.sp-primary.sp-token-test {
+  @apply inline-flex items-center flex-none;
+  gap: 6px;
+  min-height: 38px;
+  padding: 0 16px;
+}
+
+/* "Other" interval: its space sits inside the collapse, so it slides too */
+.sp-interval-other {
+  margin-top: -10px;
+}
+.sp-interval-other .sp-amount {
+  padding-top: 10px;
+}
+/* The "Other" interval row is short: slide it as far as its own height and
+   fade it in sooner, so it feels as quick as the taller sliding parts. */
+.sp-collapse.sp-interval-other {
+  transition-duration: 600ms;
+}
+.sp-interval-other .sp-collapse-body > * {
+  translate: 0 -100%;
+}
+.sp-interval-other.is-open .sp-collapse-body > * {
+  transition:
+    opacity 400ms 80ms var(--out),
+    translate 600ms var(--out);
+}
+
+/* A key that passed its test */
+.sp-key-works {
+  @apply inline-flex items-center text-forest;
+  gap: 5px;
+  font-size: 0.82rem;
+  font-weight: 560;
+}
+.sp-key-field {
+  gap: 10px;
 }

@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { SetupDrafts, SetupSecretKind } from "../shared/types";
+import type {
+  SetupDrafts,
+  SetupSecretKind,
+  TestedSetupKey,
+} from "../shared/types";
 import type { Run } from "./ui";
 
 export function useSetupDraft<Key extends keyof SetupDrafts>(
@@ -21,16 +25,18 @@ export function useSetupDraft<Key extends keyof SetupDrafts>(
   return [value, update] as const;
 }
 
-export function useSetupSecret(kind: SetupSecretKind, run: Run) {
-  const [value, setValue] = useState("");
-  const edited = useRef(false);
+function useCredentialDraft(kind: SetupSecretKind) {
+  const [saved, setSaved] = useState("");
+  const [edit, setEdit] = useState<string>();
 
   useEffect(() => {
     let mounted = true;
     void window.falcon
       .setupSecret(kind)
-      .then((saved) => {
-        if (mounted && !edited.current) setValue(saved);
+      .then(({ value, verified }) => {
+        if (!mounted) return;
+        if (verified) setSaved(value);
+        else setEdit((current) => current ?? value);
       })
       .catch(() => {});
     return () => {
@@ -38,11 +44,45 @@ export function useSetupSecret(kind: SetupSecretKind, run: Run) {
     };
   }, [kind]);
 
+  return { value: edit ?? saved, saved, setSaved, setEdit };
+}
+
+export function useSetupSecret(kind: "gmail" | "apify", run: Run) {
+  const { value, setEdit } = useCredentialDraft(kind);
   function update(next: string) {
-    edited.current = true;
-    setValue(next);
-    void run({ type: "setup-secret", kind, value: next });
+    setEdit(next);
+    if (kind === "gmail" || !next.trim())
+      void run({ type: "setup-secret", kind, value: next.trim() ? next : "" });
   }
 
   return [value, update] as const;
+}
+
+export function useTestedSetupKey(kind: TestedSetupKey, run: Run) {
+  const { value, saved, setSaved, setEdit } = useCredentialDraft(kind);
+
+  function update(next: string) {
+    setEdit(next);
+    if (!next.trim()) {
+      setSaved("");
+      void run({ type: "setup-secret", kind, value: "" });
+    }
+  }
+
+  async function test(secret: string) {
+    const key = secret.trim();
+    const accepted = await run({ type: "test-key", kind, secret: key });
+    if (accepted) {
+      setSaved(key);
+      setEdit(undefined);
+    }
+    return accepted;
+  }
+
+  return {
+    value,
+    update,
+    test,
+    verified: Boolean(saved) && value.trim() === saved,
+  };
 }

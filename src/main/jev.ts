@@ -1,3 +1,5 @@
+import { checkCredential } from "./credential-check.js";
+
 type Question =
   | { type: "noul"; instructions: string }
   | {
@@ -73,4 +75,14 @@ export function jevClient(
       throw new Error("Jev returned an invalid response.");
     return result.answers;
   };
+}
+
+export function checkJevKey(key: string, transport: typeof fetch = fetch) {
+  return checkCredential(
+    "https://api.typesafe.ai/v1/models",
+    "Jev",
+    "key",
+    { Authorization: `Bearer ${key}` },
+    transport,
+  );
 }

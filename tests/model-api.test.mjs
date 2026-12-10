@@ -5,6 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { Store } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
+import { checkApifyToken } from "../dist/desktop/main/apify-usage.js";
+import { checkJevKey } from "../dist/desktop/main/jev.js";
 import {
   checkModelApiKey,
   ModelApi,
@@ -57,17 +59,23 @@ test("an unavailable catalog offers no built-in models and makes no inference re
   const store = workspace(t, false);
   const requests = [];
   const api = new ModelApi(store, () => "fixture", async (url) => {
-    requests.push(new URL(url).hostname);
+    const request = new URL(url);
+    requests.push(request.hostname);
+    if (request.hostname === "api.openai.com") {
+      assert.equal(request.pathname, "/v1/models");
+      return Response.json({ data: [] });
+    }
     return new Response(null, { status: 503 });
   });
-  await assert.rejects(api.checkKey("openai", "fixture"), /catalog.*unavailable/);
+  await api.checkKey("openai", "fixture");
+  assert.deepEqual(requests, ["api.openai.com"]);
   assert.deepEqual(apiModelOptions(api.catalog(), "openai"), []);
   assert.equal(apiModelInfo("gpt-6-luna", api.catalog()), undefined);
   await assert.rejects(
     api.run("gpt-6-luna", "Sort this posting.", {}),
     ModelApiUnavailable,
   );
-  assert.deepEqual(requests, ["models.dev"]);
+  assert.deepEqual(requests, ["api.openai.com", "models.dev"]);
 });
 
 test("the public catalog supplies models, prices, and advertised effort levels without credentials", async (t) => {
@@ -127,8 +135,8 @@ test("the public catalog supplies models, prices, and advertised effort levels w
     }
     assert.equal(url.hostname, "api.openai.com");
     assert.equal(init.headers.Authorization, "Bearer fixture-key");
-    if (url.pathname === `/v1/models/${model}`)
-      return Response.json({ id: model });
+    if (url.pathname === "/v1/models")
+      return Response.json({ data: [{ id: model }] });
     assert.equal(url.pathname, "/v1/responses");
     const request = JSON.parse(init.body);
     assert.equal(request.model, model);
@@ -165,14 +173,14 @@ test("the public catalog supplies models, prices, and advertised effort levels w
     () => time,
   );
   assert.equal(restarted.catalog().openai.models[0].id, model);
-  await restarted.checkKey("openai", "fixture-key", target);
+  await restarted.checkKey("openai", "fixture-key");
   assert.equal(
     (await restarted.run(target, "Read this page.", {}, "cv", [], "deep")).model,
     model,
   );
   assert.deepEqual(requests, [
     "/experimental/v2.0/providers/openai.json",
-    `/v1/models/${model}`,
+    "/v1/models",
     "/v1/responses",
   ]);
   await restarted.refreshCatalog(["anthropic"]);
@@ -559,27 +567,47 @@ test("API sorting and inbox matching use independent routes and record token usa
   assert.equal(api.usage("anthropic").input, 1300);
 });
 
-test("key verification uses model metadata without an inference call", async () => {
-  for (const [provider, model] of [
-    ["openai", "gpt-6-luna"],
-    ["anthropic", "claude-haiku-5-5"],
-  ]) {
-    await checkModelApiKey(provider, "fixture", async (url, init) => {
-      assert.ok(url.endsWith(`/v1/models/${model}`));
+test("credential verification uses read-only provider endpoints", async () => {
+  const checks = [
+    ["https://api.openai.com/v1/models", checkModelApiKey.bind(null, "openai")],
+    [
+      "https://api.anthropic.com/v1/models?limit=1",
+      checkModelApiKey.bind(null, "anthropic"),
+    ],
+    ["https://api.typesafe.ai/v1/models", checkJevKey],
+    ["https://api.apify.com/v2/users/me", checkApifyToken],
+  ];
+  for (const [endpoint, check] of checks) {
+    let requests = 0;
+    await check("fixture", async (url, init) => {
+      requests++;
+      assert.equal(url, endpoint);
       assert.equal(init.method, undefined);
       assert.equal(init.headers.Authorization, "Bearer fixture");
       assert.equal(init.body, undefined);
-      return Response.json({ id: model });
-    }, apiModelTarget(provider, model));
+      assert.equal(init.redirect, "error");
+      return Response.json({});
+    });
+    assert.equal(requests, 1);
   }
+
   await assert.rejects(
     checkModelApiKey(
       "openai",
       "fixture",
       async () => new Response(null, { status: 401 }),
-      apiModelTarget("openai", "gpt-6-luna"),
     ),
     { message: "OpenAI API rejected the key. Check its permissions." },
+  );
+  await assert.rejects(
+    checkJevKey("fixture", async () => new Response(null, { status: 403 })),
+    { message: "Jev rejected the key. Check its permissions." },
+  );
+  await assert.rejects(
+    checkApifyToken("fixture", async () => {
+      throw new Error("offline");
+    }),
+    { message: "Falcon could not reach Apify. Try again." },
   );
 });
 

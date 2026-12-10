@@ -30,12 +30,7 @@ import { Dropdown } from "./dropdown";
 import type { subscriptionModelChoices } from "./model-choices";
 import { effortLabel } from "./model-effort";
 import { ChoiceTiles, type Choice } from "./setup-applying";
-import {
-  CredentialInput,
-  Field,
-  Question,
-  YesNo,
-} from "./setup/steps";
+import { Field, KeyWithTest, Question, YesNo } from "./setup/steps";
 
 /* The AI step has four screens, one question each:
    1. choose: what Falcon runs on (subscription, API keys, or both);
@@ -183,11 +178,15 @@ export function JevChoice({
   onChange,
   typesafe,
   setTypesafe,
+  onTestKey,
+  verified,
 }: {
   value: EngineDraft;
   onChange: Change;
   typesafe: string;
   setTypesafe: (value: string) => void;
+  onTestKey: (key: string) => Promise<boolean>;
+  verified: boolean;
 }) {
   const on = jevOn(value);
   const target = runsOn(value);
@@ -211,11 +210,12 @@ export function JevChoice({
       <div className={`sp-collapse${on ? " is-open" : ""}`} inert={!on}>
         <div className="sp-collapse-body">
           <div className="sp-engine-jev-key">
-            <CredentialInput
+            <KeyWithTest
               label="Jev API key"
-              showLabel
               value={typesafe}
               onChange={setTypesafe}
+              onTest={onTestKey}
+              verified={verified}
             />
             <small>
               Jev only does what you turned on above. When it is unsure about
@@ -237,19 +237,24 @@ export function JevChoice({
 export function ApiKeyFields({
   keys,
   setKey,
+  onTest,
+  verifiedKeys,
 }: {
   keys: ApiKeys;
   setKey: (provider: ApiProvider, key: string) => void;
+  onTest: (provider: ApiProvider, key: string) => Promise<boolean>;
+  verifiedKeys: ApiKeys;
 }) {
   return (
     <div className="sp-stack sp-api-key-fields">
       {apiProviders.map((provider) => (
-        <CredentialInput
+        <KeyWithTest
           key={provider}
           label={`${apiProviderNames[provider]} key`}
-          showLabel
           value={keys[provider]}
           onChange={(key) => setKey(provider, key)}
+          onTest={(key) => onTest(provider, key)}
+          verified={Boolean(verifiedKeys[provider])}
           placeholder={provider === "openai" ? "sk-…" : "sk-ant-…"}
         />
       ))}

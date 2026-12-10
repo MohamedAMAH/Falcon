@@ -35,7 +35,7 @@ import {
 } from "../shared/setup-cv";
 import type { Run } from "./ui";
 import { animateNavigation, easeOut, type Slide } from "./navigation-motion";
-import { useSetupDraft, useSetupSecret } from "./setup-draft";
+import { useSetupDraft, useTestedSetupKey } from "./setup-draft";
 import { screenIndex, setupScreens, SetupPips } from "./setup/progress";
 import { ApplyingChoice, applyingChosen } from "./setup-applying";
 import {
@@ -265,6 +265,7 @@ export function ConnectionSetup({
   steps,
   main,
   advance,
+  finishBrowser,
   finishDocuments,
   back,
 }: {
@@ -286,6 +287,7 @@ export function ConnectionSetup({
   steps: readonly string[];
   main: Ref<HTMLElement>;
   advance: (patch?: Partial<Settings>) => Promise<void>;
+  finishBrowser: (skip: boolean) => Promise<void>;
   finishDocuments: (changes: AttachmentChanges) => Promise<void>;
   back: (target?: number) => void;
 }) {
@@ -324,16 +326,29 @@ export function ConnectionSetup({
     data.setupDrafts?.engine ?? {},
     run,
   );
-  const [openaiKey, setOpenaiKey] = useSetupSecret("openai", run);
-  const [anthropicKey, setAnthropicKey] = useSetupSecret("anthropic", run);
-  const [typesafeKey, setTypesafeKey] = useSetupSecret("typesafe", run);
-  const enteredKeys = { openai: openaiKey, anthropic: anthropicKey };
-  const setApiKey = (key: ApiProvider, value: string) =>
-    (key === "openai" ? setOpenaiKey : setAnthropicKey)(value);
-  const apiKeys =
-    engine.heavy === "subscription"
-      ? { openai: "", anthropic: "" }
-      : enteredKeys;
+  const keys = {
+    openai: useTestedSetupKey("openai", run),
+    anthropic: useTestedSetupKey("anthropic", run),
+  };
+  const jevKey = useTestedSetupKey("typesafe", run);
+  const enteredKeys = {
+    openai: keys.openai.value,
+    anthropic: keys.anthropic.value,
+  };
+  const setApiKey = (provider: ApiProvider, value: string) =>
+    keys[provider].update(value);
+  const testApiKey = (provider: ApiProvider, key: string) =>
+    keys[provider].test(key);
+  const usesApi = engine.heavy === "api" || engine.heavy === "both";
+  const apiKeys = {
+    openai: usesApi && keys.openai.verified ? keys.openai.value : "",
+    anthropic: usesApi && keys.anthropic.verified ? keys.anthropic.value : "",
+  };
+  const hasUntestedKey =
+    usesApi &&
+    apiProviders.some(
+      (provider) => keys[provider].value.trim() && !keys[provider].verified,
+    );
   const phase = engine.screen ?? (engine.routes ? "routes" : "choose");
   const draft = {
     ...data.settings,
@@ -346,6 +361,7 @@ export function ConnectionSetup({
   };
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const browserSkipDialog = useRef<HTMLDialogElement>(null);
   const [loadedCatalog, setLoadedCatalog] = useState<ApiModelCatalog>();
   const [loadingCatalog, setLoadingCatalog] = useState(false);
   const catalog = loadedCatalog ?? data.modelApiCatalog ?? {};
@@ -373,45 +389,7 @@ export function ConnectionSetup({
   const connecting = aiStep && phase === "connect";
   const routing = aiStep && phase === "routes";
   const jevScreen = aiStep && phase === "jev";
-  const routeTargets = (routes: typeof engine.routes) =>
-    apiTasks.map(({ task }) => [routes?.[task]?.primary, routes?.[task]?.fallback]);
-  const selectedTargets = routeTargets(engine.routes);
-  const savedEngine = data.setupDrafts?.engine;
-  const savedPhase = savedEngine?.screen ?? (savedEngine?.routes ? "routes" : undefined);
-  const needsApiCheck = routing && keyedProviders.length > 0;
-  const apiSelection = needsApiCheck
-    ? JSON.stringify([
-        selectedTargets,
-        catalog.openai?.updatedAt,
-        catalog.anthropic?.updatedAt,
-      ])
-    : null;
-  // The key check reads persisted routes in the main process.
-  const routesSaved =
-    savedPhase === "routes" &&
-    JSON.stringify(routeTargets(savedEngine?.routes)) === JSON.stringify(selectedTargets);
-  const [checkedApiSelection, setCheckedApiSelection] = useState<string | null>(
-    null,
-  );
-  const checkingApiKeys =
-    needsApiCheck && (!routesSaved || checkedApiSelection !== apiSelection);
-  useEffect(() => {
-    if (apiSelection === null || !routesSaved) {
-      setCheckedApiSelection(null);
-      return;
-    }
-    let active = true;
-    void window.falcon
-      .verifySetupApiKeys()
-      .catch(() => {})
-      .finally(() => {
-        if (active) setCheckedApiSelection(apiSelection);
-      });
-    return () => {
-      active = false;
-    };
-  }, [apiSelection, routesSaved]);
-  const needsCatalog = connecting || (routing && keyedProviders.length > 0);
+  const needsCatalog = (connecting || routing) && keyedProviders.length > 0;
   useEffect(() => {
     if (!needsCatalog) return;
     let active = true;
@@ -469,12 +447,11 @@ export function ConnectionSetup({
     : choosingEngine
       ? !choiceReady(engine)
       : connecting
-        ? checking || !connectReady(engine, apiKeys, ready)
+        ? checking || hasUntestedKey || !connectReady(engine, apiKeys, ready)
         : jevScreen
-          ? !jevReady(engine, typesafeKey)
+          ? !jevReady(engine, jevKey.verified ? jevKey.value : "")
           : routing
-            ? checkingApiKeys ||
-              !routesReady(
+            ? !routesReady(
                 engine,
                 routeTasks,
                 subscriptions,
@@ -484,7 +461,7 @@ export function ConnectionSetup({
               )
             : documents
               ? Boolean(cvIssue || documentBusy)
-              : !browser && (checking || !ready);
+              : checking || (browser ? data.browser !== "ready" : !ready);
   const title = choosing
     ? "About your applications"
     : choosingEngine
@@ -545,8 +522,8 @@ export function ConnectionSetup({
     else back();
   }
 
-  async function next() {
-    if (saving || blocked) return;
+  async function next(skipBrowser = false) {
+    if (saving || (blocked && !skipBrowser)) return;
     if (choosingEngine) {
       slideTo((current) => ({ ...current, screen: "connect" }), "forward");
       return;
@@ -595,7 +572,7 @@ export function ConnectionSetup({
               }
             : undefined,
         );
-      else if (browser) await advance();
+      else if (browser) await finishBrowser(skipBrowser);
       else
         await advance({
           provider,
@@ -696,7 +673,7 @@ export function ConnectionSetup({
     <div
       className="sp-app sp-desktop"
       onKeyDown={(event) => {
-        if (event.defaultPrevented) return;
+        if (event.defaultPrevented || browserSkipDialog.current?.open) return;
         if (event.altKey && event.key === "ArrowLeft" && !busy) {
           event.preventDefault();
           previous();
@@ -788,8 +765,10 @@ export function ConnectionSetup({
               <JevChoice
                 value={engine}
                 onChange={setEngine}
-                typesafe={typesafeKey}
-                setTypesafe={setTypesafeKey}
+                typesafe={jevKey.value}
+                setTypesafe={jevKey.update}
+                onTestKey={jevKey.test}
+                verified={jevKey.verified}
               />
             ) : routing ? (
               <TaskModels
@@ -852,7 +831,12 @@ export function ConnectionSetup({
             ) : (
               <div className="sp-stack">
                 {engine.heavy === "api" ? (
-                  <ApiKeyFields keys={enteredKeys} setKey={setApiKey} />
+                  <ApiKeyFields
+                    keys={enteredKeys}
+                    setKey={setApiKey}
+                    onTest={testApiKey}
+                    verifiedKeys={apiKeys}
+                  />
                 ) : engine.heavy === "both" ? (
                   <>
                     {subscriptionAccount}
@@ -860,7 +844,12 @@ export function ConnectionSetup({
                       title="API keys"
                       note="They take over when your plan runs out. Add at least one."
                     >
-                      <ApiKeyFields keys={enteredKeys} setKey={setApiKey} />
+                      <ApiKeyFields
+                        keys={enteredKeys}
+                        setKey={setApiKey}
+                        onTest={testApiKey}
+                        verifiedKeys={apiKeys}
+                      />
                     </Section>
                   </>
                 ) : (
@@ -911,7 +900,7 @@ export function ConnectionSetup({
               type="button"
               className="sp-ghost"
               disabled={saving}
-              onClick={() => void next()}
+              onClick={() => browserSkipDialog.current?.showModal()}
             >
               Skip
             </button>
@@ -922,12 +911,7 @@ export function ConnectionSetup({
             disabled={blocked || saving}
             onClick={() => void next()}
           >
-            {checkingApiKeys && keyedProviders.length > 0 ? (
-              <>
-                <RefreshCw className="sp-spin" size={16} aria-hidden="true" />{" "}
-                Checking API keys…
-              </>
-            ) : connecting && saving ? (
+            {connecting && saving ? (
               <>
                 <RefreshCw className="sp-spin" size={16} aria-hidden="true" />{" "}
                 Loading models…
@@ -940,6 +924,39 @@ export function ConnectionSetup({
           </button>
         </div>
       </footer>
+      {browser && (
+        <dialog
+          ref={browserSkipDialog}
+          className="sp-confirm-dialog"
+          aria-labelledby="sp-browser-skip-title"
+          aria-describedby="sp-browser-skip-note"
+        >
+          <h2 id="sp-browser-skip-title">Skip browser setup?</h2>
+          <p id="sp-browser-skip-note">
+            Automatic applying will be paused. You can connect BrowserOS Neo in
+            Connections and turn Applying back on in Workflow.
+          </p>
+          <div className="sp-dialog-actions">
+            <button
+              type="button"
+              className="sp-ghost"
+              onClick={() => browserSkipDialog.current?.close()}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="sp-primary"
+              onClick={() => {
+                browserSkipDialog.current?.close();
+                void next(true);
+              }}
+            >
+              Continue
+            </button>
+          </div>
+        </dialog>
+      )}
       <p className="sp-live" aria-live="polite">
         Step {step} of {steps.length}, {title}
       </p>

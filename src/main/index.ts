@@ -26,6 +26,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   ApifyUsage,
+  BrowserStatus,
   Command,
   Connection,
   CvProgress,
@@ -55,7 +56,6 @@ import {
   routeEffortLevels,
   subscriptionLabels,
   supportsApiTask,
-  type ApiModel,
   type ApiProvider,
   type ApiTask,
   type ModelRoute,
@@ -116,8 +116,8 @@ import {
 } from "./mail.js";
 import { publicAddress } from "./sources.js";
 import { loadTestFixture } from "./test-fixture.js";
-import { jevClient } from "./jev.js";
-import { readApifyUsage } from "./apify-usage.js";
+import { jevClient, checkJevKey } from "./jev.js";
+import { checkApifyToken, readApifyUsage } from "./apify-usage.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const project = resolve(here, "../../..");
@@ -231,15 +231,20 @@ async function refreshApifyUsage() {
 function setupSecretKey(kind: SetupSecretKind) {
   if (!["apify", "gmail", "openai", "anthropic", "typesafe"].includes(kind))
     throw new Error("Unknown setup credential.");
-  return `setup-secret:${kind}`;
+  return kind === "gmail" || kind === "apify"
+    ? `setup-secret:${kind}`
+    : `setup-secret:verified:${kind}`;
 }
 
-function readSetupSecret(kind: SetupSecretKind) {
-  const key = setupSecretKey(kind);
+function readSetupCredential(key: string) {
   if (store.settings().step >= ONBOARDING_COMPLETE || !encryptionAvailable())
     return "";
   const cipher = store.get(key, "");
   return cipher ? safeStorage.decryptString(Buffer.from(cipher, "base64")) : "";
+}
+
+function readSetupSecret(kind: SetupSecretKind) {
+  return readSetupCredential(setupSecretKey(kind));
 }
 
 function careerSiteLogins(url: URL) {
@@ -261,7 +266,7 @@ function connect(
   if (!encryptionAvailable())
     throw new Error("Your operating-system secret store is unavailable.");
   const id =
-    kind === "apify" || kind === "typesafe"
+    kind === "apify" || kind === "typesafe" || isApiProvider(kind)
       ? kind
       : kind +
         "-" +
@@ -606,59 +611,11 @@ function setupAiSelection() {
       subscriptionOnly ? "" : readSetupSecret(provider).trim(),
     ]),
   ) as Record<ApiProvider, string>;
-  const targets: Record<ApiProvider, Set<ApiModel>> = {
-    openai: new Set(),
-    anthropic: new Set(),
-  };
-  for (const { route } of routes) {
-    for (const target of [route?.primary, route?.fallback]) {
-      if (!isApiModel(target)) continue;
-      const model = apiModelInfo(target, modelApi.catalog());
-      if (model) targets[model.provider].add(target);
-    }
-  }
-  const checks = apiProviders.flatMap((provider) =>
-    keys[provider]
-      ? (targets[provider].size ? [...targets[provider]] : [undefined]).map(
-          (model) => ({ provider, model }),
-        )
-      : [],
-  );
-  return { draft: drafts.engine, routes, keys, checks };
-}
-
-type SetupApiCheck = {
-  done: Promise<void>;
-  result?: { error?: Error };
-};
-const setupApiChecks = new Map<ApiProvider, Map<ApiModel | undefined, SetupApiCheck>>();
-
-async function verifySetupApiKeys() {
-  if (store.settings().step !== SETUP_STEP.ai) return;
-  const { draft, keys, checks } = setupAiSelection();
-  if (!draft?.routes || (draft.screen && draft.screen !== "routes")) return;
-  await Promise.all(checks.map(({ provider, model }) => {
-    const saved = setupApiChecks.get(provider) ?? new Map<ApiModel | undefined, SetupApiCheck>();
-    setupApiChecks.set(provider, saved);
-    const current = saved.get(model);
-    if (current) return current.done;
-    const check: SetupApiCheck = {
-      done: modelApi.checkKey(provider, keys[provider], model).then(
-        () => { check.result = {}; },
-        (error: unknown) => {
-          check.result = {
-            error: error instanceof Error ? error : new Error("Falcon could not verify the API key."),
-          };
-        },
-      ),
-    };
-    saved.set(model, check);
-    return check.done;
-  }));
+  return { draft: drafts.engine, routes, keys };
 }
 
 function saveAiSetup(patch: Partial<Settings>) {
-  const { draft, routes: choices, keys, checks } = setupAiSelection();
+  const { draft, routes: choices, keys } = setupAiSelection();
   if (
     draft?.heavy !== "api" &&
     draft?.heavy !== "subscription" &&
@@ -672,7 +629,7 @@ function saveAiSetup(patch: Partial<Settings>) {
   const useJev = jevTasks.sorting || jevTasks.inbox;
   const jevKey = useJev ? readSetupSecret("typesafe").trim() : "";
   if (useJev && !jevKey)
-    throw new Error("Enter a Jev API key or turn Jev off.");
+    throw new Error("Test your Jev API key or turn Jev off.");
 
   const routes = Object.fromEntries(
     choices.map(({ task, label, route }) => {
@@ -706,12 +663,12 @@ function saveAiSetup(patch: Partial<Settings>) {
       if (!isApiModel(target) || !info || !supportsApiTask(info, task))
         throw new Error(`Choose an available model for ${label.toLowerCase()}.`);
       if (!keys[info.provider])
-        throw new Error(`Enter an API key for ${apiProviderNames[info.provider]}.`);
+        throw new Error(`Test the key for ${apiProviderNames[info.provider]} before continuing.`);
     }
   }
 
   if (draft.heavy !== "subscription" && !apiProviders.some((provider) => keys[provider]))
-    throw new Error("Enter an OpenAI or Anthropic API key before continuing.");
+    throw new Error("Test an OpenAI or Anthropic API key before continuing.");
 
   if (
     draft.heavy !== "api" &&
@@ -719,19 +676,10 @@ function saveAiSetup(patch: Partial<Settings>) {
   )
     throw new Error("Select at least one signed-in subscription.");
 
-  for (const { provider, model } of checks) {
-    const result = setupApiChecks.get(provider)?.get(model)?.result;
-    if (!result) throw new Error("Falcon is still checking the API keys.");
-    if (result.error) throw result.error;
-  }
-
   store.atomic(() => {
     for (const provider of apiProviders) {
       if (keys[provider])
-        store.saveConnection(
-          { id: provider, kind: provider, label: apiProviderNames[provider] },
-          safeStorage.encryptString(keys[provider]),
-        );
+        connect(provider, apiProviderNames[provider], keys[provider]);
       else store.run("DELETE FROM connections WHERE id=?", provider);
     }
     if (jevKey) connect("typesafe", "Jev", jevKey);
@@ -744,7 +692,6 @@ function saveAiSetup(patch: Partial<Settings>) {
       },
     });
   });
-  setupApiChecks.clear();
 }
 
 let cvLayoutBusy = false;
@@ -911,17 +858,21 @@ async function run(command: Command) {
       )
         throw new Error("Choose a supported applying approach.");
       store.saveSetupDraft(command.patch);
-      if (command.patch.engine?.screen === "connect") setupApiChecks.clear();
       return;
     }
     case "setup-secret": {
       const key = setupSecretKey(command.kind);
       if (store.settings().step >= ONBOARDING_COMPLETE) return false;
-      if (isApiProvider(command.kind)) setupApiChecks.delete(command.kind);
       if (!command.value) {
-        store.run("DELETE FROM kv WHERE key=?", key);
+        store.run(
+          "DELETE FROM kv WHERE key IN (?,?)",
+          key,
+          `setup-secret:${command.kind}`,
+        );
         return;
       }
+      if (command.kind !== "gmail")
+        throw new Error("Test the key before saving it.");
       if (!encryptionAvailable())
         throw new Error("Your operating-system secret store is unavailable.");
       store.set(
@@ -940,6 +891,20 @@ async function run(command: Command) {
     }
     case "detect-browser":
       return checkBrowser();
+    case "finish-browser-setup": {
+      if (store.settings().step !== SETUP_STEP.browser) return false;
+      if (
+        !command.skip &&
+        store.get<BrowserStatus | null>("browser", null) !== "ready"
+      )
+        throw new Error("Connect BrowserOS Neo or skip this step.");
+      store.atomic(() => {
+        store.set("paused", { ...store.paused(), applying: command.skip });
+        settingsPatch({ step: SETUP_STEP.inbox });
+      });
+      engine.tick();
+      return;
+    }
     case "browser-download":
       return shell.openExternal(BROWSEROS_DOWNLOAD_URL);
     case "search":
@@ -1381,16 +1346,53 @@ async function run(command: Command) {
       if (error) throw new Error("The document could not be opened.");
       return;
     }
-    case "connection":
-      if (isApiProvider(command.kind))
-        throw new Error("Connect this key from AI Integration.");
-      connect(command.kind, command.label, command.secret, command.identity);
-      if (command.kind === "apify") {
-        store.run("DELETE FROM kv WHERE key=?", setupSecretKey("apify"));
-        store.set("apify-usage", null);
-        nextApifyUsage = 0;
-      }
+    case "test-key": {
+      if (store.settings().step !== SETUP_STEP.ai) return false;
+      const secret = command.secret.trim();
+      if (!secret) throw new Error("Paste the key first.");
+      if (!encryptionAvailable())
+        throw new Error("Your operating-system secret store is unavailable.");
+      if (command.kind === "typesafe") await checkJevKey(secret);
+      else if (isApiProvider(command.kind))
+        await modelApi.checkKey(command.kind, secret);
+      else throw new Error("Choose a key to test.");
+      if (store.settings().step !== SETUP_STEP.ai) return false;
+      store.atomic(() => {
+        store.set(
+          setupSecretKey(command.kind),
+          safeStorage.encryptString(secret).toString("base64"),
+        );
+        store.run("DELETE FROM kv WHERE key=?", `setup-secret:${command.kind}`);
+      });
       return;
+    }
+    case "test-apify-token":
+    case "connection": {
+      const { kind, label, identity } =
+        command.type === "test-apify-token"
+          ? { kind: "apify" as const, label: "Apify", identity: undefined }
+          : command;
+      if (isApiProvider(kind))
+        throw new Error("Connect this key from AI Integration.");
+      const secret =
+        kind === "apify" || kind === "typesafe"
+          ? command.secret.trim()
+          : command.secret;
+      if (!secret.trim())
+        throw new Error(
+          kind === "apify" ? "Paste your Apify token first." : "Enter a credential.",
+        );
+      if (!encryptionAvailable())
+        throw new Error("Your operating-system secret store is unavailable.");
+      if (kind === "apify") await checkApifyToken(secret);
+      if (kind === "typesafe") await checkJevKey(secret);
+      connect(kind, label, secret, identity);
+      if (kind !== "apify") return;
+      store.run("DELETE FROM kv WHERE key=?", setupSecretKey("apify"));
+      store.set("apify-usage", null);
+      nextApifyUsage = 0;
+      return;
+    }
     case "save-model-api-key":
     case "check-model-api-key": {
       const { provider } = command;
@@ -1404,10 +1406,7 @@ async function run(command: Command) {
         throw new Error("Your operating-system secret store is unavailable.");
       await modelApi.checkKey(provider, key);
       if (command.type === "save-model-api-key")
-        store.saveConnection(
-          { id: provider, kind: provider, label: apiProviderNames[provider] },
-          safeStorage.encryptString(key),
-        );
+        connect(provider, apiProviderNames[provider], key);
       modelApi.clearLimit(provider);
       engine.resumeModelApiWork();
       nextMail = 0;
@@ -1692,11 +1691,13 @@ async function initialize() {
   });
   ipcMain.handle("falcon:setup-secret", (event, kind: SetupSecretKind) => {
     requireMainFrame(event);
-    return readSetupSecret(kind);
-  });
-  ipcMain.handle("falcon:verify-setup-api-keys", (event) => {
-    requireMainFrame(event);
-    return verifySetupApiKeys();
+    const saved = readSetupSecret(kind);
+    if (kind === "gmail" || kind === "apify")
+      return { value: saved, verified: false };
+    return {
+      value: saved || readSetupCredential(`setup-secret:${kind}`),
+      verified: Boolean(saved),
+    };
   });
   ipcMain.handle("falcon:api-model-catalog", (event) => {
     requireMainFrame(event);

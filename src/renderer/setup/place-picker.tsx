@@ -202,14 +202,14 @@ export function PlacePicker({
         ref={trigger}
         type="button"
         className="sp-picker-trigger"
-        aria-label={selected ? `Place: ${selected.label}` : "Choose a place"}
+        aria-label={selected ? `Place: ${selected.label}` : "Add a place"}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? `${id}-list` : undefined}
         onClick={() => (open ? close() : setOpen(true))}
       >
         <span className="sp-picker-value">
-          {selected?.label ?? "Choose a place"}
+          {selected?.label ?? "Add a place"}
         </span>
         <ChevronDown size={14} aria-hidden="true" />
       </button>

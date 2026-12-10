@@ -209,6 +209,9 @@ function App() {
         main={main}
         error={error}
         advance={advance}
+        finishBrowser={async (skip) => {
+          await run({ type: "finish-browser-setup", skip }, "forward");
+        }}
         finishDocuments={async (changes) => {
           await run({ type: "finish-documents", changes }, "forward");
         }}

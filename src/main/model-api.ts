@@ -1,7 +1,6 @@
 import {
   apiModelIdentity,
   apiModelInfo,
-  apiModelOptions,
   apiProviderNames,
   apiProviders,
   supportsApiTask,
@@ -14,6 +13,7 @@ import {
 } from "../shared/model-api.js";
 import type { SessionResult } from "../shared/types.js";
 import { fetchApiModelCatalog } from "./model-catalog.js";
+import { checkCredential } from "./credential-check.js";
 import type { Store } from "./store.js";
 
 type Json = Record<string, unknown>;
@@ -56,33 +56,18 @@ function headers(provider: ApiProvider, key: string) {
   };
 }
 
-export async function checkModelApiKey(
+export function checkModelApiKey(
   provider: ApiProvider,
   key: string,
-  transport: typeof fetch,
-  model: ApiModel,
-  modelLabel?: string,
+  transport: typeof fetch = fetch,
 ) {
-  const identity = apiModelIdentity(model);
-  if (!identity || identity.provider !== provider)
-    throw new Error(`Choose a model for ${apiProviderNames[provider]}.`);
-  const response = await transport(
-    `${endpoints[provider]}/models/${encodeURIComponent(identity.id)}`,
-    {
-      headers: headers(provider, key),
-      signal: AbortSignal.timeout(10_000),
-      redirect: "error",
-    },
-  ).catch(() => null);
-  if (!response)
-    throw new Error(
-      `Falcon could not reach ${apiProviderNames[provider]}. Try again.`,
-    );
-  if (response.ok) return;
-  throw new Error(
-    response.status === 401 || response.status === 403
-      ? `${apiProviderNames[provider]} rejected the key. Check its permissions.`
-      : `${apiProviderNames[provider]} could not confirm access to ${modelLabel ?? identity.id}.`,
+  const query = provider === "anthropic" ? "?limit=1" : "";
+  return checkCredential(
+    `${endpoints[provider]}/models${query}`,
+    apiProviderNames[provider],
+    "key",
+    headers(provider, key),
+    transport,
   );
 }
 
@@ -173,19 +158,8 @@ export class ModelApi {
     return request;
   }
 
-  async checkKey(provider: ApiProvider, key: string, model?: ApiModel) {
-    const catalog = await this.refreshCatalog([provider]);
-    const selected = model ?? apiModelOptions(catalog, provider)[0]?.target;
-    const info = apiModelInfo(selected, catalog);
-    if (!selected || !info)
-      throw new Error(`The model catalog for ${apiProviderNames[provider]} is unavailable. Try again shortly.`);
-    return checkModelApiKey(
-      provider,
-      key,
-      this.transport,
-      selected,
-      info.label,
-    );
+  checkKey(provider: ApiProvider, key: string) {
+    return checkModelApiKey(provider, key, this.transport);
   }
 
   private readUsage(provider: ApiProvider, month: string) {

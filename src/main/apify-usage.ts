@@ -1,4 +1,5 @@
 import type { ApifyUsage } from "../shared/types.js";
+import { checkCredential } from "./credential-check.js";
 
 const usd = (value: unknown) =>
   typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -40,4 +41,14 @@ export async function readApifyUsage(
   } catch {
     return null;
   }
+}
+
+export function checkApifyToken(token: string, transport: typeof fetch = fetch) {
+  return checkCredential(
+    "https://api.apify.com/v2/users/me",
+    "Apify",
+    "token",
+    { Authorization: `Bearer ${token}` },
+    transport,
+  );
 }

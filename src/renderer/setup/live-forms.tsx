@@ -3,7 +3,6 @@ import { ONBOARDING_COMPLETE } from "../../shared/types";
 import {
   Check,
   ExternalLink,
-  KeyRound,
   Mail,
   Plus,
   RefreshCw,
@@ -21,11 +20,12 @@ import { fields as allFields, normalizeFields } from "../../shared/occupations";
 import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
 import { useSetupDraft, useSetupSecret } from "../setup-draft";
-import { SaveActions, SaveButton, type Run } from "../ui";
+import type { Run } from "../ui";
 import {
   AmountChoices,
   Choices,
   CredentialInput,
+  KeyWithTest,
   MultiChoices,
   Notice,
   OpportunityChoices,
@@ -40,18 +40,125 @@ import {
 
 export const setupFormId = "setup-form";
 
-/* How often Falcon searches, with the current value kept if it is unusual */
-function intervalOptions(current: number) {
-  const presets = [
-    { value: 30, label: "Every 30 minutes" },
-    { value: 60, label: "Every hour" },
-    { value: 120, label: "Every 2 hours" },
-    { value: 240, label: "Every 4 hours" },
-    { value: 1440, label: "Once a day" },
-  ];
-  return presets.some(({ value }) => value === current)
-    ? presets
-    : [...presets, { value: current, label: `Every ${current} minutes` }];
+/* How often Falcon searches: common waits, or "Other" for any number of
+   hours or days. An older value that is not whole hours stays as its own
+   answer. */
+const intervalPresets = [
+  { value: 30, label: "Every 30 minutes" },
+  { value: 60, label: "Every hour" },
+  { value: 120, label: "Every 2 hours" },
+  { value: 1440, label: "Once a day" },
+];
+const DAY = 1440;
+function IntervalChoices({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (minutes: number) => void;
+}) {
+  const preset = intervalPresets.some((option) => option.value === value);
+  const wholeHours = value % 60 === 0;
+  const [other, setOther] = useState(!preset && wholeHours);
+  const [unit, setUnit] = useState<"hours" | "days">(
+    value % DAY === 0 && value > DAY ? "days" : "hours",
+  );
+  const amount = unit === "days" ? value / DAY : value / 60;
+  const [typed, setTyped] = useState(
+    Number.isInteger(amount) ? String(amount) : "",
+  );
+  const max = unit === "days" ? 30 : 72;
+  const minutes = (count: number, as: "hours" | "days") =>
+    count * (as === "days" ? DAY : 60);
+  const current = other
+    ? "other"
+    : preset || !wholeHours
+      ? String(value)
+      : "other";
+  return (
+    <>
+      <Choices
+        label="Search interval"
+        value={current}
+        options={[
+          ...intervalPresets.map((option) => ({
+            value: String(option.value),
+            label: option.label,
+          })),
+          ...(!preset && !wholeHours
+            ? [{ value: String(value), label: `Every ${value} minutes` }]
+            : []),
+          { value: "other", label: "Other" },
+        ]}
+        onChange={(answer) => {
+          if (answer === "other") {
+            // Start somewhere the presets do not already cover.
+            let count = Number(typed) || 3;
+            if (
+              intervalPresets.some(
+                (option) => option.value === minutes(count, unit),
+              )
+            )
+              count = unit === "days" ? 2 : 3;
+            setTyped(String(count));
+            setOther(true);
+            onChange(minutes(Math.min(count, max), unit));
+            return;
+          }
+          setOther(false);
+          onChange(Number(answer));
+        }}
+      />
+      {/* Always mounted, so it slides open and closed */}
+      <div
+        className={`sp-collapse sp-interval-other${current === "other" ? " is-open" : ""}`}
+        inert={current !== "other"}
+      >
+        <div className="sp-collapse-body">
+          <span className="sp-amount">
+            Every
+            <input
+              className="sp-input sp-input-amount sp-input-interval"
+              type="text"
+              inputMode="numeric"
+              maxLength={2}
+              aria-label={`Search every so many ${unit}`}
+              value={typed}
+              onChange={(event) => {
+                const digits = event.target.value.replace(/\D/g, "");
+                setTyped(digits);
+                const count = Number(digits);
+                if (count >= 1 && count <= max) onChange(minutes(count, unit));
+              }}
+              onBlur={() => {
+                const count = Math.min(max, Math.max(1, Number(typed) || 1));
+                setTyped(String(count));
+                onChange(minutes(count, unit));
+              }}
+            />
+            <Choices
+              label="Unit"
+              layout="small"
+              options={[
+                { value: "hours", label: "Hours" },
+                { value: "days", label: "Days" },
+              ]}
+              value={unit}
+              onChange={(next) => {
+                const count = Math.min(
+                  next === "days" ? 30 : 72,
+                  Math.max(1, Number(typed) || 1),
+                );
+                setUnit(next);
+                setTyped(String(count));
+                onChange(minutes(count, next));
+              }}
+            />
+          </span>
+        </div>
+      </div>
+    </>
+  );
 }
 
 /* One plain sentence per job source */
@@ -59,7 +166,8 @@ const sourceNotes: Record<string, string> = {
   arbeitnow: "Startups and tech, often English-friendly.",
   ba: "The Federal Employment Agency. Official listings in every industry.",
   xing: "The German professional network. Strong for German-speaking roles.",
-  stellenwerk: "University job boards: working student jobs, internships and graduate roles.",
+  stellenwerk:
+    "University job boards: working student jobs, internships and graduate roles.",
   linkedin: "The biggest pool of international and English-speaking roles.",
   indeed: "Broad coverage, including smaller companies.",
   stepstone: "Germany's largest job board. Many corporate and mid-size roles.",
@@ -83,18 +191,17 @@ export function LiveAnswers({
 }) {
   const { settings, setupDrafts } = data;
   const inSetup = settings.step < ONBOARDING_COMPLETE;
-  const [{ values: answers, extras: extra }, update] =
-    useSetupDraft(
-      "answers",
-      (inSetup ? setupDrafts?.answers : undefined) ?? {
-        values: settings.answers,
-        cvLanguage: settings.profile.preferredLanguage,
-        extras: Object.entries(settings.answers.extra).map(
-          ([question, answer]) => ({ question, answer }),
-        ),
-      },
-      inSetup ? run : null,
-    );
+  const [{ values: answers, extras: extra }, update] = useSetupDraft(
+    "answers",
+    (inSetup ? setupDrafts?.answers : undefined) ?? {
+      values: settings.answers,
+      cvLanguage: settings.profile.preferredLanguage,
+      extras: Object.entries(settings.answers.extra).map(
+        ([question, answer]) => ({ question, answer }),
+      ),
+    },
+    inSetup ? run : null,
+  );
   const patch = (change: Partial<Answers>) =>
     update((current) => ({
       ...current,
@@ -194,7 +301,9 @@ export function LiveAnswers({
           <YesNo
             label="Use the advertised hourly rate"
             value={values.useAdvertisedHourlyPay ?? true}
-            onChange={(useAdvertisedHourlyPay) => patch({ useAdvertisedHourlyPay })}
+            onChange={(useAdvertisedHourlyPay) =>
+              patch({ useAdvertisedHourlyPay })
+            }
           />
         </Question>
       </Question>
@@ -221,7 +330,9 @@ export function LiveAnswers({
           <YesNo
             label="Use the advertised yearly salary"
             value={values.useAdvertisedAnnualPay ?? true}
-            onChange={(useAdvertisedAnnualPay) => patch({ useAdvertisedAnnualPay })}
+            onChange={(useAdvertisedAnnualPay) =>
+              patch({ useAdvertisedAnnualPay })
+            }
           />
         </Question>
       </Question>
@@ -385,17 +496,15 @@ export function LiveSearch({
       />
 
       {!inSetup && (
-      <Question
-        title="How often should Falcon search?"
-        hint="The wait starts when a search finishes. Paid sources spend their results on every search."
-      >
-        <Choices
-          label="Search interval"
-          value={prefs.intervalMinutes}
-          options={intervalOptions(prefs.intervalMinutes)}
-          onChange={(intervalMinutes) => patch({ intervalMinutes })}
-        />
-      </Question>
+        <Question
+          title="How often should Falcon search?"
+          hint="The wait starts when a search finishes. Paid sources spend their results on every search."
+        >
+          <IntervalChoices
+            value={prefs.intervalMinutes}
+            onChange={(intervalMinutes) => patch({ intervalMinutes })}
+          />
+        </Question>
       )}
     </form>
   );
@@ -422,10 +531,10 @@ export function LiveSources({
   const [intervalMinutes, setIntervalMinutes] = useState(
     data.settings.preferences.intervalMinutes,
   );
-  const [savingToken, setSavingToken] = useState(false);
   const [tried, setTried] = useState(false);
   const hasToken = data.connections.some(({ kind }) => kind === "apify");
   const paidOn = sources.some((source) => source.paid && source.enabled);
+  const needsApifyToken = !onManageApify && paidOn && !hasToken;
   const latest = data.searches[0];
   const name = (source: (typeof sources)[number]) =>
     source.label.replace(/ through Apify$/, "");
@@ -498,33 +607,85 @@ export function LiveSources({
         hint="These run through Apify, which charges a little per result. Falcon makes no paid calls until you add a token."
       >
         {group(true)}
-        {sources
-          .filter((source) => source.paid && source.enabled)
-          .map((source) => (
-            <div className="sp-q-part" key={source.id}>
-              <small>
-                {name(source)}: results per search
-                {recommendedSourceBudgets[source.id] &&
-                  `. ${recommendedSourceBudgets[source.id]} is a good start.`}
-              </small>
-              <Choices
-                label={`${name(source)} results per search`}
-                layout="compact"
-                options={[...new Set([10, 20, 30, 50, 100, source.budget])]
-                  .filter((amount) => amount > 0)
-                  .sort((a, b) => a - b)
-                  .map((amount) => ({ value: amount, label: String(amount) }))}
-                value={source.budget}
-                onChange={(budget) =>
-                  setSources((current) =>
-                    current.map((item) =>
-                      item.id === source.id ? { ...item, budget } : item,
-                    ),
-                  )
-                }
-              />
+        {/* Paid extras slide open under the boards, like the rest of setup */}
+        <div className="sp-paid-extras">
+          {sources
+            .filter((source) => source.paid)
+            .map((source) => (
+              <div
+                key={source.id}
+                className={cx("sp-collapse", source.enabled && "is-open")}
+                inert={!source.enabled}
+              >
+                <div className="sp-collapse-body">
+                  <div className="sp-q-part sp-paid-part">
+                    <small>
+                      {name(source)}: results per search
+                      {recommendedSourceBudgets[source.id] &&
+                        `. ${recommendedSourceBudgets[source.id]} is a good start.`}
+                    </small>
+                    <Choices
+                      label={`${name(source)} results per search`}
+                      layout="compact"
+                      options={[
+                        ...new Set([10, 20, 30, 50, 100, source.budget]),
+                      ]
+                        .filter((amount) => amount > 0)
+                        .sort((a, b) => a - b)
+                        .map((amount) => ({
+                          value: amount,
+                          label: String(amount),
+                        }))}
+                      value={source.budget}
+                      onChange={(budget) =>
+                        setSources((current) =>
+                          current.map((item) =>
+                            item.id === source.id ? { ...item, budget } : item,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          {!onManageApify && (
+            <div
+              className={cx("sp-collapse", needsApifyToken && "is-open")}
+              inert={!needsApifyToken}
+            >
+              <div className="sp-collapse-body">
+                <div className="sp-q-part sp-paid-part" data-own-enter>
+                  <KeyWithTest
+                    label="Apify token"
+                    placeholder="Paste your Apify token"
+                    value={token}
+                    onChange={setToken}
+                    onTest={async (secret) => {
+                      const accepted = await run({ type: "test-apify-token", secret });
+                      if (accepted) setToken("");
+                      return accepted;
+                    }}
+                  />
+                  <small>Falcon saves it once Apify accepts it.</small>
+                </div>
+              </div>
             </div>
-          ))}
+          )}
+          {!onManageApify && (
+            <div
+              className={cx("sp-collapse", paidOn && hasToken && "is-open")}
+              inert={!(paidOn && hasToken)}
+            >
+              <div className="sp-collapse-body">
+                <p className="sp-legend sp-paid-part">
+                  <Check size={13} /> Apify accepted your token. It is saved in
+                  your system’s secret store.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
         {onManageApify && (
           <button
             type="button"
@@ -534,60 +695,13 @@ export function LiveSources({
             Manage Apify token
           </button>
         )}
-        {!onManageApify && paidOn && !hasToken && (
-          <div className="sp-stack" data-own-enter>
-            <div className="sp-token-row">
-              <KeyRound size={16} aria-hidden="true" />
-              <CredentialInput
-                label="Apify token"
-                placeholder="Apify token"
-                value={token}
-                onChange={setToken}
-                preventEnter
-              />
-            </div>
-            <SaveActions>
-              <SaveButton
-                type="button"
-                className="sp-primary sp-small"
-                disabled={!token.trim() || savingToken}
-                saving={savingToken}
-                onClick={async () => {
-                  setSavingToken(true);
-                  try {
-                    if (
-                      await run({
-                        type: "connection",
-                        kind: "apify",
-                        label: "Apify",
-                        secret: token.trim(),
-                      })
-                    )
-                      setToken("");
-                  } finally {
-                    setSavingToken(false);
-                  }
-                }}
-              >
-                Save token
-              </SaveButton>
-            </SaveActions>
-          </div>
-        )}
-        {paidOn && hasToken && !onManageApify && (
-          <p className="sp-legend">
-            <Check size={13} /> Apify token saved in your system’s secret store.
-          </p>
-        )}
       </Question>
       <Question
         title="How often should Falcon search?"
         hint="The wait starts when a search finishes. Paid sources spend their results on every search."
       >
-        <Choices
-          label="Search interval"
+        <IntervalChoices
           value={intervalMinutes}
-          options={intervalOptions(intervalMinutes)}
           onChange={setIntervalMinutes}
         />
       </Question>

@@ -240,7 +240,7 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
               disabled={saving}
               onClick={formId ? undefined : () => go(step + 1)}
             >
-              {saving ? (
+              {saving && step === COUNT ? (
                 <>
                   <RefreshCw size={16} className="sp-spin" aria-hidden="true" />{" "}
                   Saving…

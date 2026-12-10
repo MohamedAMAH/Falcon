@@ -238,8 +238,8 @@ export interface SetupDrafts {
   ready?: boolean;
 }
 
-export type SetupSecretKind =
-  "apify" | "gmail" | "openai" | "anthropic" | "typesafe";
+export type TestedSetupKey = "openai" | "anthropic" | "typesafe";
+export type SetupSecretKind = "apify" | "gmail" | TestedSetupKey;
 
 export interface PostingLocation {
   city: string;
@@ -503,6 +503,7 @@ export type Command =
   | { type: "detect" }
   | { type: "provider-install"; provider: Provider }
   | { type: "detect-browser" }
+  | { type: "finish-browser-setup"; skip: boolean }
   | { type: "browser-download" }
   | { type: "search" }
   | { type: "retry-source"; id: string }
@@ -567,6 +568,8 @@ export type Command =
       identity?: string;
       secret: string;
     }
+  | { type: "test-apify-token"; secret: string }
+  | { type: "test-key"; kind: TestedSetupKey; secret: string }
   | { type: "gmail-connect"; clientId: string; clientSecret: string }
   | { type: "save-model-api-key"; provider: ApiProvider; key: string }
   | { type: "check-model-api-key"; provider: ApiProvider }
@@ -603,8 +606,7 @@ export interface DesktopApi {
   onSnapshotChanged(listener: (revision: number) => void): () => void;
   jobText(id: number): Promise<JobText>;
   run(command: Command): Promise<void | boolean>;
-  setupSecret(kind: SetupSecretKind): Promise<string>;
-  verifySetupApiKeys(): Promise<void>;
+  setupSecret(kind: SetupSecretKind): Promise<{ value: string; verified: boolean }>;
   refreshApiModelCatalog(): Promise<ApiModelCatalog>;
   /** A saved Apify token or Jev key, read only when the person asks to see it. */
   connectionSecret(id: string): Promise<string>;
