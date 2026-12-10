@@ -133,7 +133,6 @@ export const defaultSettings: Settings = {
     library: [],
     corrections: [],
     examples: [],
-    pageLimit: 1,
     preferredLanguage: "posting",
   },
   answers: {

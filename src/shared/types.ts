@@ -145,7 +145,6 @@ export interface Profile {
   library: Section[];
   corrections: string[];
   examples: string[];
-  pageLimit: number;
   preferredLanguage: Language | "posting";
 }
 

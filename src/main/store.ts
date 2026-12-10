@@ -524,6 +524,14 @@ export class Store {
         this.db.exec("PRAGMA user_version=23");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 23) {
+      this.atomic(() => {
+        this.run(
+          "UPDATE kv SET value=json_remove(value,'$.profile.pageLimit') WHERE key='settings'",
+        );
+        this.db.exec("PRAGMA user_version=24");
+      });
+    }
     // This connection owns the live feed. SQLite rolls its journal back with the write.
     this.db.exec(`
       CREATE TEMP TABLE live_changes (version INTEGER PRIMARY KEY, job_id INTEGER, task_id INTEGER);

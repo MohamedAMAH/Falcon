@@ -119,7 +119,6 @@ export function sampleProfile() {
     approved: { en: true, de: true },
     originalLanguage: "en",
     updatedAt: "2026-11-10T12:00:00Z",
-    pageLimit: 1,
     preferredLanguage: "posting",
     corrections: [],
     examples: [],

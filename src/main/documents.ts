@@ -1232,6 +1232,26 @@ export async function tailor(
     throw new Error(
       `Open Documents & profile and confirm your ${language === "de" ? "German" : "English"} CV details first.`,
     );
+  const print = options.render ?? renderPdf;
+  const original = profile.masters[profile.originalLanguage] ?? master;
+  const uploaded =
+    !cvLayout && profile.source
+      ? store
+          .documents()
+          .find(({ id, kind }) => id === profile.source && kind === "cv")
+      : undefined;
+  const originalPdf =
+    uploaded &&
+    (await readFile(
+      join(root, "originals", uploaded.id, uploaded.filename),
+    ).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    }));
+  const sourcePages =
+    cvLayout?.pages[profile.originalLanguage] ??
+    (originalPdf
+      ? (await PDFDocument.load(originalPdf)).getPageCount()
+      : (await print(resumeHtml(original, original.sections, ""))).pages);
   const sourceSections = [...master.sections, ...profile.library];
   const entries = new Map(
     sourceSections
@@ -1254,7 +1274,7 @@ export async function tailor(
     "Tailor documents",
     job.id,
     [
-      tailoringSkill(languageName, profile.pageLimit, writeLetter),
+      tailoringSkill(languageName, sourcePages, writeLetter),
       `Approved CV and library ${JSON.stringify({ masterSections: master.sections, librarySections: profile.library, corrections: profile.corrections })}`,
       `Comments ${task.payload.comments ?? ""}`,
       `Prior draft ${previous}`,
@@ -1302,7 +1322,6 @@ export async function tailor(
         };
       }),
   }));
-  const print = options.render ?? renderPdf;
   const folder = join(root, "tailored", folderName(job), `draft-${task.id}`);
   let cv;
   if (cvLayout) {
@@ -1313,7 +1332,7 @@ export async function tailor(
       { ...settings, models: settings.tailoringModels },
       "Tailor CV LaTeX",
       job.id,
-      tailorLatexSkill(languageName),
+      tailorLatexSkill(languageName, sourcePages),
       source,
       { ...content, sections, profile: response.profile },
       options.runner,
@@ -1324,10 +1343,10 @@ export async function tailor(
     cv = { buffer, pages: (await PDFDocument.load(buffer)).getPageCount() };
   } else {
     cv = await print(resumeHtml(master, sections, response.profile));
-    while (cv.pages > profile.pageLimit && condense(sections))
+    while (cv.pages > sourcePages && condense(sections))
       cv = await print(resumeHtml(master, sections, response.profile));
   }
-  if (!cvLayout && cv.pages <= profile.pageLimit) {
+  if (!cvLayout && cv.pages <= sourcePages) {
     for (const id of [...new Set(response.reserveIds)].slice(0, 6)) {
       const index = master.sections.findIndex(({ entries }) =>
         entries.some((entry) => entry.id === id),
@@ -1345,7 +1364,7 @@ export async function tailor(
       const candidate = await print(
         resumeHtml(master, sections, response.profile),
       );
-      if (candidate.pages <= profile.pageLimit) cv = candidate;
+      if (candidate.pages <= sourcePages) cv = candidate;
       else sections[index].entries = previous;
     }
   }
@@ -1390,13 +1409,12 @@ export async function tailor(
     files,
     folder,
     pages: cv.pages,
-    status:
-      cv.pages <= profile.pageLimit && letterFits ? "ready" : "needs-review",
+    status: cv.pages <= sourcePages && letterFits ? "ready" : "needs-review",
     notes:
-      cv.pages <= profile.pageLimit
+      cv.pages <= sourcePages
         ? letterFits
           ? `${cv.pages} CV ${cv.pages === 1 ? "page" : "pages"}${letter ? " · 1 cover letter page" : ""}`
           : `The cover letter is ${letter?.pages} pages. Revise it to fit on one page.`
-        : `The CV still takes ${cv.pages} pages. Review the wording locks and mandatory entries.`,
+        : `The tailored CV is ${cv.pages} pages. Review the wording and entries to fit the original ${sourcePages === 1 ? "page" : `${sourcePages} pages`}.`,
   });
 }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import type { Settings } from "../../shared/types";
 import { LiveAnswers, LiveSearch, setupFormId } from "../setup/live-forms";
-import { Section, Stepper, Switch } from "../setup/steps";
+import { Section, Switch } from "../setup/steps";
 import { SaveActions, SaveButton, SaveReveal, type ScreenProps } from "../ui";
 import { isActive, laneLabels } from "./live";
 import { cx, useDash } from "./state";
@@ -97,9 +97,7 @@ export function TailoringSettings() {
 function TailoringForm({ data, onSave, onDirtyChange }: UserFormProps) {
   const { profile } = data.settings;
   const [language, setLanguage] = useState(profile.preferredLanguage);
-  const [pages, setPages] = useState(profile.pageLimit);
-  const dirty =
-    language !== profile.preferredLanguage || pages !== profile.pageLimit;
+  const dirty = language !== profile.preferredLanguage;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   return (
     <form
@@ -110,7 +108,6 @@ function TailoringForm({ data, onSave, onDirtyChange }: UserFormProps) {
           profile: {
             ...profile,
             preferredLanguage: language,
-            pageLimit: pages,
           },
         });
       }}
@@ -139,20 +136,6 @@ function TailoringForm({ data, onSave, onDirtyChange }: UserFormProps) {
             </button>
           ))}
         </div>
-      </div>
-      <div className="pv-row">
-        <span>
-          <strong>CV page limit</strong>
-          <small>Falcon tries to fit each tailored CV within this limit.</small>
-        </span>
-        <Stepper
-          label="CV page limit"
-          value={pages}
-          onChange={setPages}
-          min={1}
-          max={10}
-          unit={pages === 1 ? "page" : "pages"}
-        />
       </div>
     </form>
   );

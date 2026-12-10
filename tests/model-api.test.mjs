@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { PDFDocument } from "pdf-lib";
 import { Store } from "../dist/desktop/main/store.js";
 import { Engine } from "../dist/desktop/main/engine.js";
 import { checkApifyToken } from "../dist/desktop/main/apify-usage.js";
@@ -350,7 +351,24 @@ test("CV translation, tailoring, and application answers use their selected API 
   const store = workspace(t);
   const root = await mkdtemp(join(tmpdir(), "falcon-api-documents-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const profile = { ...sampleProfile(), coverLetter: false, library: [] };
+  const profile = {
+    ...sampleProfile(),
+    source: "uploaded-cv",
+    coverLetter: false,
+    library: [],
+  };
+  const originalFolder = join(root, "originals", profile.source);
+  const original = await PDFDocument.create();
+  original.addPage();
+  original.addPage();
+  await mkdir(originalFolder, { recursive: true });
+  await writeFile(join(originalFolder, "resume.pdf"), await original.save());
+  store.saveDocument({
+    id: profile.source,
+    filename: "resume.pdf",
+    kind: "cv",
+    imported: new Date().toISOString(),
+  });
   const settings = {
     ...store.settings(),
     profile,
@@ -383,6 +401,10 @@ test("CV translation, tailoring, and application answers use their selected API 
       if (request.model === "gpt-6.2-sol") {
         if (request.text.format.schema.properties.tex)
           return openAiResponse({ tex: latex });
+        assert.match(
+          JSON.stringify(request.input),
+          /source document’s 2 pages/,
+        );
         return openAiResponse({
           profile: "Engineering experience.",
           selections: [
@@ -424,9 +446,10 @@ test("CV translation, tailoring, and application answers use their selected API 
       new Response(
         "<h1>Software Engineer</h1><p>Build and maintain data pipelines in Python.</p>",
       ),
-    render: async () => ({ buffer: Buffer.from("%PDF-fixture"), pages: 1 }),
+    render: async () => ({ buffer: Buffer.from("%PDF-fixture"), pages: 2 }),
   });
   assert.equal(store.draftForTask(task.id).status, "ready");
+  assert.equal(store.draftForTask(task.id).pages, 2);
   assert.deepEqual(
     await matchApplicationAnswers(
       store,

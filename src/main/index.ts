@@ -530,10 +530,7 @@ function settingsPatch(patch: Partial<Settings>) {
     updated.contextChars > 2_000_000 ||
     !Number.isInteger(updated.preferences.intervalMinutes) ||
     updated.preferences.intervalMinutes < 15 ||
-    !["posting", "en", "de"].includes(updated.profile.preferredLanguage) ||
-    !Number.isInteger(updated.profile.pageLimit) ||
-    updated.profile.pageLimit < 1 ||
-    updated.profile.pageLimit > 10
+    !["posting", "en", "de"].includes(updated.profile.preferredLanguage)
   ) {
     throw new Error("Check the settings values before saving.");
   }
@@ -576,7 +573,6 @@ function settingsPatch(patch: Partial<Settings>) {
       masters: settings.profile.masters,
       library: settings.profile.library,
       corrections: settings.profile.corrections,
-      pageLimit: settings.profile.pageLimit,
       preferredLanguage: settings.profile.preferredLanguage,
     });
     if (JSON.stringify(master(current)) !== JSON.stringify(master(updated)))
