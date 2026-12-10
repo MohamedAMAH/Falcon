@@ -58,6 +58,7 @@ import {
   exercisePortal,
   formAnswers,
   newApplication,
+  prepareApplication,
   queueApplication,
 } from "../dist/desktop/main/applications.js";
 import {
@@ -2172,6 +2173,112 @@ test("sorting distinguishes invalid JSON from invalid passage references and pre
       /invalid posting passage reference/i,
     );
   }
+});
+
+test("sorting keeps explicit experience and German requirements with their posting evidence", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const profile = sampleProfile();
+  profile.corrections = ["German B2 · English C1"];
+  const settings = {
+    ...store.settings(),
+    profile,
+    jev: { sorting: true, inbox: false },
+  };
+  const german = "German at level C1 is required.";
+  const seniority =
+    "At least 5 years of commercial software development experience are required.";
+  const job = seed(store, { description: `${german}\n${seniority}` });
+  await sortJob(
+    store,
+    job,
+    settings,
+    settings.preferences,
+    async (_settings, prompt) => {
+      assert.match(prompt, /count overlapping periods once/);
+      return model({
+        verdict: "Filtered out",
+        reason:
+          "Both mandatory requirements exceed the candidate’s documented experience and German level.",
+        passages: [1, 2],
+        blockers: [
+          { kind: "german", passage: 1 },
+          { kind: "seniority", passage: 2 },
+        ],
+      });
+    },
+    async () => ({
+      eligibility: { noul: 0.1 },
+      language: { noul: 0.99 },
+      qualifications: { noul: 0.1 },
+      field: { noul: 0.9 },
+    }),
+  );
+  assert.deepEqual(store.job(job).decision.blockers, [
+    { kind: "german", quote: german },
+    { kind: "seniority", quote: seniority },
+  ]);
+  for (const [index, [description, kind]] of [
+    ["Sehr gute Deutschkenntnisse in Wort und Schrift.", "german"],
+    ["Deutschkenntnisse auf Niveau B2 oder C1.", "german"],
+    ["Deutschkenntnisse auf Niveau C1 sind wünschenswert.", "german"],
+    ["Mehrjährige Erfahrung in der Entwicklung ist erforderlich.", "seniority"],
+  ].entries()) {
+    const id = seed(store, {
+      description,
+      externalId: `fit-${index}`,
+      url: `https://jobs.example.com/fit-${index}`,
+      title: `Software Engineer ${index}`,
+    });
+    let attempts = 0;
+    await sortJob(store, id, settings, settings.preferences, () => {
+      const blockers = ++attempts === 1 ? [{ kind, passage: 1 }] : [];
+      return model({
+        verdict: blockers.length ? "Filtered out" : "Possible match",
+        reason: "Check the requirement.",
+        passages: [1],
+        blockers,
+      });
+    });
+    assert.equal(attempts, 2);
+    assert.equal(store.job(id).decision.verdict, "Possible match");
+    assert.equal(store.job(id).decision.blockers, undefined);
+  }
+});
+
+test("unresolved jobs unlock manual application only after sorting settles and require draft approval", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const settings = store.settings();
+  settings.profile.cvMode = "latex";
+  store.set("settings", settings);
+  const id = seed(store);
+  store.enqueue("sorting", id);
+  assert.throws(() => store.reviewableJob(id), /Wait for sorting/);
+  const sorting = store.claim("sorting");
+  assert.throws(
+    () => queueApplication(store, id, undefined, true, true),
+    /Wait for sorting/,
+  );
+  store.settle(sorting.id, "waiting");
+  assert.throws(() => store.reviewableJob(id), /Wait for sorting/);
+  store.settle(sorting.id, "failed");
+  assert.equal(store.reviewableJob(id).decision, null);
+  queueApplication(store, id, undefined, true, true);
+  assert.equal(store.application(id).state, "queued");
+  const applying = store.claim("applying");
+  assert.match(
+    (await prepareApplication(store, "", applying, settings)).wait,
+    /Waiting/,
+  );
+  const tailoring = store.claim("tailoring");
+  store.saveDraft(tailoring.id, { jobId: id, status: "ready" });
+  store.settle(tailoring.id, "done");
+  await prepareApplication(store, "", applying, settings, () =>
+    assert.fail("Unapproved CV reached the employer"),
+  );
+  assert.equal(store.application(id).state, "needs-input");
+  assert.match(store.application(id).details, /Approve a tailored CV/);
 });
 
 test("sorting recovery requeues unresolved legacy failures once and preserves the paused workspace", async () => {

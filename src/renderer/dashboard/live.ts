@@ -226,11 +226,13 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   const drafts = new Map<number, Snapshot["drafts"][number]>();
   for (const draft of data.drafts)
     if (!drafts.has(draft.jobId)) drafts.set(draft.jobId, draft);
-  const tailoring = new Set(
-    data.queues
-      .filter((task) => task.lane === "tailoring" && isActive(task))
-      .map((task) => task.jobId),
-  );
+  const sorting = new Set<number>();
+  const tailoring = new Set<number>();
+  for (const task of data.queues) {
+    if (!isActive(task)) continue;
+    if (task.lane === "sorting") sorting.add(task.jobId);
+    if (task.lane === "tailoring") tailoring.add(task.jobId);
+  }
   const sourceNames = new Map(
     data.settings.sources.map((source) => [source.id, source.label]),
   );
@@ -262,6 +264,8 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
         job.id > (data.jobsSeenThrough ?? 0) &&
         types.every((type) => job.id > (data.jobsSeenByType?.[type] ?? 0)),
       verdict: job.decision ? verdicts[job.decision.verdict] : "pending",
+      sorting: !job.decision && sorting.has(job.id),
+      blockers: job.decision?.blockers?.map(({ kind }) => kind),
       reason: job.decision?.reason ?? job.review ?? "Waiting for sorting.",
       draft: tailoring.has(job.id)
         ? "tailoring"

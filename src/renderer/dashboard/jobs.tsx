@@ -21,8 +21,14 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
-import { ago, verdictLabel, type DashboardJob, type Verdict } from "./data";
-import type { Draft, JobSummary } from "../../shared/types";
+import {
+  ago,
+  blockerLabels,
+  verdictLabel,
+  type DashboardJob,
+  type Verdict,
+} from "./data";
+import type { Draft, FitBlocker, JobSummary } from "../../shared/types";
 import { Dropdown } from "../dropdown";
 import { JobList } from "./job-list";
 import { ApplicationDetails, PdfPreview } from "./details";
@@ -47,6 +53,8 @@ const views: { id: View; label: string }[] = [
   { id: "filtered", label: "Filtered out" },
 ];
 const order: Verdict[] = ["strong", "possible", "pending", "filtered"];
+const blockers = Object.entries(blockerLabels) as [FitBlocker, string][];
+type FitFilter = Verdict | FitBlocker;
 const sourceLabel = (name: string) =>
   name === "Bundesagentur für Arbeit" ? "Arbeitsagentur" : name;
 
@@ -166,7 +174,7 @@ export function Jobs() {
   const [query, setQuery] = useState("");
   const searchQuery = useDeferredValue(query);
   const [sort, setSort] = useState<"best" | "newest">("best");
-  const [fitFilter, setFitFilter] = useState<Verdict[]>([]);
+  const [fitFilter, setFitFilter] = useState<FitFilter[]>([]);
   const [placeFilter, setPlaceFilter] = useState<number[]>([]);
   const [kindFilter, setKindFilter] = useState<string[]>([]);
   const [sourceList, setSourceList] = useState<string[]>(
@@ -199,7 +207,12 @@ export function Jobs() {
     const words = searchQuery.toLowerCase().split(/\s+/).filter(Boolean);
     return jobs
       .filter((job) => inView(job, view))
-      .filter((job) => !fitFilter.length || fitFilter.includes(job.verdict))
+      .filter(
+        (job) =>
+          !fitFilter.length ||
+          fitFilter.includes(job.verdict) ||
+          job.blockers?.some((kind) => fitFilter.includes(kind)),
+      )
       .filter((job) => !placeFilter.length || placeFilter.includes(job.place))
       .filter(
         (job) =>
@@ -233,18 +246,22 @@ export function Jobs() {
   const original = data.jobs.find((job) => job.id === current?.id);
   const counts = useMemo(() => {
     const verdicts = new Map<Verdict, number>();
+    const blocking = new Map<FitBlocker, number>();
     const places = new Map<number, number>();
     const sources = new Map<string, number>();
     let unseen = 0;
     for (const job of jobs) {
       if (job.isNew) unseen++;
       verdicts.set(job.verdict, (verdicts.get(job.verdict) ?? 0) + 1);
+      for (const kind of job.blockers ?? [])
+        blocking.set(kind, (blocking.get(kind) ?? 0) + 1);
       places.set(job.place, (places.get(job.place) ?? 0) + 1);
       for (const source of job.sourceIds)
         sources.set(source, (sources.get(source) ?? 0) + 1);
     }
     return {
       verdicts,
+      blocking,
       places,
       sources,
       views: {
@@ -377,6 +394,19 @@ export function Jobs() {
                 dot={<i className={cx("db-fdot", `is-${verdict}`)} />}
                 label={verdictLabel[verdict]}
                 count={counts.verdicts.get(verdict) ?? 0}
+              />
+            ))}
+            {blockers.map(([kind, label]) => (
+              <Option
+                key={kind}
+                checked={fitFilter.includes(kind)}
+                onClick={() => {
+                  if (view === "matches") setView("filtered");
+                  setFitFilter(toggle(fitFilter, kind));
+                }}
+                dot={<i className="db-fdot is-filtered" />}
+                label={label}
+                count={counts.blocking.get(kind) ?? 0}
               />
             ))}
           </Group>
@@ -532,10 +562,13 @@ function Reader({
     section === "application",
   );
   const application = data.applications.find((item) => item.jobId === job.id);
+  const sorting = job.sorting;
+  const needsVerdict = !original.decision && !sorting;
   const originalCv = data.documents.find(
     ({ id, kind }) => kind === "cv" && id === data.settings.profile.source,
   );
   const canApplyWithOriginal =
+    !sorting &&
     data.settings.profile.cvMode !== "latex" &&
     !!originalCv &&
     job.verdict !== "filtered" &&
@@ -546,6 +579,12 @@ function Reader({
         application.originalCvId &&
         application.originalCvId !== originalCv.id &&
         !application.preparedAnswers));
+  const canApplyAfterReview =
+    needsVerdict &&
+    !application &&
+    (data.settings.profile.cvMode !== "original-pdf" || !!originalCv);
+  const applyWithOriginal =
+    data.settings.profile.cvMode !== "latex" && !!originalCv;
   const related = data.applications.find(
     (item) =>
       item.jobId !== job.id &&
@@ -577,6 +616,9 @@ function Reader({
       <div className="db-reader-tags">
         <NewDot on={job.isNew} />
         <VerdictTag verdict={job.verdict} />
+        {job.blockers?.map((kind) => (
+          <Tag key={kind}>{blockerLabels[kind]}</Tag>
+        ))}
         <PlaceTag job={job} />
         <Tag>{job.kind}</Tag>
         {job.mode && <Tag>{job.mode}</Tag>}
@@ -635,7 +677,13 @@ function Reader({
 
       <section className="db-why">
         <h3>Sorting decision</h3>
-        <p>{job.reason}</p>
+        <p>
+          {sorting
+            ? "Manual actions are available when sorting finishes."
+            : needsVerdict && !original.review
+              ? "Falcon has no verdict for this posting. You can decide how to proceed."
+              : job.reason}
+        </p>
         {original.review && original.decision && (
           <p className="db-flag">
             <AlertTriangle size={14} />
@@ -645,20 +693,73 @@ function Reader({
         {original.decision?.evidence.map((quote, index) => (
           <blockquote key={index}>{quote}</blockquote>
         ))}
-        <Field label="Change verdict">
-          <Dropdown
-            value={original.decision?.verdict ?? ""}
-            options={[
-              { value: "", label: "Choose a verdict" },
-              "Strong match",
-              "Possible match",
-              "Filtered out",
-            ]}
-            onChange={(verdict) => {
-              if (verdict) void run({ type: "decision", id: job.id, verdict });
-            }}
-          />
-        </Field>
+        {original.decision?.blockers
+          ?.filter(({ quote }) => !original.decision?.evidence.includes(quote))
+          .map(({ kind, quote }) => (
+            <blockquote key={kind}>{quote}</blockquote>
+          ))}
+        {needsVerdict && (
+          <div className="db-actions">
+            <button
+              type="button"
+              className="db-button"
+              onClick={() =>
+                void run({ type: "decision", id: job.id, verdict: "Fits" })
+              }
+            >
+              <Check size={15} /> Fits
+            </button>
+            <button
+              type="button"
+              className="db-button"
+              onClick={() =>
+                void run({
+                  type: "decision",
+                  id: job.id,
+                  verdict: "Filtered out",
+                })
+              }
+            >
+              Exclude
+            </button>
+            {canApplyAfterReview && (
+              <button
+                type="button"
+                className="db-button"
+                disabled={startingOriginal}
+                onClick={async () => {
+                  setStartingOriginal(true);
+                  try {
+                    if (await run({ type: "apply-after-review", id: job.id }))
+                      setShowApplication(true);
+                  } finally {
+                    setStartingOriginal(false);
+                  }
+                }}
+              >
+                <Send size={15} />{" "}
+                {applyWithOriginal ? "Apply with original CV" : "Apply"}
+              </button>
+            )}
+          </div>
+        )}
+        {original.decision && (
+          <Field label="Change verdict">
+            <Dropdown
+              value={original.decision?.verdict ?? ""}
+              options={[
+                { value: "", label: "Choose a verdict" },
+                "Strong match",
+                "Possible match",
+                "Filtered out",
+              ]}
+              onChange={(verdict) => {
+                if (verdict)
+                  void run({ type: "decision", id: job.id, verdict });
+              }}
+            />
+          </Field>
+        )}
       </section>
 
       <section className="db-docs" ref={draftSection} tabIndex={-1}>
@@ -671,6 +772,8 @@ function Reader({
               ? "Falcon sends your original CV with a cover letter for each job."
               : "Falcon uses your original PDF for every application."}
           </p>
+        ) : sorting ? (
+          <p>Tailoring is available when sorting finishes.</p>
         ) : (
           <Drafts job={job} />
         )}
@@ -679,7 +782,7 @@ function Reader({
       <section className="db-docs" ref={applySection} tabIndex={-1}>
         <header>
           <h3>Application</h3>
-          {!application && (
+          {!application && !sorting && (
             <button
               type="button"
               className="db-link"
@@ -690,7 +793,7 @@ function Reader({
             </button>
           )}
         </header>
-        {canApplyWithOriginal && (
+        {canApplyWithOriginal && !canApplyAfterReview && (
           <div className="db-tailor">
             <span>
               <strong>Original CV</strong>
@@ -725,7 +828,7 @@ function Reader({
                 : " · Original CV")}
           </p>
         )}
-        {(application || showApplication) && (
+        {!sorting && (application || showApplication) && (
           <ApplicationDetails
             data={data}
             run={run}
@@ -785,6 +888,7 @@ function Drafts({ job }: { job: DashboardJob }) {
   const canApply =
     !!draft?.approvedAt &&
     !tailoring &&
+    !job.sorting &&
     job.verdict !== "filtered" &&
     (!application ||
       (!application.autoSubmit &&

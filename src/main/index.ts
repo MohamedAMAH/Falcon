@@ -988,12 +988,27 @@ async function run(command: Command) {
       app.setLoginItemSettings({ openAtLogin: command.enabled });
       return;
     case "decision": {
-      const job = store.job(command.id);
+      const job = store.reviewableJob(command.id);
+      const { decision } = job;
+      const assessment =
+        decision?.method === "user" ? decision.assessment : decision;
+      const verdict =
+        command.verdict === "Fits"
+          ? assessment?.verdict === "Strong match"
+            ? "Strong match"
+            : "Possible match"
+          : command.verdict;
       store.decide(job.id, {
-        verdict: command.verdict,
-        reason: "You changed this decision.",
-        evidence: job.decision?.evidence ?? [],
+        verdict,
+        reason:
+          command.verdict === "Fits"
+            ? "You marked this posting as a fit."
+            : verdict === "Filtered out"
+              ? "You excluded this posting."
+              : "You changed this decision.",
+        evidence: assessment?.evidence ?? [],
         method: "user",
+        ...(assessment && { assessment }),
       });
       return;
     }
@@ -1111,7 +1126,7 @@ async function run(command: Command) {
     case "save-master":
       return saveMaster(store, command.resume, command.approved);
     case "tailor": {
-      store.job(command.id);
+      store.reviewableJob(command.id);
       if (store.settings().profile.cvMode === "original-pdf")
         throw new Error("This setup uses your original PDF for applications.");
       if (
@@ -1136,6 +1151,22 @@ async function run(command: Command) {
       queueApplication(store, command.id, command.draftId, !fixture);
       engine.tick();
       return;
+    case "apply-after-review": {
+      const job = store.reviewableJob(command.id);
+      if (job.decision)
+        throw new Error(
+          "Use the application controls for the current verdict.",
+        );
+      const { profile } = store.settings();
+      const draft = store.drafts().find((item) => item.jobId === job.id);
+      const selected =
+        profile.cvMode !== "latex" && profile.source
+          ? { originalCvId: profile.source }
+          : draft?.id;
+      queueApplication(store, job.id, selected, !fixture, true);
+      engine.tick();
+      return;
+    }
     case "apply-original": {
       const { source } = store.settings().profile;
       if (!source)
@@ -1172,7 +1203,7 @@ async function run(command: Command) {
       return;
     }
     case "record-application": {
-      const job = store.job(command.id);
+      const job = store.reviewableJob(command.id);
       if (store.active("applying", job.id))
         throw new Error("Wait for Falcon to finish this application first.");
       const existing =

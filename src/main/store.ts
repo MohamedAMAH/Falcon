@@ -835,6 +835,12 @@ export class Store {
       (sources[Number(row.job_id)] ??= []).push(String(row.source));
     return sources;
   }
+  reviewableJob(id: number) {
+    const job = this.job(id);
+    if (!job.decision && this.active("sorting", id))
+      throw new Error("Wait for sorting to finish for this posting.");
+    return job;
+  }
   decide(id: number, decision: Decision | null, review: string | null = null) {
     this.summaries.delete(id);
     this.run(

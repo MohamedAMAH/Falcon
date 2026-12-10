@@ -174,8 +174,9 @@ export function queueApplication(
   jobId: number,
   selected?: number | { originalCvId: string },
   autoSubmit = false,
+  allowDraftPreparation = false,
 ) {
-  const job = store.job(jobId);
+  const job = store.reviewableJob(jobId);
   const route = canonicalRoute(job.route ?? job.url);
   if (
     store.row(
@@ -221,7 +222,12 @@ export function queueApplication(
     !originalCvId && typeof selected === "number"
       ? store.draft(selected)
       : null;
-  if (profile.cvMode === "latex" && !draft?.approvedAt)
+  let revision = originalCvId ? null : store.activeTask("tailoring", jobId);
+  const reviewDraft =
+    allowDraftPreparation &&
+    !originalCvId &&
+    (!!revision || !draft?.approvedAt || draft.status !== "ready");
+  if (profile.cvMode === "latex" && !draft?.approvedAt && !reviewDraft)
     throw new Error("Approve a tailored CV for this job before applying.");
   if (
     !originalCvId &&
@@ -229,14 +235,13 @@ export function queueApplication(
     (!draft || draft.jobId !== jobId)
   )
     throw new Error("Choose a draft belonging to this job.");
-  let revision = originalCvId ? null : store.activeTask("tailoring", jobId);
   store.atomic(() => {
     store.run("DELETE FROM kv WHERE key=?", `application-browser:${jobId}`);
     if (
       !draft &&
       !originalCvId &&
       !revision &&
-      !store.drafts().some((item) => item.jobId === jobId)
+      (reviewDraft || !store.drafts().some((item) => item.jobId === jobId))
     ) {
       store.enqueue("tailoring", jobId);
       revision = store.activeTask("tailoring", jobId);
@@ -248,12 +253,15 @@ export function queueApplication(
         ? "Preparing the application with your original CV."
         : revision
           ? "Waiting for this job’s tailoring."
-          : "",
-      autoSubmit,
+          : reviewDraft
+            ? "Waiting for your approval of the tailored CV."
+            : "",
+      autoSubmit: autoSubmit && !reviewDraft,
     });
     store.enqueue("applying", jobId, {
       draftId: revision ? undefined : draft?.id,
       tailoringTaskId: revision?.id,
+      ...(reviewDraft && { reviewDraft: true }),
     });
   });
 }
@@ -294,7 +302,10 @@ export async function prepareApplication(
         ? "The requested tailoring did not produce a ready draft. Review the result and choose a version before continuing."
         : "Review a ready draft before continuing.",
     );
-  if (settings.profile.cvMode === "latex" && !draft?.approvedAt)
+  if (
+    (settings.profile.cvMode === "latex" || task.payload.reviewDraft) &&
+    !draft?.approvedAt
+  )
     return block("Approve a tailored CV for this job before applying.");
   if (job.decision?.verdict === "Filtered out")
     return block("Review or reverse the job’s exclusion before applying.");

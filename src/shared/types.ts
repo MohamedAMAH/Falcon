@@ -266,11 +266,18 @@ export interface Posting {
   validThrough: string | null;
 }
 
-export interface Decision {
+export type FitBlocker = "seniority" | "german";
+
+export interface FitAssessment {
   verdict: Verdict;
   reason: string;
   evidence: string[];
   method: "rules" | "subscription" | "jev" | "user";
+  blockers?: { kind: FitBlocker; quote: string }[];
+}
+
+export interface Decision extends FitAssessment {
+  assessment?: FitAssessment;
 }
 
 export interface Job extends Posting {
@@ -340,6 +347,7 @@ export interface QueueItem {
     draftId?: number;
     runId?: number;
     tailoringTaskId?: number;
+    reviewDraft?: true;
   };
   message: string;
   availableAt: string;
@@ -516,7 +524,7 @@ export type Command =
   | { type: "mark-jobs-seen"; through: number }
   | { type: "weekly-application-goal"; goal: number }
   | { type: "launch-at-login"; enabled: boolean }
-  | { type: "decision"; id: number; verdict: Verdict }
+  | { type: "decision"; id: number; verdict: Verdict | "Fits" }
   | { type: "import"; kind: DocumentRecord["kind"] }
   | { type: "stage-attachment"; id: string }
   | { type: "open-staged-attachment"; id: string }
@@ -532,6 +540,7 @@ export type Command =
   | { type: "tailor"; id: number; comments: string }
   | { type: "approve-draft"; id: number }
   | { type: "apply"; id: number; draftId?: number; reviewed?: true }
+  | { type: "apply-after-review"; id: number }
   | { type: "apply-original"; id: number }
   | {
       type: "application-outcome";

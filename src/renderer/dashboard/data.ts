@@ -1,3 +1,5 @@
+import type { FitBlocker } from "../../shared/types";
+
 export type Verdict = "strong" | "possible" | "filtered" | "pending";
 export type Stage =
   | "none"
@@ -23,6 +25,8 @@ export interface DashboardJob {
   postedHoursAgo: number;
   isNew: boolean;
   verdict: Verdict;
+  sorting: boolean;
+  blockers?: FitBlocker[];
   reason: string;
   draft: "none" | "tailoring" | "ready" | "approved";
   stage: Stage;
@@ -81,6 +85,11 @@ export const verdictLabel: Record<Verdict, string> = {
   pending: "Awaiting verdict",
   filtered: "Filtered out",
 };
+
+export const blockerLabels = {
+  seniority: "Too senior",
+  german: "German required",
+} satisfies Record<FitBlocker, string>;
 
 export function ago(hours: number) {
   if (hours < 1) return "Just now";

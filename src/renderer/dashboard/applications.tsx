@@ -79,6 +79,7 @@ export function Applications() {
                       )}
                       {stage.id === "to-apply" &&
                         job.draft === "approved" &&
+                        !job.sorting &&
                         job.verdict !== "filtered" && (
                           <button
                             type="button"
