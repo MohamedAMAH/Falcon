@@ -23,6 +23,9 @@ import {
   type Opportunity,
 } from "../shared/opportunities.js";
 import { isGermanCity } from "../shared/places.js";
+import { isEmployer } from "../shared/employers.js";
+import { collectEmployer } from "./employer-collect.js";
+import { canReadEmployerInBrowser, employerBrowser } from "./employer-browser.js";
 import {
   agencyLocationKey,
   agencyLocations,
@@ -383,11 +386,13 @@ export async function publicGet(
   raw: string,
   transport: Transport = fetch,
   headers?: HeadersInit,
+  preserveUrl = false,
 ) {
   let next = raw;
   for (let redirects = 0; redirects < 8; redirects++) {
-    const href =
+    const checked =
       transport === fetch ? await publicAddress(next) : canonicalRoute(next);
+    const href = preserveUrl ? new URL(next).href : checked;
     const response = await transport(href, {
       headers,
       redirect: "manual",
@@ -1246,6 +1251,53 @@ export async function collectSource(
         result.state = result.pages ? "partial" : "failed";
         result.message = `Could not read ${[...skipped.values()].join(", ")}. Falcon will retry on the next search.`;
       }
+    } else if (isEmployer(source.id)) {
+      let browser: ReturnType<typeof employerBrowser> | undefined;
+      const collected = await collectEmployer(source.id, {
+        searchStart,
+        previous: options.previousPosting,
+        previousSuccessfulAt: options.previousSuccessfulSearchAt,
+        pace: transport === fetch,
+        request: async (href, init) => {
+          if (browser) return browser.read(href);
+          let response: Response;
+          if (init?.method === "POST") {
+            if (transport === fetch) await publicAddress(href);
+            else canonicalRoute(href);
+            response = await transport(new URL(href).href, {
+                ...init, redirect: "error", signal: AbortSignal.timeout(20_000),
+            });
+          } else {
+            ({ response } = await publicGet(href, transport, init?.headers, true));
+          }
+          if (!response.ok) {
+            await response.body?.cancel();
+            if (response.status === 403 && transport === fetch &&
+              init?.method !== "POST" && canReadEmployerInBrowser(source.id)) {
+              browser = employerBrowser(source.id);
+              return browser.read(href);
+            }
+            throw new SourceHttpError(response.status);
+          }
+          return response.text();
+        },
+        onPage: () => { result.pages++; emit(); },
+        save: async (item) => {
+          const sourceText = item.description || "";
+          const description = plain(sourceText);
+          const work = item.workMode || "";
+          const mode = /hybrid|home.?office|mobil/i.test(work) ? "hybrid"
+            : /remote|telecommute|virtual/i.test(work) ? "remote"
+            : /on.?site|vor ort|office/i.test(work) ? "on-site" : null;
+          await save(posting(source.id, item.id, item.url, {
+            title: item.title, company: item.company, places: item.places, mode,
+            ...opportunityFields(item.title, item.employment),
+            postedAt: item.postedAt ?? null, validThrough: item.validThrough ?? null,
+            sourceText, description, complete: Boolean(description), sourceUpdatedAt: item.checkedAt,
+          }), false);
+        },
+      }).finally(async () => { await browser?.close(); });
+      Object.assign(result, collected);
     } else if (Object.hasOwn(actorIds, source.id)) {
       if (!options.allowPaid || !options.apify || source.budget < 1) {
         result.state = "budget";
@@ -1318,7 +1370,7 @@ export async function collectSource(
     } else throw new Error("No adapter is available for this source.");
     if (result.state === "running") result.state = "complete";
   } catch (error) {
-    result.state = "failed";
+    result.state = isEmployer(source.id) && result.count > 0 ? "partial" : "failed";
     result.message =
       error instanceof Error &&
       /^Source returned HTTP|^The source |^The paid source |^No adapter/.test(

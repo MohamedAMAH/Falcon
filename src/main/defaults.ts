@@ -4,6 +4,7 @@ import {
   type SourceConfig,
   DEFAULT_CONCURRENCY,
 } from "../shared/types.js";
+import { employerSources } from "../shared/employers.js";
 
 export const places = [
   "Dortmund",
@@ -97,6 +98,7 @@ export const defaultSettings: Settings = {
     },
     xingSource,
     stellenwerkSource,
+    ...employerSources,
     {
       id: "linkedin",
       label: "LinkedIn through Apify",

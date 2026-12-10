@@ -20,6 +20,7 @@ import type {
 } from "../shared/types.js";
 import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types.js";
 import { defaultSettings, stellenwerkSource, xingSource } from "./defaults.js";
+import { employerSources, isEmployer } from "../shared/employers.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
 import { preferredOpportunityTypes } from "../shared/opportunities.js";
 import { normalizeFields } from "../shared/occupations.js";
@@ -532,6 +533,19 @@ export class Store {
         this.db.exec("PRAGMA user_version=24");
       });
     }
+    if ([24, 25].includes(Number(this.row("PRAGMA user_version")?.user_version))) {
+      this.atomic(() => {
+        const addEmployers = (sources: Settings["sources"]) => [
+          ...sources,
+          ...employerSources.filter((source) => !sources.some(({ id }) => id === source.id)),
+        ];
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) this.set("settings", { ...settings, sources: addEmployers(settings.sources) });
+        const { sources } = this.setupDrafts();
+        if (sources) this.saveSetupDraft({ sources: addEmployers(sources) });
+        this.db.exec("PRAGMA user_version=26");
+      });
+    }
     // This connection owns the live feed. SQLite rolls its journal back with the write.
     this.db.exec(`
       CREATE TEMP TABLE live_changes (version INTEGER PRIMARY KEY, job_id INTEGER, task_id INTEGER);
@@ -724,6 +738,7 @@ export class Store {
     const id = Number(origin?.job_id ?? duplicate?.id ?? 0);
     let jobId = id;
     const normalized = { ...posting, route, url };
+    let completed = posting.complete && !id;
     if (!id) {
       jobId = Number(
         this.run(
@@ -737,10 +752,11 @@ export class Store {
       );
     } else {
       const current = this.job(id);
+      completed = !current.complete && posting.complete;
       if (
         !current.complete ||
         (current.source === posting.source &&
-          (posting.complete || current.externalId === posting.externalId))
+          (posting.complete || (!isEmployer(posting.source) && current.externalId === posting.externalId)))
       ) {
         this.summaries.delete(id);
         if (
@@ -772,7 +788,7 @@ export class Store {
       jobId,
       encode(normalized),
     );
-    return { jobId, added: !id };
+    return { jobId, added: !id, completed };
   }
   private jobMetadata(row: Record<string, unknown>) {
     return {

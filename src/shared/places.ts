@@ -149,6 +149,25 @@ export function isGermanCity(name: string) {
   return statesByCity.has(foldPlace(name));
 }
 
+const postingCityNames = new Map(
+  cityRecords.flatMap(({ name }) => [
+    [foldPlace(name), name] as const,
+    [foldPlace(name.toLocaleLowerCase("de").replaceAll("ä", "ae").replaceAll("ö", "oe").replaceAll("ü", "ue")), name] as const,
+  ]),
+);
+for (const [alias, name] of Object.entries({
+  Munich: "München", Cologne: "Köln", Nuremberg: "Nürnberg",
+  "Frankfurt a. M.": "Frankfurt am Main", "Frankfurt/Main": "Frankfurt am Main",
+  "Frankfurt (Main)": "Frankfurt am Main", "Frankfurt": "Frankfurt am Main",
+}))
+  postingCityNames.set(foldPlace(alias), name);
+
+export function germanPostingCity(value: string) {
+  const place = value.replace(/^(?:Germany|Deutschland|DEU?|\d{5})[\s,–-]+/i, "");
+  const clean = place.split(/\s+-\s+|,/)[0].trim();
+  return postingCityNames.get(foldPlace(clean));
+}
+
 function option(identity: PlaceIdentity, hint: string): PlaceOption {
   const label = placeLabel(identity);
   return {

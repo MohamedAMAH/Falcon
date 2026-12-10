@@ -19,6 +19,7 @@ import type {
 import { fields as allFields, normalizeFields } from "../../shared/occupations";
 import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
+import { isEmployer } from "../../shared/employers";
 import { useSetupDraft, useSetupSecret } from "../setup-draft";
 import type { Run } from "../ui";
 import {
@@ -535,12 +536,13 @@ export function LiveSources({
   const latest = data.searches[0];
   const name = (source: (typeof sources)[number]) =>
     source.label.replace(/ through Apify$/, "");
-  /* Turns the ticked sources of one group on; a paid source starts at its
-     recommended number of results. */
-  const choose = (paid: boolean, ids: string[]) =>
+  type Group = "paid" | "free" | "employers";
+  const belongsTo = (source: (typeof sources)[number], group: Group) =>
+    isEmployer(source.id) ? group === "employers" : source.paid ? group === "paid" : group === "free";
+  const choose = (group: Group, ids: string[]) =>
     setSources((current) =>
       current.map((source) => {
-        if (source.paid !== paid) return source;
+        if (!belongsTo(source, group)) return source;
         const enabled = ids.includes(source.id);
         return {
           ...source,
@@ -552,11 +554,11 @@ export function LiveSources({
         };
       }),
     );
-  const group = (paid: boolean) => {
-    const list = sources.filter((source) => source.paid === paid);
+  const group = (kind: Group, label: string) => {
+    const list = sources.filter((source) => belongsTo(source, kind));
     return (
       <MultiChoices
-        label={paid ? "Paid sources" : "Free sources"}
+        label={label}
         layout="grid"
         options={list.map((source) => {
           const progress = latest?.results.find(
@@ -571,7 +573,7 @@ export function LiveSources({
           };
         })}
         values={list.filter((source) => source.enabled).map(({ id }) => id)}
-        onChange={(ids) => choose(paid, ids)}
+        onChange={(ids) => choose(kind, ids)}
       />
     );
   };
@@ -597,13 +599,19 @@ export function LiveSources({
         title="Which free sources should Falcon use?"
         hint="They work right away. No account needed."
       >
-        {group(false)}
+        {group("free", "Free sources")}
+      </Question>
+      <Question
+        title="Which employers should Falcon watch?"
+        hint="Falcon checks their careers sites and keeps their postings from anywhere in Germany."
+      >
+        {group("employers", "Favorite employers")}
       </Question>
       <Question
         title="Which big job boards should Falcon add?"
         hint="These run through Apify, which charges a little per result. Falcon makes no paid calls until you add a token."
       >
-        {group(true)}
+        {group("paid", "Paid sources")}
         {/* Paid extras slide open under the boards, like the rest of setup */}
         <div className="sp-paid-extras">
           {sources

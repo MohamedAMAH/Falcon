@@ -1,6 +1,7 @@
 import {
   areaCityNames,
   foldPlace,
+  germanPostingCity,
   nationwidePlace,
   placeLabel,
   stateCityNames,
@@ -12,6 +13,7 @@ import {
   primaryOpportunity,
 } from "../../shared/opportunities";
 import { gmailActivity } from "../../shared/gmail-activity";
+import { favoriteEmployers, isEmployer } from "../../shared/employers";
 import type {
   Application,
   JobSummary,
@@ -81,7 +83,7 @@ function matchingPlace(
   job: JobSummary,
   choices: ReturnType<typeof preparePlaces>,
 ) {
-  const names = job.places.map(cleanLocation);
+  const names = job.places.map((name) => cleanLocation(germanPostingCity(name) ?? name));
   const mode = job.mode;
   const rank = choices.findIndex(
     ({ place, names: included, nationwide }) =>
@@ -126,6 +128,11 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
   timeZone: "Europe/Berlin",
 });
+
+export function activityDate(timestamp: string) {
+  const date = new Date(timestamp);
+  return { day: dayFormat.format(date), at: timeFormat.format(date) };
+}
 
 /* Dashboard tasks and their wording for the activity log. */
 const sessionPhrases: Record<string, [done: string, doing: string]> = {
@@ -211,6 +218,8 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     data.settings.preferences.opportunities,
   ).map(opportunityLabel);
   const choices = preparePlaces(data.settings.preferences.places);
+  const isFavorite = favoriteEmployers(data.settings.sources);
+  const hasFavorites = data.settings.sources.some(({ id, enabled }) => enabled && isEmployer(id));
   const places = choices.map(({ place }, index) => ({
     name: placeLabel(place),
     hint: modeList(place.modes),
@@ -218,6 +227,7 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   }));
   const rankedPlaces = [
     ...places,
+    ...(hasFavorites ? [{ name: "Favorite employers", hint: "Anywhere in Germany", tone: "p-favorite" }] : []),
     { name: "Other", hint: "Outside your ranked places", tone: "p-other" },
   ];
   const applications = new Map(
@@ -247,17 +257,24 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     ]);
     const kinds = types.map(opportunityLabel);
     const primary = primaryOpportunity(types);
+    const origins = data.jobSources?.[job.id] ?? [job.source];
+    const normalPlace = matchingPlace(job, choices);
+    const favorite = normalPlace === choices.length && hasFavorites && isFavorite(job.company, origins) &&
+      (origins.some(isEmployer) || job.places.some((name) =>
+        germanPostingCity(name) || /\b(?:Germany|Deutschland|DEU?)\b/i.test(name),
+      ) || job.sourceLocations?.some(({ country }) => /^(?:DE|DEU|Germany|Deutschland)$/i.test(country)));
     const entry: DashboardJob = {
       id: job.id,
       title: job.title,
       company: job.company,
       city: job.places.join(" · "),
-      place: matchingPlace(job, choices),
+      place: normalPlace < choices.length ? normalPlace
+        : favorite ? places.length : rankedPlaces.length - 1,
       mode: job.mode ? modes[job.mode] : null,
       kind: primary ? opportunityLabel(primary) : "Type unspecified",
       kinds: kinds.length ? kinds : ["Type unspecified"],
       source: sourceNames.get(job.source) ?? job.source,
-      sourceIds: data.jobSources?.[job.id] ?? [job.source],
+      sourceIds: origins,
       hoursAgo: hoursSince(job.firstSeen, now),
       postedHoursAgo: hoursSince(job.postedAt ?? job.firstSeen, now),
       isNew:
@@ -289,6 +306,15 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     for (const result of run.results)
       if (!results.has(result.source))
         results.set(result.source, { result, started: run.started });
+  const sourceCounts = new Map<string, { found: number; fresh: number }>();
+  for (const job of jobs) {
+    for (const source of job.sourceIds) {
+      const count = sourceCounts.get(source) ?? { found: 0, fresh: 0 };
+      count.found++;
+      if (job.isNew) count.fresh++;
+      sourceCounts.set(source, count);
+    }
+  }
   const sources: Source[] = data.settings.sources.map((source) => {
     const last = results.get(source.id);
     const result = last?.result;
@@ -305,16 +331,16 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
                 result.state === "partial"
               ? "limited"
               : "ok";
-    const postings = jobs.filter((job) => matchesSource(job, source.id));
+    const { found, fresh } = sourceCounts.get(source.id) ?? { found: 0, fresh: 0 };
     return {
       id: source.id,
       name: source.label,
-      kind: source.paid ? "Apify" : "Free job board",
+      kind: isEmployer(source.id) ? "Company careers" : source.paid ? "Apify" : "Free job board",
       paid: source.paid,
       budget: source.budget,
       state,
-      found: postings.length,
-      fresh: postings.filter((job) => job.isNew).length,
+      found,
+      fresh,
       lastRun: last ? stamp(last.started) : null,
       note: result
         ? `${result.count} ${result.count === 1 ? "result" : "results"} · ${result.pages} ${result.pages === 1 ? "page" : "pages"}`
@@ -395,22 +421,27 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     ...data.sessions
       .filter(({ task }) => Object.hasOwn(sessionPhrases, sessionKey(task)))
       .slice(0, 100)
-      .map((session) => ({
-        at: session.at,
-        jobId: session.jobId ?? undefined,
-        text: sessionSentence(session, jobsById.get(session.jobId ?? -1)),
-        error: !/^accepted$/i.test(session.outcome),
-        lane: /\bmail|inbox/i.test(session.task)
-          ? ("Inbox" as const)
-          : activityLane(session.task),
-      })),
+      .map((session) => {
+        const job = jobsById.get(session.jobId ?? -1);
+        const error = !/^accepted$/i.test(session.outcome);
+        const sorted = sessionKey(session.task) === "sort posting" && !error;
+        return {
+          at: session.at,
+          jobId: session.jobId ?? undefined,
+          text: sorted && job ? job.title : sessionSentence(session, job),
+          ...(sorted && { status: "Sorted" as const }),
+          error,
+          lane: /\bmail|inbox/i.test(session.task)
+            ? ("Inbox" as const)
+            : activityLane(session.task),
+        };
+      }),
   ]
     .sort((a, b) => b.at.localeCompare(a.at))
     .map((item) => ({
       ...item,
       timestamp: item.at,
-      day: dayFormat.format(new Date(item.at)),
-      at: timeFormat.format(new Date(item.at)),
+      ...activityDate(item.at),
     }));
 
   const preferredJobs = preferredKinds.length

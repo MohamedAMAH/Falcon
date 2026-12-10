@@ -66,6 +66,7 @@ export interface ActivityItem {
   day: string;
   lane: "Search" | "Sorting" | "Tailoring" | "Applying" | "Inbox" | "General";
   text: string;
+  status?: "Sorted";
   error?: boolean;
   jobId?: number;
 }

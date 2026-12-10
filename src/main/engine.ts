@@ -18,6 +18,7 @@ import { sortJob } from "./decisions.js";
 import type { Jev } from "./jev.js";
 import { collectSource, type Transport } from "./sources.js";
 import type { XingSearchPosition } from "./xing.js";
+import { isEmployer } from "../shared/employers.js";
 
 type Handler = (item: QueueItem) => Promise<void | { wait: string }>;
 
@@ -187,9 +188,10 @@ export class Engine {
             current.criteria,
             (posting) => {
               this.store.atomic(() => {
-                const { jobId, added } = this.store.ingest(posting);
+                const { jobId, added, completed } = this.store.ingest(posting);
                 const job = this.store.job(jobId);
-                if (added || (!job.decision && job.complete && !job.review))
+                if (!job.decision && (completed || (job.complete && !job.review) ||
+                  (added && !isEmployer(source.id))))
                   this.store.enqueue("sorting", jobId, { runId: current.id });
               });
             },
@@ -201,7 +203,7 @@ export class Engine {
               apify: source.paid ? this.options.credential() : null,
               allowPaid: this.options.paid,
               fetch: this.options.transport,
-              ...((source.id === "arbeitnow" || source.id === "ba") && {
+              ...((source.id === "arbeitnow" || source.id === "ba" || isEmployer(source.id)) && {
                 searchStartedAt: current.started,
                 previousSuccessfulSearchAt:
                   this.store.lastSuccessfulSourceSearch(
@@ -209,7 +211,7 @@ export class Engine {
                     source.id === "ba" ? current.criteria : undefined,
                   ),
               }),
-              ...((source.id === "ba" || source.id === "xing") && {
+              ...((source.id === "ba" || source.id === "xing" || isEmployer(source.id)) && {
                 previousPosting: (id) =>
                   this.store.sourcePosting(source.id, id),
               }),

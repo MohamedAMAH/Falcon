@@ -544,6 +544,11 @@
 .db-place.p5 b {
   background: var(--p5);
 }
+.db-place.p-favorite b,
+.db-rank.p-favorite {
+  background: var(--p4);
+  color: var(--paper-hi);
+}
 .db-place.p-other b {
   background: var(--p6);
 }
@@ -1182,33 +1187,28 @@
 }
 .db-log-row {
   @apply grid;
-  grid-template-columns: 3.75rem 4.5rem minmax(0, 1fr);
-  @apply items-baseline;
-  column-gap: 16px;
-  padding: var(--row) 4px;
+  grid-template-columns: 3.75rem 5.25rem minmax(0, 1fr);
+  @apply items-center;
+  column-gap: 12px;
+  min-height: 40px;
+  padding: 6px 4px;
   border-top: 1px solid var(--line);
   font-size: 0.88rem;
 }
 .db-log-row time {
   @apply text-muted;
   font-size: 0.8rem;
-  @apply whitespace-nowrap;
+  @apply whitespace-nowrap tabular-nums;
 }
 .db-log-message {
   @apply min-w-0 overflow-hidden text-ellipsis whitespace-nowrap;
-}
-.db-log-scroll .db-row-text {
-  @apply min-w-0;
 }
 .db-log-row.is-error > .db-log-message {
   @apply text-rust;
   font-weight: 550;
 }
-.db-log-task {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-.db-log-task.is-continuation {
-  border-top: 1px solid var(--line);
+.db-log-row.has-action {
+  grid-template-columns: 3.75rem 5.25rem minmax(0, 1fr) auto;
 }
 .db-lane {
   justify-self: start;
@@ -1234,6 +1234,21 @@
 .db-lane.is-inbox {
   background: #e2e9ee;
   color: var(--p4);
+  box-shadow: none;
+}
+.db-lane.is-sorted, .db-lane.is-running {
+  background: var(--leaf);
+  @apply text-forest;
+  box-shadow: none;
+}
+.db-lane.is-waiting, .db-lane.is-review {
+  background: #e2e9ee;
+  color: var(--p4);
+  box-shadow: none;
+}
+.db-lane.is-failed {
+  background: #f3e7df;
+  @apply text-rust;
   box-shadow: none;
 }
 
@@ -3529,28 +3544,28 @@
 .db-searches > li + li {
   border-top: 1px solid var(--line);
 }
-.db-search summary {
+.db-search-run summary {
   @apply grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto 16px;
+  grid-template-columns: 3.75rem minmax(0, 1fr) auto 16px;
   @apply items-center;
-  gap: 14px;
-  padding: 12px 6px;
+  gap: 10px;
+  padding: 10px 8px;
   border-radius: 12px;
   @apply cursor-pointer list-none;
   transition: background 160ms var(--out);
 }
-.db-search summary::-webkit-details-marker {
+.db-search-run summary::-webkit-details-marker {
   @apply hidden;
 }
-.db-search summary:hover {
+.db-search-run summary:hover,
+.db-search-run[open] summary {
   @apply bg-well;
 }
-.db-search summary:focus-visible {
+.db-search-run summary:focus-visible {
   outline: 2px solid var(--moss);
   outline-offset: -2px;
 }
 .db-search-when,
-.db-search-main,
 .db-search-total {
   @apply grid;
   gap: 2px;
@@ -3571,33 +3586,39 @@
 .db-search-total {
   justify-items: end;
 }
+.db-search-main {
+  @apply flex flex-wrap items-center min-w-0;
+  gap: 4px 8px;
+}
 .db-search-main strong {
-  @apply flex items-center;
-  gap: 10px;
   font-size: 0.92rem;
   font-weight: 600;
 }
 .db-search-main small {
+  flex: 1 1 100%;
   @apply overflow-hidden whitespace-nowrap text-ellipsis;
 }
 .db-search-status {
-  @apply inline-flex items-center;
-  gap: 6px;
-  @apply text-muted;
-  font-size: 0.78rem;
-  font-weight: 500;
+  gap: 5px;
+  @apply whitespace-nowrap;
+  padding-inline: 7px;
+}
+.db-search-status .db-health-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
 }
 .db-search-chevron {
   @apply text-muted;
   transition: rotate 200ms var(--out);
 }
-.db-search[open] .db-search-chevron {
+.db-search-run[open] .db-search-chevron {
   rotate: 180deg;
 }
 .db-search-body {
   @apply grid;
   gap: 12px;
-  padding: 4px 6px 16px 72px;
+  padding: 10px 8px 14px;
 }
 .db-search-places {
   @apply flex flex-wrap;
@@ -3605,6 +3626,7 @@
 }
 .db-search-places span {
   @apply inline-flex items-baseline;
+  @apply flex-wrap max-w-full;
   gap: 6px;
   padding: 4px 10px;
   @apply rounded-pill bg-well;
@@ -3618,13 +3640,18 @@
 }
 .db-search-sources {
   @apply list-none m-0 p-0 grid;
-  gap: 8px;
+  gap: 0;
 }
 .db-search-sources li {
   @apply grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;
   @apply items-baseline;
   gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.db-search-sources li:last-child {
+  border-bottom: 0;
 }
 .db-search-sources li > span {
   @apply grid;

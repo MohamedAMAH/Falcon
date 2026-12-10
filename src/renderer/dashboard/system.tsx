@@ -3,10 +3,10 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowRight, ChevronDown, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
-import type { QueueItem, SourceResult } from "../../shared/types";
+import type { JobSummary, QueueItem, SourceResult } from "../../shared/types";
 import { SaveActions, SaveButton, SaveReveal } from "../ui";
 import type { ActivityItem, Source } from "./data";
-import { isActive, laneLabels, modeList } from "./live";
+import { activityDate, isActive, laneLabels, modeList } from "./live";
 import { cx, useDash } from "./state";
 import { Empty, Panel, SegPill } from "./ui";
 
@@ -119,7 +119,7 @@ function SearchHistory() {
     >
       {data.searches.length ? (
         <ul className="db-searches db-scroll">
-          {data.searches.map((search, index) => {
+          {data.searches.map((search) => {
             const failed = search.results.filter(
               ({ state }) => state === "failed",
             ).length;
@@ -127,21 +127,31 @@ function SearchHistory() {
               (sum, { count }) => sum + count,
               0,
             );
+            const stopped = search.results.some(
+              ({ message }) => message === "Stopped by request.",
+            );
+            const limited = search.results.some(({ state }) =>
+              ["partial", "capped", "catching-up", "budget"].includes(state),
+            );
             const status = !search.finished
               ? { dot: "is-running", word: "Running" }
-              : failed
-                ? {
-                    dot: "is-failed",
-                    word: `${failed} source${failed === 1 ? "" : "s"} failed`,
-                  }
-                : { dot: "is-ok", word: "Finished" };
+              : stopped
+                ? { dot: "is-off", word: "Stopped" }
+                : failed
+                  ? {
+                      dot: "is-failed",
+                      word: `${failed} failed`,
+                    }
+                  : limited
+                    ? { dot: "is-limited", word: "Partial results" }
+                    : { dot: "is-ok", word: "Finished" };
             const fields =
               search.criteria.occupations
                 .map((field) => fieldFor(field)?.label ?? field)
                 .join(", ") || "All fields";
             return (
               <li key={search.id}>
-                <details className="db-search" open={index === 0}>
+                <details className="db-search-run">
                   <summary>
                     <span className="db-search-when">
                       <b>{day(search.started)}</b>
@@ -150,11 +160,11 @@ function SearchHistory() {
                     <span className="db-search-main">
                       <strong>
                         {search.retry ? "Source retry" : "Search"}
-                        <span className="db-search-status">
-                          <i className={cx("db-health-dot", status.dot)} />
-                          {status.word}
-                        </span>
                       </strong>
+                      <span className="db-search-status db-lane">
+                        <i className={cx("db-health-dot", status.dot)} />
+                        {status.word}
+                      </span>
                       <small title={fields}>{fields}</small>
                     </span>
                     <span className="db-search-total">
@@ -401,36 +411,54 @@ function ActivityLog({ lane }: { lane: ActivityItem["lane"] | "All" }) {
   const { activity, data } = useDash();
   const viewport = useRef<HTMLDivElement>(null);
   const titles = useMemo(
-    () => new Map(data.jobs.map((job) => [job.id, job.title])),
+    () => new Map(data.jobs.map((job) => [job.id, job])),
     [data.jobs],
   );
   const rows = useMemo(() => {
-    const rows: ActivityRow[] = [];
+    const dated: { timestamp: string; row: ActivityRow }[] = [];
+    const recentSorted = new Set(
+      activity.flatMap((item) =>
+        item.status === "Sorted" && item.jobId ? [item.jobId] : [],
+      ),
+    );
     for (const task of data.queues) {
       if (
-        (!isActive(task) && task.state !== "failed") ||
+        (!isActive(task) &&
+          task.state !== "failed" &&
+          (task.lane !== "sorting" || recentSorted.has(task.jobId))) ||
         (lane !== "All" && laneLabels[task.lane] !== lane)
       )
         continue;
-      if (!rows.length)
-        rows.push({ kind: "heading", key: "queue", label: "Queue" });
-      rows.push({ kind: "task", key: `task-${task.id}`, task });
+      dated.push({
+        timestamp: task.availableAt,
+        row: { kind: "task", key: `task-${task.id}`, task },
+      });
     }
 
-    let day: string | undefined;
     const occurrences = new Map<string, number>();
     for (const item of activity) {
       if (lane !== "All" && item.lane !== lane) continue;
-      if (item.day !== day) {
-        day = item.day;
-        rows.push({ kind: "heading", key: day, label: day });
-      }
       const base = `${item.timestamp}/${item.lane}/${item.jobId ?? ""}`;
       const index = occurrences.get(base) ?? 0;
       occurrences.set(base, index + 1);
-      rows.push({ kind: "event", key: `event-${base}/${index}`, item });
+      dated.push({
+        timestamp: item.timestamp,
+        row: { kind: "event", key: `event-${base}/${index}`, item },
+      });
     }
-    if (!day) rows.push({ kind: "empty", key: "empty" });
+    const rows: ActivityRow[] = [];
+    let day: string | undefined;
+    for (const { timestamp, row } of dated.sort((a, b) =>
+      b.timestamp.localeCompare(a.timestamp),
+    )) {
+      const currentDay = activityDate(timestamp).day;
+      if (currentDay !== day) {
+        rows.push({ kind: "heading", key: currentDay, label: currentDay });
+        day = currentDay;
+      }
+      rows.push(row);
+    }
+    if (!rows.length) rows.push({ kind: "empty", key: "empty" });
     return rows;
   }, [activity, data.queues, lane]);
   const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
@@ -438,7 +466,7 @@ function ActivityLog({ lane }: { lane: ActivityItem["lane"] | "All" }) {
     count: rows.length,
     getScrollElement: () => viewport.current,
     getItemKey,
-    estimateSize: (index) => (rows[index].kind === "task" ? 65 : 42),
+    estimateSize: () => 40,
     overscan: 5,
   });
   return (
@@ -477,7 +505,7 @@ function LogRow({
 }: {
   row: ActivityRow;
   previous?: ActivityRow;
-  titles: Map<number, string>;
+  titles: Map<number, JobSummary>;
 }) {
   const { run, openJob } = useDash();
   if (row.kind === "heading")
@@ -490,26 +518,42 @@ function LogRow({
     return <p className="db-column-empty">No events in this view.</p>;
   if (row.kind === "task") {
     const { task } = row;
+    const job = titles.get(task.jobId);
+    const title = job?.title ?? `Job ${task.jobId}`;
+    const status = {
+      queued: "Queued",
+      running: "Running",
+      waiting: "Waiting",
+      done: job?.decision ? "Sorted" : "Review",
+      failed: "Failed",
+    }[task.state];
     return (
       <div
         className={cx(
-          "db-row db-log-task",
-          previous?.kind === "task" && "is-continuation",
+          "db-log-row",
+          task.state === "failed" && "is-error has-action",
         )}
       >
-        <span className="db-row-text">
-          <button
-            type="button"
-            className="db-link"
-            onClick={() => openJob(task.jobId)}
-          >
-            {titles.get(task.jobId) ?? `Job ${task.jobId}`}
-          </button>
-          <small className="db-log-message" title={task.message || undefined}>
-            {laneLabels[task.lane]} · {task.state}
-            {task.message && ` · ${task.message}`}
-          </small>
+        <time
+          dateTime={task.availableAt}
+          title={task.state === "waiting" ? "Next attempt" : undefined}
+        >
+          {activityDate(task.availableAt).at}
+        </time>
+        <span
+          className={cx("db-lane", `is-${status.toLowerCase()}`)}
+          title={`${laneLabels[task.lane]} · ${status}`}
+        >
+          {status}
         </span>
+        <button
+          type="button"
+          className="db-link db-log-message"
+          title={task.message ? `${title}\n${task.message}` : title}
+          onClick={() => openJob(task.jobId)}
+        >
+          {title}
+        </button>
         {task.state === "failed" && (
           <button
             type="button"
@@ -527,8 +571,13 @@ function LogRow({
   return (
     <div className={cx("db-log-row", item.error && "is-error")}>
       <time dateTime={item.timestamp}>{item.at}</time>
-      <span className={cx("db-lane", `is-${item.lane.toLowerCase()}`)}>
-        {item.lane}
+      <span
+        className={cx(
+          "db-lane",
+          `is-${(item.status ?? item.lane).toLowerCase()}`,
+        )}
+      >
+        {item.status ?? item.lane}
       </span>
       {jobId && titles.has(jobId) ? (
         <button
