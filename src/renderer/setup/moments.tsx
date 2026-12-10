@@ -41,7 +41,7 @@ export function Complete({
     return apiModelInfo(target, catalog)?.label ?? apiModelIdentity(target)?.id ?? target;
   };
   const routes = apiTasks
-    .filter(({ task }) => tailored || task !== "tailoring")
+    .filter(({ task }) => task !== "cv" && (tailored || task !== "tailoring"))
     .map(({ task, label }) => {
       const route = modelRoute(settings.modelApi, task);
       return [
