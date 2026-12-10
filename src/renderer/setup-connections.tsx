@@ -262,7 +262,6 @@ export function ConnectionSetup({
   dropCv,
   onCvProgress,
   error,
-  steps,
   main,
   advance,
   finishBrowser,
@@ -284,7 +283,6 @@ export function ConnectionSetup({
   dropCv?: (file: File) => Promise<boolean>;
   onCvProgress?: (listener: (stage: CvProgress) => void) => () => void;
   error: string;
-  steps: readonly string[];
   main: Ref<HTMLElement>;
   advance: (patch?: Partial<Settings>) => Promise<void>;
   finishBrowser: (skip: boolean) => Promise<void>;
@@ -952,7 +950,7 @@ export function ConnectionSetup({
         </dialog>
       )}
       <p className="sp-live" aria-live="polite">
-        Step {step} of {steps.length}, {title}
+        Step {step} of {ONBOARDING_COMPLETE}, {title}
       </p>
     </div>
   );

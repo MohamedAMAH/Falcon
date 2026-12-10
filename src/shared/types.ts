@@ -213,7 +213,6 @@ export interface SetupDrafts {
   };
   answers?: {
     values: Answers;
-    cvLanguage: Profile["preferredLanguage"];
     extras: { question: string; answer: string }[];
   };
   search?: { preferences: Preferences; pendingPlace?: string };
@@ -526,7 +525,6 @@ export type Command =
   | { type: "edit-attachments"; changes: AttachmentChanges }
   | { type: "finish-documents"; changes: AttachmentChanges }
   | { type: "extract"; id?: string; language?: Language }
-  | { type: "refresh-cv-format" }
   | { type: "translate" }
   | { type: "upload-cv-latex" }
   | { type: "rebuild-cv-layout" }

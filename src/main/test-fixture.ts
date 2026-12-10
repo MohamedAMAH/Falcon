@@ -293,8 +293,7 @@ export async function loadTestFixture(path: string) {
     const openai = url.hostname === "api.openai.com";
     if (!openai && url.hostname !== "api.anthropic.com")
       throw new Error("The model fixture has no matching provider.");
-    if (url.pathname.startsWith("/v1/models/"))
-      return Response.json({ id: url.pathname.split("/").at(-1) });
+    if (url.pathname === "/v1/models") return Response.json({ data: [] });
     const request = JSON.parse(String(init?.body));
     const input = openai ? request.input : request.messages[0].content;
     const blocks =

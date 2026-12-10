@@ -335,7 +335,6 @@ function AiSettings({
             applyingConcurrency: form.applyingConcurrency,
           }}
           onLimit={(field, value) => change({ ...form, [field]: value })}
-          note=""
         />
       </Section>
       <Section

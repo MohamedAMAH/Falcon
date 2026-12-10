@@ -80,8 +80,7 @@ textarea {
   font: inherit;
   color: inherit;
 }
-/* The old controls apply only outside the dashboard, or inside a .legacy
-   island such as the settings forms and the job details. */
+/* Startup controls and the application detail form. */
 button:not(.db-app *),
 .legacy button {
   @apply inline-flex items-center justify-center;
@@ -116,18 +115,6 @@ button.primary:disabled {
 }
 button svg {
   @apply flex-none;
-}
-.external-link {
-  @apply inline-flex items-center;
-  gap: 7px;
-  padding: 8px 14px;
-  min-height: 36px;
-  @apply rounded-pill bg-well text-ink no-underline;
-  font-size: 0.88rem;
-  font-weight: 520;
-}
-.external-link:hover {
-  @apply bg-line;
 }
 input:not([type="radio"], [type="checkbox"]):not(.db-app *),
 .legacy input:not([type="radio"], [type="checkbox"]),
@@ -304,13 +291,6 @@ summary {
   @apply grid;
   gap: 16px;
 }
-.panel {
-  @apply bg-card;
-  border-radius: 24px;
-  padding: 21px 23px;
-  @apply min-w-0;
-  box-shadow: var(--shadow);
-}
 .panel-heading {
   @apply flex justify-between items-center;
   gap: 12px;
@@ -320,24 +300,12 @@ summary {
 .panel-heading button {
   font-size: 0.83rem;
 }
-.panel > .muted + * {
-  margin-top: 10px;
-}
 .rows {
   @apply list-none p-0 m-0;
 }
 .rows > li + li {
   border-top: 1px solid var(--line);
 }
-.list-row {
-  @apply flex justify-between items-center;
-  gap: 10px;
-  padding: 11px 0;
-}
-.list-row > div:first-child {
-  @apply min-w-0 wrap-anywhere;
-}
-.list-row small,
 td small {
   @apply block text-muted;
   margin-top: 4px;
@@ -362,17 +330,8 @@ td small {
   justify-items: center;
   gap: 8px;
 }
-.empty p,
-.muted {
+.empty p {
   @apply text-muted;
-}
-.empty-icon {
-  background: var(--bone);
-  @apply text-forest grid;
-  place-items: center;
-  width: 43px;
-  height: 43px;
-  border-radius: 50%;
 }
 .actions {
   @apply flex items-center flex-wrap;
@@ -390,54 +349,16 @@ td small {
   font-weight: 400;
   @apply text-muted;
 }
-.fields,
-.provider-options,
-.master-grid {
+.fields {
   @apply grid;
   gap: 13px;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
-}
-.master-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
-  @apply items-start;
-}
-.inline-entry {
-  @apply flex items-end;
-  gap: 9px;
-  @apply flex-wrap;
-}
-.inline-entry .field {
-  flex: 1 1 180px;
-}
-.inline-entry:has(> .field > small) {
-  @apply items-start;
-}
-.inline-entry:has(> .field > small) > button {
-  margin-block-start: 22px;
 }
 .check {
   @apply inline-flex items-center;
   gap: 7px;
   font-size: 0.88rem;
   min-height: 28px;
-}
-.radio-card {
-  @apply grid;
-  grid-template-columns: auto 1fr;
-  @apply items-center;
-  gap: 4px 9px;
-  padding: 17px;
-  border-radius: 16px;
-  border: 1px solid var(--line);
-  @apply cursor-pointer;
-}
-.radio-card small {
-  grid-column: 2;
-  @apply text-muted;
-}
-.radio-card.selected {
-  background: #edf0d9;
-  border-color: #a5af89;
 }
 .segmented {
   @apply flex;
@@ -553,11 +474,6 @@ th {
 @keyframes spin {
   to {
     transform: rotate(360deg);
-  }
-}
-@media (max-width: 820px) {
-  .panel {
-    padding: 16px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

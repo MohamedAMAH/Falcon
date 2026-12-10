@@ -14,7 +14,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
-import { SETUP_STEP } from "../../shared/types";
+import { ONBOARDING_COMPLETE, SETUP_STEP } from "../../shared/types";
 import type { Settings, Snapshot } from "../../shared/types";
 import type { Run } from "../ui";
 import { STEPS, type StepDef } from "./steps";
@@ -36,18 +36,7 @@ const forms: Partial<Record<number, StepDef>> = {
   [SETUP_STEP.inbox]: inbox,
 };
 
-export const setupStepNames = [
-  "Approach",
-  "AI",
-  "Documents",
-  answers.short,
-  search.short,
-  sources.short,
-  "Browser",
-  inbox.short,
-];
-
-const COUNT = setupStepNames.length;
+const COUNT = ONBOARDING_COMPLETE;
 const DONE = COUNT + 1;
 const FIRST_FORM = SETUP_STEP.answers + 1;
 

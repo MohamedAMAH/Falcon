@@ -20,7 +20,7 @@ import type { Command, Settings } from "../shared/types";
 import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
 import { ErrorMessage, Loading } from "./ui";
 import { ConnectionSetup, SetupWelcome } from "./setup-connections";
-import { Setup, setupStepNames } from "./setup/Setup";
+import { Setup } from "./setup/Setup";
 import { animateNavigation, type Slide } from "./navigation-motion";
 import {
   cachedWorkspace,
@@ -205,7 +205,6 @@ function App() {
             return false;
           }
         }}
-        steps={setupStepNames}
         main={main}
         error={error}
         advance={advance}

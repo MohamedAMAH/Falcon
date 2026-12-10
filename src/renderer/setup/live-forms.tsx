@@ -195,7 +195,6 @@ export function LiveAnswers({
     "answers",
     (inSetup ? setupDrafts?.answers : undefined) ?? {
       values: settings.answers,
-      cvLanguage: settings.profile.preferredLanguage,
       extras: Object.entries(settings.answers.extra).map(
         ([question, answer]) => ({ question, answer }),
       ),
@@ -515,12 +514,10 @@ export function LiveSources({
   data,
   run,
   onSave,
-  onManageApify,
 }: {
   data: Snapshot;
   run: Run;
   onSave: Save;
-  onManageApify?: () => void;
 }) {
   const [sources, setSources] = useSetupDraft(
     "sources",
@@ -534,7 +531,7 @@ export function LiveSources({
   const [tried, setTried] = useState(false);
   const hasToken = data.connections.some(({ kind }) => kind === "apify");
   const paidOn = sources.some((source) => source.paid && source.enabled);
-  const needsApifyToken = !onManageApify && paidOn && !hasToken;
+  const needsApifyToken = paidOn && !hasToken;
   const latest = data.searches[0];
   const name = (source: (typeof sources)[number]) =>
     source.label.replace(/ through Apify$/, "");
@@ -649,52 +646,39 @@ export function LiveSources({
                 </div>
               </div>
             ))}
-          {!onManageApify && (
-            <div
-              className={cx("sp-collapse", needsApifyToken && "is-open")}
-              inert={!needsApifyToken}
-            >
-              <div className="sp-collapse-body">
-                <div className="sp-q-part sp-paid-part" data-own-enter>
-                  <KeyWithTest
-                    label="Apify token"
-                    placeholder="Paste your Apify token"
-                    value={token}
-                    onChange={setToken}
-                    onTest={async (secret) => {
-                      const accepted = await run({ type: "test-apify-token", secret });
-                      if (accepted) setToken("");
-                      return accepted;
-                    }}
-                  />
-                  <small>Falcon saves it once Apify accepts it.</small>
-                </div>
-              </div>
-            </div>
-          )}
-          {!onManageApify && (
-            <div
-              className={cx("sp-collapse", paidOn && hasToken && "is-open")}
-              inert={!(paidOn && hasToken)}
-            >
-              <div className="sp-collapse-body">
-                <p className="sp-legend sp-paid-part">
-                  <Check size={13} /> Apify accepted your token. It is saved in
-                  your system’s secret store.
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-        {onManageApify && (
-          <button
-            type="button"
-            className="sp-ghost sp-compact-action"
-            onClick={onManageApify}
+          <div
+            className={cx("sp-collapse", needsApifyToken && "is-open")}
+            inert={!needsApifyToken}
           >
-            Manage Apify token
-          </button>
-        )}
+            <div className="sp-collapse-body">
+              <div className="sp-q-part sp-paid-part" data-own-enter>
+                <KeyWithTest
+                  label="Apify token"
+                  placeholder="Paste your Apify token"
+                  value={token}
+                  onChange={setToken}
+                  onTest={async (secret) => {
+                    const accepted = await run({ type: "test-apify-token", secret });
+                    if (accepted) setToken("");
+                    return accepted;
+                  }}
+                />
+                <small>Falcon saves it once Apify accepts it.</small>
+              </div>
+            </div>
+          </div>
+          <div
+            className={cx("sp-collapse", paidOn && hasToken && "is-open")}
+            inert={!(paidOn && hasToken)}
+          >
+            <div className="sp-collapse-body">
+              <p className="sp-legend sp-paid-part">
+                <Check size={13} /> Apify accepted your token. It is saved in
+                your system’s secret store.
+              </p>
+            </div>
+          </div>
+        </div>
       </Question>
       <Question
         title="How often should Falcon search?"

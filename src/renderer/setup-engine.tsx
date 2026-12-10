@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import {
   AlertTriangle,
   CreditCard,
@@ -38,8 +38,8 @@ import { Field, KeyWithTest, Question, YesNo } from "./setup/steps";
    3. jev: the optional Jev pre-filter;
    4. routes: a summary of who does what, with Customize for the cards. */
 
-export type EngineDraft = NonNullable<SetupDrafts["engine"]>;
-export type ApiKeys = Record<ApiProvider, string>;
+type EngineDraft = NonNullable<SetupDrafts["engine"]>;
+type ApiKeys = Record<ApiProvider, string>;
 type Change = (change: (current: EngineDraft) => EngineDraft) => void;
 
 const jevOn = (draft: EngineDraft) =>
@@ -414,8 +414,6 @@ export function AiRoutes({
   onLimit: (field: LimitField, value: number) => void;
   /** Puts Falcon's own picks back; shown as a link under the table */
   onReset?: () => void;
-  /** Kept for callers that still pass it; the table has its own note */
-  note?: ReactNode;
 }) {
   const subscriptionOptions = subscriptions.flatMap(({ options }) => options);
   const preferred = subscriptions.find(

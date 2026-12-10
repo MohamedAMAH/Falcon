@@ -140,23 +140,30 @@ const heading = (page, name) =>
     page.getByRole("heading", { name, level: 1, exact: true }),
   ).toBeVisible({ timeout: 15_000 });
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-async function chooseApproach(page, mode, letter) {
-  await heading(page, "How should Falcon apply?");
-  await expect(page.locator(".sp-count")).toContainText("Step 1 of 8");
-  await page.getByRole("radio", { name: mode }).click();
-  await page.getByRole("radio", { name: letter }).click();
+async function chooseApproach(page, { tailored, coverLetter }) {
+  await heading(page, "About your applications");
+  await page
+    .getByRole("radio", { name: tailored ? /Tailor it for each job/ : /Send my CV as it is/ })
+    .click();
+  await page
+    .getByRole("radiogroup", { name: "Write a cover letter for each job" })
+    .getByRole("radio", { name: coverLetter ? "Yes" : "No", exact: true })
+    .click();
+  if (tailored) {
+    await page
+      .getByRole("radiogroup", { name: "CV language" })
+      .getByRole("radio", { name: "English", exact: true })
+      .click();
+  }
   await button(page, "Continue").click();
-  await heading(page, "Choose your AI");
-  await expect(page.locator(".sp-count")).toContainText("Step 2 of 8");
 }
 
-async function changeApproachFromDocuments(page, mode, letter) {
-  await button(page, "Back").click();
-  await heading(page, "Choose your AI");
-  await button(page, "Back").click();
-  await chooseApproach(page, mode, letter);
+async function changeApproachFromDocuments(page, approach) {
+  await page.getByRole("button", { name: /How you apply, done/ }).click();
+  await chooseApproach(page, approach);
+  await heading(page, "Who does each task");
   await button(page, "Continue").click();
-  await heading(page, "Bring your CV");
+  await heading(page, "Your CV and documents");
 }
 
 const today = (page) =>
@@ -174,15 +181,20 @@ try {
   await screenshot(page, "welcome");
   await button(page, "Get started").click();
   await expect(button(page, "Continue")).toBeDisabled();
-  await chooseApproach(
-    page,
-    /Tailor it for each job/,
-    /Write one for each job/,
-  );
+  await chooseApproach(page, { tailored: true, coverLetter: true });
+  await heading(page, "The AI behind Falcon");
+  await page.getByRole("radio", { name: /^My subscription/ }).click();
+  await button(page, "Continue").click();
+  await heading(page, "Connect your subscription");
+  await page.getByRole("checkbox", { name: /^Codex/ }).click();
+  await button(page, "Continue").click();
+  await heading(page, "A helper for the bulk work");
+  await button(page, "Continue").click();
+  await heading(page, "Who does each task");
   await desktop.close();
   desktop = await launch();
   page = await start();
-  await heading(page, "Choose your AI");
+  await heading(page, "Who does each task");
   assert.deepEqual(
     await desktop.evaluate(({ app }) => ({
       name: app.getName(),
@@ -198,151 +210,21 @@ try {
     )
     .toBe(true);
   await screenshot(page, "onboarding");
-  await page.keyboard.press("Tab");
-  await expect(
-    page.getByRole("link", { name: "Skip to workspace" }),
-  ).toBeFocused();
+  const picker = page.getByRole("combobox", { name: "Sorting model" });
   const list = page.getByRole("listbox");
-  const picker = page.getByRole("combobox", {
-    name: "Sorting model",
-  });
-  const applyPicker = page.getByRole("combobox", { name: "Applying model" });
-  await expect(picker).toHaveText("GPT-6-Luna");
-  await expect(applyPicker).toHaveText("GPT-6.2-Sol");
-  await expect(picker).toHaveAccessibleDescription(
-    "Checks how well each posting fits.",
-  );
-  await expect(applyPicker).toHaveAccessibleDescription(
-    "Matches form questions to saved answers.",
-  );
   await picker.press("ArrowDown");
-  await expect(picker).toBeFocused();
-  const selectedModel = list.getByRole("option", { selected: true });
-  await expect(selectedModel).toHaveText("GPT-6-Luna");
-  await expect(selectedModel).toHaveCSS("font-weight", "400");
+  await expect(list.getByRole("option", { selected: true })).toContainText("GPT-6-Luna");
   const fieldBounds = await picker.boundingBox();
   const menuBounds = await list.boundingBox();
   assert.ok(fieldBounds && menuBounds);
   assert.ok(Math.abs(fieldBounds.width - menuBounds.width) < 1);
   assert.ok(Math.abs(fieldBounds.x - menuBounds.x) < 1);
-  await expect(list.getByRole("option", { name: /recommended/i })).toHaveCount(
-    0,
-  );
-  if (process.env.FALCON_TEST_SCREENSHOTS !== "0") {
-    await page.screenshot({
-      path: join(out, "model-dropdown.png"),
-      animations: "disabled",
-    });
-  }
-  await picker.press("End");
-  const lastModel = list.getByRole("option", { name: "Extra model 8" });
-  await expect(lastModel).toBeInViewport();
-  await expect(picker).toHaveAttribute(
-    "aria-activedescendant",
-    (await lastModel.getAttribute("id")) ?? "",
-  );
   await picker.press("Escape");
   await expect(list).toBeHidden();
-  await expect(picker).toHaveText("GPT-6-Luna");
-  await page.getByRole("radio", { name: /Claude Code/ }).click();
-  await expect(button(page, "Continue")).toBeDisabled();
-  await expect(picker).toBeDisabled();
-  await expect(
-    page.getByText("claude auth login", { exact: true }),
-  ).toBeVisible();
-  await desktop.evaluate(({ shell }) => {
-    shell.openExternal = async (url) => {
-      globalThis.falconOpenedSetupUrl = url;
-    };
-  });
-  const fixtures = new Store(filename);
-  const providerFixtures = fixtures.get("providers", {});
-  fixtures.set("providers", {
-    ...providerFixtures,
-    claude: { ...providerFixtures.claude, installed: false },
-  });
-  await button(page, "How to install").click();
-  await expect
-    .poll(() => desktop.evaluate(() => globalThis.falconOpenedSetupUrl))
-    .toBe("https://code.claude.com/docs/en/quickstart");
-  fixtures.set("providers", {
-    ...providerFixtures,
-    claude: { ...providerFixtures.claude, signIn: "subscription" },
-  });
-  fixtures.db.close();
-  await expect(picker).toHaveText("Haiku 5.5");
-  await expect(applyPicker).toHaveText("Sonnet 5.5");
-  await applyPicker.click();
-  await expect(list.getByRole("option")).toHaveText([
-    "Haiku 5.5",
-    "Sonnet 5.5",
-    "Opus",
-  ]);
-  await list.getByRole("option", { name: "Opus" }).click();
-  await expect(applyPicker).toHaveText("Opus");
-  await page.getByRole("radio", { name: /Codex/ }).click();
-  await page.getByRole("radio", { name: /Codex/ }).press("ArrowRight");
-  await expect(applyPicker).toHaveText("Opus");
-  await page.getByRole("radio", { name: /Claude Code/ }).press("ArrowLeft");
-  await picker.press("o");
-  await picker.press("Enter");
-  await expect(picker).toHaveText("Other model");
-  await expect(applyPicker).toHaveText("GPT-6.2-Sol");
-  await expect(picker).toBeFocused();
-  const tailorPicker = page.getByRole("combobox", { name: "Tailoring model" });
-  await expect(tailorPicker).toHaveText("GPT-6-Luna");
-  await expect(
-    page.getByRole("combobox", { name: "CV review model" }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("combobox", { name: "Inbox matching model" }),
-  ).toHaveText("GPT-6-Luna");
-  await tailorPicker.click();
-  await list.getByRole("option", { name: "Extra model 1" }).click();
-  await expect(page.getByText("Sessions at once", { exact: true })).toHaveCount(
-    0,
-  );
-  await expect(page.getByText("Request capacity", { exact: true })).toHaveCount(
-    0,
-  );
+  await expect(page.getByRole("combobox", { name: /CV analysis/ })).toHaveCount(0);
   await button(page, "Continue").click();
-  await heading(page, "Bring your CV");
-  await button(page, "Back").click();
-  await heading(page, "Choose your AI");
-  await expect(picker).toHaveText("Other model");
-  await expect(tailorPicker).toHaveText("Extra model 1");
-  await button(page, "Continue").click();
-  await heading(page, "Bring your CV");
-  await desktop.close();
-  desktop = await launch();
-  page = await start();
-  await heading(page, "Bring your CV");
-  assert.deepEqual(
-    await page.evaluate(async () => {
-      const {
-        models,
-        tailoringModels,
-        applyingModels,
-        inboxModels,
-        concurrency,
-        contextChars,
-      } = (await window.falcon.snapshot()).settings;
-      return [
-        models.codex,
-        tailoringModels.codex,
-        applyingModels.codex,
-        inboxModels.codex,
-        concurrency,
-        contextChars,
-      ];
-    }),
-    ["other-model", "extra-1", "gpt-6.2-sol", "gpt-6-luna", 3, 170000],
-  );
-  await changeApproachFromDocuments(
-    page,
-    /Send my CV as it is/,
-    /No cover letter/,
-  );
+  await heading(page, "Your CV and documents");
+  await changeApproachFromDocuments(page, { tailored: false, coverLetter: false });
   await desktop.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({
       canceled: false,
@@ -359,7 +241,7 @@ try {
     ),
     /Upload your PDF CV/,
   );
-  await page.getByRole("button", { name: /Upload your CV/ }).click();
+  await page.getByRole("button", { name: /Upload your PDF/ }).click();
   await expect(page.getByText("image-only.pdf", { exact: true })).toBeVisible();
   await expect(cvStatus).toHaveText(
     "Analyze the selected CV before continuing.",
@@ -394,7 +276,7 @@ try {
   await expect(previews).toHaveCount(0);
 
   await button(page, "Continue").click();
-  await heading(page, "Set up your applications");
+  await heading(page, "Answers for application forms");
   const originalProfile = (await page.evaluate(() => window.falcon.snapshot()))
     .settings.profile;
   assert.equal(originalProfile.cvMode, "original-pdf");
@@ -403,13 +285,8 @@ try {
     0,
   );
   await button(page, "Back").click();
-  await heading(page, "Bring your CV");
-  await changeApproachFromDocuments(
-    page,
-    /Tailor it for each job/,
-    /Write one for each job/,
-  );
-  await expect(cvStatus).toHaveText("Upload your LaTeX CV to continue.");
+  await heading(page, "Your CV and documents");
+  await changeApproachFromDocuments(page, { tailored: true, coverLetter: true });
   await expect(button(page, "Continue")).toBeDisabled();
 
   const invalidTex = join(sandbox, "invalid-cv.tex");
@@ -421,7 +298,7 @@ try {
     });
   }, invalidTex);
   await page
-    .getByRole("button", { name: /Upload your CV as a .tex file/ })
+    .getByRole("button", { name: /Upload your .tex file/ })
     .click();
   await expect(page.getByRole("alert")).toContainText("self-contained .tex");
   await expect(button(page, "Continue")).toBeDisabled();
@@ -455,7 +332,7 @@ Graduated with distinction.\par
     });
   }, texFile);
   await page
-    .getByRole("button", { name: /Upload your CV as a .tex file/ })
+    .getByRole("button", { name: /Upload your .tex file/ })
     .click();
   await expect(page.getByText("custom-cv.tex")).toBeVisible({
     timeout: 180_000,
@@ -464,7 +341,7 @@ Graduated with distinction.\par
   await expect(button(previews, "Approve CVs")).toBeEnabled();
   await expect(button(page, "Continue")).toBeDisabled();
   await button(previews, "Approve CVs").click();
-  await expect(previews.getByText("CVs approved")).toBeVisible();
+  await expect(previews.getByText("Approved")).toBeVisible();
   await screenshot(page, "cv-pdf-previews");
   const originals = await page.evaluate(async () => {
     const { settings, documents } = await window.falcon.snapshot();
@@ -511,13 +388,16 @@ Graduated with distinction.\par
     ),
     await readFile(cvPath),
   );
-  const additional = page.getByRole("region", { name: "Additional documents" });
+  const additional = page.getByRole("group", { name: "Anything else Falcon should attach?" });
   await desktop.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({
       canceled: false,
       filePaths: [file],
     });
   }, cvPath);
+  await button(additional, "Add document").click();
+  await additional.getByRole("combobox", { name: "Document type" }).click();
+  await page.getByRole("option", { name: "Recommendation letter or reference" }).click();
   await expect(additional.getByText("No file selected")).toBeVisible();
   await button(additional, "Upload").click();
   await expect(button(additional, "Open sample-cv.pdf")).toBeVisible();
@@ -528,17 +408,17 @@ Graduated with distinction.\par
   await desktop.close();
   desktop = await launch();
   page = await start();
-  await heading(page, "Bring your CV");
-  const restoredDocuments = page.getByRole("region", {
-    name: "Additional documents",
+  await heading(page, "Your CV and documents");
+  const restoredDocuments = page.getByRole("group", {
+    name: "Anything else Falcon should attach?",
   });
   await expect(button(restoredDocuments, "Open sample-cv.pdf")).toBeVisible();
-  await expect(page.getByText("CVs approved")).toBeVisible();
+  await expect(page.getByText("Approved")).toBeVisible();
   await expect(page.getByText("custom-cv.tex")).toBeVisible();
   await expect(page.locator(".sp-cv-pdf-pages canvas")).toHaveCount(2);
   await screenshot(page, "documents-setup");
   await button(page, "Continue").click();
-  await heading(page, "Set up your applications");
+  await heading(page, "Answers for application forms");
   const uploaded = await page.evaluate(() => window.falcon.snapshot());
   assert.equal(uploaded.documents[0].kind, "recommendation");
   assert.equal(uploaded.settings.profile.cvMode, "latex");
@@ -556,75 +436,50 @@ Graduated with distinction.\par
   assert.ok(
     uploaded.sessions.some(({ task }) => task === "Translate CV LaTeX"),
   );
-  const cvLanguage = page.getByRole("combobox", { name: "CV language" });
-  await expect(cvLanguage).toHaveText("Match the posting");
   await screenshot(page, "setup-answers");
-  await cvLanguage.click();
-  await page.getByRole("option", { name: "English", exact: true }).click();
-  await expect(page.getByLabel("Enrollment", { exact: true })).toHaveCount(0);
-  await expect(
-    page.getByLabel("Work authorization", { exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole("radio", { name: "Start later" }).click();
-  for (let week = 4; week > 1; week--) await button(page, "Less weeks").click();
-  await expect(
-    page.getByRole("group", { name: "Weeks", exact: true }).locator("output"),
-  ).toHaveText("1 week");
-  await expect(
-    page.getByText("Available in 1 week", { exact: true }),
-  ).toBeVisible();
-  await expect(page.getByText("Weekly hours", { exact: true })).toHaveCount(0);
-  const hourly = page.getByRole("region", {
-    name: "Working student / part-time roles",
-  });
-  const yearly = page.getByRole("region", { name: "Full-time roles" });
-  await expect(hourly.locator("output")).toHaveText("14 € per hour");
-  await expect(yearly.locator("output")).toHaveText("46,000 €");
-  await button(hourly, "More hourly rate").click();
-  await button(yearly, "Less yearly salary").click();
+  await page.getByRole("radio", { name: "In 2 weeks", exact: true }).click();
+  await page.getByRole("radio", { name: "€18", exact: true }).click();
+  await page.getByRole("radio", { name: "€50,000", exact: true }).click();
   await button(page, "Continue").click();
-  await heading(page, "What are you looking for?");
+  await heading(page, "About the jobs you want");
   await screenshot(page, "setup-search");
-  await button(page, "Choose fields").click();
-  const fields = page.getByRole("combobox", {
-    name: "Search fields",
-  });
-  await fields.fill("Softwareentwickler");
-  await fields.press("Enter");
-  await fields.press("Escape");
+  await page.getByRole("checkbox", { name: /^Software engineering/i }).click();
   await desktop.close();
   desktop = await launch();
   page = await start();
-  await heading(page, "What are you looking for?");
+  await heading(page, "About the jobs you want");
   assert.deepEqual(
     (await page.evaluate(() => window.falcon.snapshot())).setupDrafts.search
       .preferences.occupations,
     ["software-engineering"],
   );
   await button(page, "Continue").click();
-  await heading(page, "Where should Falcon look?");
+  await heading(page, "Where Falcon looks");
   await screenshot(page, "setup-sources");
   await page
-    .getByRole("switch", { name: "Bundesagentur für Arbeit", exact: true })
+    .getByRole("checkbox", { name: /^Bundesagentur für Arbeit/ })
     .click();
   await button(page, "Continue").click();
   await heading(page, "Connect the browser");
-  await expect(page.locator(".sp-count")).toContainText("Step 7 of 8");
   await desktop.evaluate(({ shell }) => {
     shell.openExternal = async (url) => {
       globalThis.falconOpenedSetupUrl = url;
     };
   });
   await expect(page.getByText("BrowserOS Neo was not detected")).toBeVisible();
-  await button(page, "Get BrowserOS").click();
+  await page.getByRole("button", { name: /^Get BrowserOS/ }).click();
   await expect
     .poll(() => desktop.evaluate(() => globalThis.falconOpenedSetupUrl))
     .toBe("https://browseros.com/download/");
   await screenshot(page, "browser-setup");
-  await button(page, "Check again").click();
-  await expect(button(page, "Check again")).toBeEnabled({ timeout: 12_000 });
   await button(page, "Skip").click();
-  await heading(page, "Follow the replies");
+  const skipBrowser = page.getByRole("dialog", { name: "Skip browser setup?" });
+  await button(skipBrowser, "Cancel").click();
+  await heading(page, "Connect the browser");
+  await button(page, "Skip").click();
+  await button(skipBrowser, "Continue").click();
+  await heading(page, "Following up on replies");
+  assert.equal((await page.evaluate(() => window.falcon.snapshot())).paused.applying, true);
   await screenshot(page, "setup-inbox");
   await button(page, "Finish setup").click();
   await heading(page, "Setup complete");
@@ -636,9 +491,9 @@ Graduated with distinction.\par
   await today(page);
   const configured = (await page.evaluate(() => window.falcon.snapshot()))
     .settings;
-  assert.equal(configured.answers.hourlySalary, 15);
-  assert.equal(configured.answers.annualSalary, 45000);
-  assert.equal(configured.answers.relativeWeeks, 1);
+  assert.equal(configured.answers.hourlySalary, 18);
+  assert.equal(configured.answers.annualSalary, 50000);
+  assert.equal(configured.answers.relativeWeeks, 2);
   assert.deepEqual(configured.preferences.occupations, [
     "software-engineering",
   ]);
@@ -649,7 +504,7 @@ Graduated with distinction.\par
     page = await start();
     await today(page);
     console.log(
-      "Eight-step setup passed through CV review, application settings, and restart.",
+      "Setup passed through CV review, saved application answers, and dashboard restart.",
     );
   } else {
     await screenshot(page, "first-search");

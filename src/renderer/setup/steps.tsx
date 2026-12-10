@@ -40,10 +40,8 @@ import {
   type PlaceOption,
 } from "../../shared/places";
 import type { Place, WorkMode } from "../../shared/types";
-import { recommendedSourceBudgets } from "../../shared/source-budgets";
 import { PlacePicker } from "./place-picker";
 export interface StepDef {
-  short: string;
   title: string;
   note: string;
   optional?: boolean;
@@ -67,24 +65,6 @@ export function Field({
         <span className="sp-field-label">{label}</span>
         {children}
       </label>
-      {hint && <small>{hint}</small>}
-    </div>
-  );
-}
-
-export function Group({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <div className="sp-field" role="group" aria-label={label}>
-      <span className="sp-field-label">{label}</span>
-      {children}
       {hint && <small>{hint}</small>}
     </div>
   );
@@ -142,34 +122,6 @@ export function Notice({
         {children && <small>{children}</small>}
       </span>
       {action}
-    </div>
-  );
-}
-
-export function Segments<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: readonly T[];
-  onChange: (value: T) => void;
-  label: string;
-}) {
-  return (
-    <div className="sp-seg" role="radiogroup" aria-label={label}>
-      {options.map((option) => (
-        <button
-          type="button"
-          key={option}
-          role="radio"
-          aria-checked={value === option}
-          onClick={() => onChange(option)}
-        >
-          {option}
-        </button>
-      ))}
     </div>
   );
 }
@@ -369,51 +321,6 @@ export function KeyWithTest({
   );
 }
 
-export function SourceBudget({
-  id,
-  value,
-  onChange,
-}: {
-  id: string;
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  const recommended = recommendedSourceBudgets[id];
-  return (
-    <div className="sp-budget">
-      <div className="sp-budget-copy">
-        <small>Results per run</small>
-        {recommended && <small>{recommended} recommended to start</small>}
-      </div>
-      <Choices
-        label="Results per run"
-        layout="compact"
-        options={[...new Set([10, 20, 30, 50, 100, value])]
-          .filter((amount) => amount > 0)
-          .sort((a, b) => a - b)
-          .map((amount) => ({ value: amount, label: String(amount) }))}
-        value={value}
-        onChange={onChange}
-      />
-    </div>
-  );
-}
-
-export function Empty({
-  title,
-  children,
-}: {
-  title: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="sp-empty">
-      <strong>{title}</strong>
-      {children && <small>{children}</small>}
-    </div>
-  );
-}
-
 const cvLanguages = [
   { value: "posting", label: "Same as the posting" },
   { value: "en", label: "English" },
@@ -441,11 +348,6 @@ export function CvLanguage({
     </Question>
   );
 }
-
-export const workingStudentPayTitle = "Working student / part-time roles";
-export const fullTimePayTitle = "Full-time roles";
-export const startDateOptions = ["Immediately", "Start later"] as const;
-export const weekUnit = (weeks: number) => (weeks === 1 ? "week" : "weeks");
 
 const workModes: [WorkMode, string][] = [
   ["on-site", "On site"],
@@ -722,7 +624,7 @@ export function OpportunityChoices({
 /* Questionnaire parts: a question, then answers you click.            */
 /* ------------------------------------------------------------------ */
 
-export type ChoiceOption<T> = { value: T; label: string; hint?: string };
+type ChoiceOption<T> = { value: T; label: string; hint?: string };
 
 /* One question on a setup page: the question, an optional hint, then its
    answers. */
@@ -990,22 +892,18 @@ export function AmountChoices({
 
 export const STEPS: StepDef[] = [
   {
-    short: "Answers",
     title: "Answers for application forms",
     note: "Falcon fills these in for you when a form asks.",
   },
   {
-    short: "Search",
     title: "About the jobs you want",
     note: "Falcon collects and sorts postings from these answers.",
   },
   {
-    short: "Sources",
     title: "Where Falcon looks",
     note: "Pick as many as you like. More sources means more jobs.",
   },
   {
-    short: "Inbox",
     title: "Following up on replies",
     note: "Optional. You can connect an inbox later from Connections.",
     optional: true,

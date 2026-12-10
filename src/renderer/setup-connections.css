@@ -38,16 +38,6 @@ html[data-setup-motion="back"] {
 .sp-documents .sp-file[data-dragging] {
   @apply bg-lime-soft;
 }
-.sp-ai-limits {
-  @apply grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-}
-@media (max-width: 540px) {
-  .sp-ai-limits {
-    grid-template-columns: repeat(auto-fill, minmax(min(154px, 100%), 1fr));
-  }
-}
 .sp-cv-file strong {
   @apply wrap-anywhere;
 }
@@ -128,64 +118,15 @@ html[data-setup-motion="back"] {
   border: 1px solid var(--line);
   border-radius: 4px;
 }
-.sp-cv-source {
-  @apply flex-wrap;
-}
-.sp-cv-source > span {
-  flex: 1 1 225px;
-  @apply wrap-anywhere;
-}
-.sp-cv-approve {
-  @apply flex;
-  justify-content: flex-end;
-  @apply items-center;
-}
-.sp-cv-approve > span {
-  @apply inline-flex items-center;
-  gap: 6px;
-  @apply text-forest;
-}
 @media (max-width: 620px) {
   .sp-cv-pdfs {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.sp-cv-tools,
-.sp-busy {
-  @apply flex flex-wrap items-center;
-  justify-content: flex-start;
-  gap: 10px;
-}
-.sp-cv-tools .sp-seg {
-  @apply flex-none;
-}
-.sp-documents .sp-seg button[aria-pressed="true"] {
-  @apply bg-forest text-card;
-}
-.sp-attachments h2,
-.sp-document-editor h3,
-.sp-cv-overview h2,
-.sp-cv-version h3 {
+.sp-attachments h2 {
   @apply m-0;
   font-size: 1rem;
   font-weight: 600;
-}
-.sp-cv-workflow {
-  scroll-margin-block-start: 16px;
-}
-.sp-review-collapse {
-  @apply grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows 220ms var(--out),
-    opacity 160ms var(--out);
-}
-.sp-review-collapse[data-collapsed="true"] {
-  grid-template-rows: 0fr;
-  opacity: 0;
-}
-.sp-review-collapse-body {
-  @apply min-h-0 overflow-hidden;
 }
 .sp-cv-progress {
   @apply flex items-center;
@@ -199,162 +140,19 @@ html[data-setup-motion="back"] {
 .sp-cv-progress .sp-drop-progress {
   @apply flex-none m-0 bg-well;
 }
-.sp-cv-versions {
-  @apply grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr));
-  gap: 10px;
-}
-.sp-cv-version {
-  @apply flex flex-col;
-  gap: 10px;
-}
-.sp-cv-overview .sp-cv-version ul {
-  grid-template-columns: minmax(0, 1fr);
-  @apply m-0;
-}
-.sp-cv-version li {
-  gap: 12px;
-}
-.sp-cv-version li small {
-  @apply flex-none;
-}
-.sp-cv-version > button {
-  align-self: flex-start;
-  margin-top: auto;
-}
-.sp-cv-version .sp-cv-saved {
-  @apply inline-flex items-center;
-  gap: 5px;
-  @apply text-forest;
-}
-.sp-document-editor {
-  @apply grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
-  @apply items-start;
-  gap: 12px;
-}
-.sp-document-editor .master {
-  @apply grid;
-  gap: 10px;
-  @apply min-w-0;
-  padding: 14px;
-  border-radius: 14px;
-  @apply bg-card;
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.sp-document-editor .stack,
-.sp-document-editor .entry-editor,
-.sp-document-editor fieldset {
-  @apply grid;
-  gap: 10px;
-}
-.sp-document-editor fieldset {
-  @apply min-w-0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px;
-}
-.sp-document-editor .field {
-  @apply grid;
-  gap: 5px;
-  @apply min-w-0;
-}
-.sp-document-editor textarea,
-.sp-document-editor input:not([type="checkbox"]) {
-  @apply w-full;
-  border: 1px solid var(--rule);
-  border-radius: 9px;
-  padding: 8px 10px;
-  background: #fcfcf7;
-  font: inherit;
-  @apply text-ink;
-}
-.sp-document-editor input[type="number"] {
-  appearance: textfield;
-}
-.sp-document-editor input::-webkit-inner-spin-button,
-.sp-document-editor input::-webkit-outer-spin-button {
-  appearance: none;
-}
-.sp-document-editor .fields {
-  @apply grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-  gap: 10px;
-}
-.sp-document-editor .actions,
-.sp-document-editor .panel-heading,
-.sp-document-editor .check,
-.sp-document-editor .tag {
-  @apply flex flex-wrap items-center;
-  gap: 7px;
-}
-.sp-document-editor .panel-heading {
-  @apply justify-between;
-}
-.sp-document-editor .cv-display > .panel-heading {
-  margin-bottom: 12px;
-}
-.sp-document-editor .cv-review-actions {
-  @apply flex;
-  justify-content: flex-end;
-  margin-top: 4px;
-}
 .cv-aligned-row {
   @apply grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
   gap: 8px;
 }
-.cv-display input.cv-aligned-detail {
-  @apply text-right;
-}
-.cv-source-divider {
-  border-top: 1px solid var(--sage);
-}
 .cv-source-divider-dashed {
   border-top-style: dashed;
 }
-.cv-display .cv-numbered {
-  padding-left: 23px;
-}
-.cv-display .cv-numbered li {
-  list-style: decimal;
-}
-.cv-display .cv-numbered li::before {
-  @apply hidden;
-}
-.sp-connected-form .panel {
-  box-shadow: none;
-  @apply border-line;
-}
-.sp-document-editor small {
-  @apply text-muted;
-  font-size: 0.79rem;
-}
-.sp-document-editor button:not(.sp-picker-trigger, .sp-primary) {
-  @apply inline-flex items-center;
-  gap: 6px;
-  min-height: 33px;
-  padding: 6px 11px;
-  @apply rounded-pill bg-well;
-  font-size: 0.84rem;
-}
-.sp-document-editor button.primary {
-  @apply bg-forest text-card;
-}
-.sp-document-editor button:disabled {
-  opacity: 0.65;
-}
 
-.sp-document-editor textarea.bullets,
 textarea.bullets {
   resize: none;
   field-sizing: content;
   min-height: 4.6em;
-}
-.sp-document-editor .field > span {
-  font-size: 0.8rem;
-  font-weight: 600;
-  @apply text-muted;
 }
 .link-rows {
   @apply grid;
@@ -365,10 +163,6 @@ textarea.bullets {
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) auto;
   gap: 6px;
   @apply items-center;
-}
-.sp-document-editor .link-row button {
-  width: 33px;
-  @apply p-0 justify-center;
 }
 
 .sp-documents .sp-drop.is-loading {
@@ -462,10 +256,6 @@ textarea.bullets {
 .sp-upload-actions .sp-upload-remove:hover:not(:disabled) {
   background: color-mix(in srgb, var(--rust) 12%, var(--rust-soft));
 }
-.sp-document-editor .cv-review-actions .sp-primary {
-  min-height: 40px;
-  @apply justify-center;
-}
 .sp-upload-filename {
   @apply flex items-center;
   gap: 8px;
@@ -499,130 +289,6 @@ button.sp-upload-filename:hover {
     grid-column: 1 / -1;
     justify-self: end;
   }
-}
-
-/* CV details shown as found: values are editable in place, nothing more. */
-.cv-display .cv-person {
-  @apply grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-  gap: 8px 12px;
-}
-.cv-display .cv-detail,
-.cv-display .cv-links {
-  @apply grid;
-  gap: 4px;
-  @apply min-w-0;
-}
-.cv-display .cv-label {
-  font-size: 0.74rem;
-  font-weight: 600;
-  @apply text-muted;
-}
-.cv-display :is(input:not([type="checkbox"]), textarea) {
-  @apply w-full min-w-0;
-  padding: 4px 7px;
-  border: 1px solid var(--rule, var(--line));
-  border-radius: 7px;
-  @apply bg-card;
-  font: inherit;
-  font-size: 0.86rem;
-  line-height: 1.4;
-  @apply text-ink;
-  transition:
-    background 140ms,
-    border-color 140ms;
-}
-.cv-display :is(input:not([type="checkbox"]), textarea):hover {
-  @apply bg-well;
-}
-.cv-display :is(input:not([type="checkbox"]), textarea):focus {
-  outline: none;
-  @apply border-moss;
-  background: #fcfcf7;
-}
-.cv-display .cv-link {
-  @apply grid;
-  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.8fr);
-  gap: 6px;
-}
-.cv-display .cv-link input:first-child {
-  font-weight: 560;
-}
-.cv-display .cv-link input[type="url"] {
-  @apply text-moss;
-}
-.cv-display .cv-sections {
-  @apply grid;
-  gap: 14px;
-}
-.cv-display .cv-section {
-  @apply grid;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-}
-.cv-display input.cv-heading {
-  max-width: 22rem;
-  font-size: 0.86rem;
-  font-weight: 650;
-  @apply text-forest;
-}
-.cv-display .cv-entry {
-  @apply grid;
-  gap: 5px;
-  padding: 8px 12px 10px;
-  border-radius: 10px;
-  background: #f4f5ec;
-}
-.cv-display input.cv-title {
-  font-weight: 620;
-}
-.cv-display input.cv-subtitle {
-  font-size: 0.84rem;
-  @apply text-muted;
-}
-.cv-display .cv-body-group,
-.cv-display :is(.cv-bullets, .cv-prose) {
-  @apply grid;
-  gap: 4px;
-}
-.cv-display :is(.cv-bullets, .cv-prose) {
-  @apply m-0;
-}
-.cv-display .cv-bullets {
-  padding-left: 12px;
-}
-.cv-display textarea.cv-body-text,
-.sp-document-editor .cv-display textarea.cv-body-text {
-  @apply block min-h-0;
-  resize: none;
-  field-sizing: content;
-}
-.cv-display .cv-entry .cv-links {
-  margin-top: 6px;
-}
-.cv-display .cv-options {
-  @apply flex flex-wrap;
-  gap: 4px 16px;
-  margin-top: 8px;
-  font-size: 0.8rem;
-  @apply text-muted;
-}
-.cv-display .cv-bullets li {
-  @apply relative list-none;
-}
-.cv-display .cv-bullets li::before {
-  content: "";
-  @apply absolute;
-  left: -9px;
-  top: 0.85em;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  @apply bg-sage;
-}
-.cv-display input[type="checkbox"] {
-  accent-color: var(--forest);
 }
 
 /* Setup step 1: how Falcon applies, then the cover letter question */
@@ -747,74 +413,6 @@ button.sp-upload-filename:hover {
   line-height: 1.45;
 }
 
-/* AI step, summary: the task on the left, the picked model on the right */
-.sp-route-summary li {
-  min-height: 58px;
-  padding-block: 11px;
-}
-.sp-route-pick {
-  @apply grid;
-  justify-items: end;
-  gap: 2px;
-  @apply text-right;
-}
-.sp-route-pick b {
-  font-size: 0.86rem;
-  font-weight: 600;
-}
-.sp-route-pick small {
-  @apply text-muted;
-  font-size: 0.78rem;
-}
-.sp-route-pick small:empty {
-  @apply hidden;
-}
-.sp-route-summary-foot {
-  @apply flex items-center justify-between;
-  gap: 12px;
-  margin-top: 16px;
-}
-.sp-route-summary-foot .sp-applying-note {
-  @apply m-0;
-}
-
-/* AI step, who does what: one card per task */
-.sp-routes {
-  @apply list-none m-0 p-0 grid;
-  gap: 10px;
-}
-.sp-route {
-  @apply grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 176px;
-  grid-template-areas:
-    "task task task"
-    "model fallback limit";
-  gap: 10px 12px;
-  @apply items-end;
-  padding: 14px 16px;
-  border-radius: 14px;
-  @apply bg-card;
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-.sp-route.has-effort {
-  grid-template-columns: minmax(0, 1.3fr) minmax(105px, 0.63fr) minmax(0, 1fr) 176px;
-  grid-template-areas:
-    "task task task task"
-    "model effort fallback limit";
-}
-.sp-route > .sp-route-task {
-  grid-area: task;
-  @apply flex flex-wrap items-baseline;
-  gap: 4px 10px;
-}
-.sp-route-task strong {
-  font-size: 0.93rem;
-  font-weight: 620;
-}
-.sp-route-task small {
-  @apply text-muted;
-  font-size: 0.8rem;
-}
 .sp-route-jev {
   padding: 1px 8px;
   @apply rounded-pill bg-lime-soft text-forest;
@@ -822,45 +420,6 @@ button.sp-upload-filename:hover {
   font-style: normal;
   font-weight: 600;
 }
-.sp-route-model {
-  grid-area: model;
-}
-.sp-route > .sp-route-effort {
-  grid-area: effort;
-}
-.sp-route-fallback {
-  grid-area: fallback;
-}
-.sp-route > .sp-route-limit {
-  grid-area: limit;
-}
-/* The stepper and "One at a time" take the same box: full column, 38px */
-.sp-route-limit .sp-stepper {
-  @apply w-full justify-between;
-  padding: 5px;
-}
-.sp-route-limit .sp-stepper output {
-  @apply flex-1 min-w-0;
-}
-.sp-route-limit > small {
-  @apply flex items-center justify-center;
-  min-height: 38px;
-  @apply rounded-pill bg-well;
-  box-shadow: inset 0 0 0 1px var(--line);
-  @apply text-muted;
-  font-size: 0.8rem;
-}
-@media (max-width: 720px) {
-  .sp-route {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "task" "model" "fallback" "limit";
-  }
-  .sp-route.has-effort {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "task" "model" "effort" "fallback" "limit";
-  }
-}
-
 /* A block that slides open and closed in place, like the reveal rows */
 .sp-collapse {
   @apply grid;

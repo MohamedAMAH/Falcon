@@ -72,7 +72,6 @@ import { loginsForPortal } from "./portal-logins.js";
 import {
   extractResume,
   importDocuments,
-  refreshCvFormat,
   renderPdf,
   resumeHtml,
   saveMaster,
@@ -1113,8 +1112,6 @@ async function run(command: Command) {
         store.set("settings", { ...settings, profile: approved });
         store.saveSetupDraft({ cv: { selectedId: profile.source } });
       });
-    case "refresh-cv-format":
-      return refreshCvFormat(store, root);
     case "save-master":
       return saveMaster(store, command.resume, command.approved);
     case "tailor": {

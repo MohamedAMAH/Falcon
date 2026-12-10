@@ -2,8 +2,8 @@ import {
   cloneElement,
   createContext,
   isValidElement,
-  useEffect,
   useId,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -13,7 +13,6 @@ import {
 import { animate } from "framer-motion/dom/mini";
 import {
   CircleAlert,
-  Inbox,
   LoaderCircle,
   RefreshCw,
   Save,
@@ -43,8 +42,8 @@ export const stamp = (value: string) =>
     dateStyle: "long",
     timeStyle: "short",
   }).format(new Date(value));
-export const numeric = (value: string) => (value === "" ? null : Number(value));
 export const languageName = { en: "English", de: "German" };
+
 export const FieldContext = createContext<{
   labelId: string;
   noteId?: string;
@@ -138,44 +137,6 @@ export function SaveButton({
   );
 }
 
-export function Panel({
-  title,
-  action,
-  children,
-  className = "",
-}: {
-  title: string;
-  action?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={`panel ${className}`}>
-      <header className="panel-heading">
-        <h2>{title}</h2>
-        {action}
-      </header>
-      {children}
-    </section>
-  );
-}
-export function Empty({
-  title,
-  children,
-}: {
-  title: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="empty">
-      <span className="empty-icon">
-        <Inbox size={21} />
-      </span>
-      <strong>{title}</strong>
-      {children && <p>{children}</p>}
-    </div>
-  );
-}
 export function Field({
   label,
   note,

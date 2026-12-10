@@ -3,7 +3,7 @@ import { Check, FileCheck2, FilePen } from "lucide-react";
 import type { ApplyingMode, Profile, SetupDrafts } from "../shared/types";
 import { CvLanguage, Question, YesNo } from "./setup/steps";
 
-export type ApplyingDraft = NonNullable<SetupDrafts["applying"]>;
+type ApplyingDraft = NonNullable<SetupDrafts["applying"]>;
 
 // The cover letter is on unless turned off, so picking a card is enough.
 export function applyingChosen(draft: ApplyingDraft) {
