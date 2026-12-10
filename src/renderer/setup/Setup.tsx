@@ -13,7 +13,6 @@ import {
   Check,
   RefreshCw,
 } from "lucide-react";
-import logo from "../../../assets/falcon.svg";
 import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
 import { SETUP_STEP } from "../../shared/types";
 import type { Settings, Snapshot } from "../../shared/types";
@@ -139,12 +138,6 @@ export function Setup({ data, main, error, run, move }: SetupProps) {
 
   return (
     <div className="sp-app sp-desktop" data-phase={current ? "step" : "done"}>
-      <header className="sp-top">
-        <div className="sp-brand">
-          <img src={logo} alt="" />
-          <strong>Falcon</strong>
-        </div>
-      </header>
       <main id="workspace" className="sp-main" ref={main} tabIndex={-1}>
         <div className="sp-content" key={step} ref={content}>
           {error &&

@@ -116,11 +116,17 @@ kbd {
   @apply text-muted;
 }
 
-/* Frame: top bar, wide centred content, bottom bar */
+/* Setup frame with a brand row on the welcome screen. */
 .sp-app {
   height: 100vh;
   @apply grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.sp-app[data-phase="welcome"] {
   grid-template-rows: 60px minmax(0, 1fr) auto;
+}
+#root:has(.sp-desktop:not([data-phase="welcome"])) .title-bar-name img {
+  @apply hidden;
 }
 .sp-top {
   @apply flex items-center justify-between;

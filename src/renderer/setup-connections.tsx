@@ -693,12 +693,6 @@ export function ConnectionSetup({
       <a className="sp-skip-link" href="#workspace">
         Skip to workspace
       </a>
-      <header className="sp-top">
-        <div className="sp-brand">
-          <img src={logo} alt="" />
-          <strong>Falcon</strong>
-        </div>
-      </header>
       <main id="workspace" ref={main} tabIndex={-1} className="sp-main">
         <div className="sp-content" key={`${step}-${phase}`}>
           <section className="sp-step" aria-labelledby="sp-title">
