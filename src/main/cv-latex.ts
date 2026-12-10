@@ -39,8 +39,12 @@ const schema = {
 };
 const cvLocation = (root: string, id: string) => join(root, "cv-layouts", id);
 
+export function cvLayoutPdfPath(root: string, id: string, language: Language) {
+  return join(cvLocation(root, id), `${language}.pdf`);
+}
+
 export function readCvLayoutPdf(root: string, id: string, language: Language) {
-  return readFile(join(cvLocation(root, id), `${language}.pdf`));
+  return readFile(cvLayoutPdfPath(root, id, language));
 }
 
 export function readCvLayoutSource(
@@ -100,33 +104,45 @@ export async function buildCvLayout(
       "Analyze the CV and prepare both languages before rendering.",
     );
   const content = { ...translated, layout: undefined };
-  const tex = await rewriteCvTex(
-    store,
-    { ...settings, models: settings.cvModels },
-    "Translate CV LaTeX",
-    null,
-    translateLatexSkill(other === "de" ? "German" : "English"),
-    uploaded.source,
-    content,
-    runner,
-    api,
-  );
+  const targetPages = (await PDFDocument.load(uploaded.pdf)).getPageCount();
+  const language = other === "de" ? "German" : "English";
   const id = randomUUID();
   const folder = cvLocation(root, id);
-  onRender?.();
-  await mkdir(folder, { recursive: true });
+  let translatedPages: number | undefined;
   try {
-    const otherPdf = await compileTex(
-      await texCompiler(root),
-      folder,
-      other,
-      tex,
-    );
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const tex = await rewriteCvTex(
+        store,
+        { ...settings, models: settings.cvModels },
+        "Translate CV LaTeX",
+        null,
+        translateLatexSkill(
+          language,
+          targetPages,
+          translatedPages === undefined
+            ? undefined
+            : { pages: translatedPages, allowSpacingAdjustments: attempt === 2 },
+        ),
+        uploaded.source,
+        content,
+        runner,
+        api,
+      );
+      if (attempt === 0) {
+        onRender?.();
+        await mkdir(folder, { recursive: true });
+      }
+      const otherPdf = await compileTex(await texCompiler(root), folder, other, tex);
+      translatedPages = (await PDFDocument.load(otherPdf)).getPageCount();
+      if (translatedPages === targetPages) break;
+    }
+    if (translatedPages !== targetPages)
+      throw new Error(
+        `Falcon couldn’t fit the translated CV into ${targetPages} ${targetPages === 1 ? "page" : "pages"}. Try rendering it again.`,
+      );
     const pages = { en: 0, de: 0 };
-    pages[originalLanguage] = (
-      await PDFDocument.load(uploaded.pdf)
-    ).getPageCount();
-    pages[other] = (await PDFDocument.load(otherPdf)).getPageCount();
+    pages[originalLanguage] = targetPages;
+    pages[other] = translatedPages;
     await Promise.all([
       writeFile(join(folder, `${originalLanguage}.tex`), uploaded.source),
       writeFile(join(folder, `${originalLanguage}.pdf`), uploaded.pdf),

@@ -16,7 +16,7 @@ export const DOCUMENT_KINDS = [
     value: "service_evaluation",
     label: "Public service performance evaluation",
   },
-  { value: "degree", label: "Degree certificate" },
+  { value: "degree", label: "Graduation certificate" },
   { value: "transcript", label: "Transcript of records" },
   {
     value: "school_certificate",
@@ -155,7 +155,7 @@ export function documentKindFor(label: string): DocumentKind {
       /berufsabschluss|ausbildungszeugnis|gesellenbrief|meisterbrief|vocational qualification/i,
       "vocational_qualification",
     ],
-    [/degree|diploma|diplom|urkunde|bachelor|master/i, "degree"],
+    [/graduation certificate|abschlusszeugnis|degree|diploma|diplom|urkunde|bachelor|master/i, "degree"],
     [/language|sprach|ielts|toefl|goethe|telc|testdaf|cefr/i, "language"],
     [
       /work permit|residence permit|visa|aufenthalt|arbeitserlaubnis/i,

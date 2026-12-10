@@ -46,6 +46,7 @@ export function Dropdown<Value extends string | number>({
   options,
   onChange,
   label,
+  valueLabel,
   placeholder,
   appearance,
   descriptionId,
@@ -54,6 +55,7 @@ export function Dropdown<Value extends string | number>({
   options: readonly (Option<Value> | Value)[];
   onChange: (value: Value) => void;
   label?: string;
+  valueLabel?: string;
   placeholder?: string;
   appearance?: "setup";
   descriptionId?: string;
@@ -234,7 +236,7 @@ export function Dropdown<Value extends string | number>({
         onKeyDown={handleKey}
       >
         <span className={setup ? "sp-picker-value" : undefined}>
-          {items[selected]?.label ?? items[first]?.label ?? placeholder}
+          {valueLabel ?? items[selected]?.label ?? items[first]?.label ?? placeholder}
         </span>
         <ChevronDown size={14} aria-hidden="true" />
       </button>

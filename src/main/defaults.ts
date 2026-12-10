@@ -141,6 +141,8 @@ export const defaultSettings: Settings = {
     relativeWeeks: null,
     annualSalary: null,
     hourlySalary: null,
+    useAdvertisedAnnualPay: true,
+    useAdvertisedHourlyPay: true,
     examples: "ask",
     extra: {},
   },

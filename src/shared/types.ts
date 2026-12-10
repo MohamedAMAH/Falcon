@@ -161,6 +161,8 @@ export interface Answers {
   relativeWeeks: number | null;
   annualSalary: number | null;
   hourlySalary: number | null;
+  useAdvertisedAnnualPay?: boolean;
+  useAdvertisedHourlyPay?: boolean;
   examples: "ask" | "use";
   extra: Record<string, string>;
 }
@@ -519,12 +521,14 @@ export type Command =
   | { type: "import"; kind: DocumentRecord["kind"] }
   | { type: "stage-attachment"; id: string }
   | { type: "open-staged-attachment"; id: string }
+  | { type: "open-cv-layout"; language: Language }
   | { type: "edit-attachments"; changes: AttachmentChanges }
   | { type: "finish-documents"; changes: AttachmentChanges }
   | { type: "extract"; id?: string; language?: Language }
   | { type: "refresh-cv-format" }
   | { type: "translate" }
   | { type: "upload-cv-latex" }
+  | { type: "rebuild-cv-layout" }
   | { type: "accept-cv-layout"; layoutId: string }
   | { type: "save-master"; resume: Resume; approved: boolean }
   | { type: "tailor"; id: number; comments: string }

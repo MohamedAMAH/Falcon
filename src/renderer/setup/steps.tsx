@@ -34,6 +34,7 @@ import {
   placeLabel,
   placeOption,
   stateCityNames,
+  type PlaceOption,
 } from "../../shared/places";
 import type { Place, WorkMode } from "../../shared/types";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
@@ -397,19 +398,44 @@ function coverageHint(place: Place, higherChoices: readonly Place[]) {
   }
 }
 
-/* Places in order of preference: the list order is the ranking. */
+/* The places most people pick, offered as one click answers */
+const quickPlaces: [PlaceOption["kind"], string][] = [
+  ["municipality", "Berlin"],
+  ["municipality", "Hamburg"],
+  ["municipality", "München"],
+  ["municipality", "Köln"],
+  ["municipality", "Frankfurt am Main"],
+  ["municipality", "Düsseldorf"],
+  ["municipality", "Stuttgart"],
+  ["municipality", "Dortmund"],
+  ["region", "Ruhrgebiet"],
+];
+const allPlaces = placeGroups.flatMap(({ options }) => options);
+const quickPicks = [
+  nationwidePlace,
+  ...quickPlaces.flatMap(([kind, name]) => {
+    const found = allPlaces.find(
+      (option) => option.kind === kind && option.name === name,
+    );
+    return found ? [found] : [];
+  }),
+];
+const toPlace = (option: PlaceOption): Place => ({
+  name: option.name,
+  kind: option.kind,
+  state: option.state,
+  modes: workModes.map(([mode]) => mode),
+});
+
+/* Places in order of preference: quick picks, a search for any other place,
+   then the chosen places as a numbered list whose order is the ranking. */
 export function PlaceRanking({
   places,
   onChange,
-  pendingPlace,
-  onChoose,
 }: {
   places: Place[];
   onChange: (places: Place[]) => void;
-  pendingPlace?: string;
-  onChoose?: (key: string | undefined) => void;
 }) {
-  const [localDraft, setDraft] = useState<string>();
   const [expandedPlace, setExpandedPlace] = useState<string>();
   const listId = useId();
   const ranking = useRef<HTMLOListElement>(null);
@@ -417,16 +443,12 @@ export function PlaceRanking({
   const swaps = useRef(new WeakMap<HTMLElement, { stop(): void }>());
   const added = new Set(places.map(placeKey));
   const hasRankedArea = places.some((place) => areaCityNames(place).length > 0);
-  const draft = onChoose ? pendingPlace : localDraft;
-  const chosen = draft && !added.has(draft) ? placeOption(draft) : undefined;
-  const proposedPlace: Place | undefined = chosen && {
-    name: chosen.name,
-    kind: chosen.kind,
-    state: chosen.state,
-    modes: workModes.map(([mode]) => mode),
+  const pickedQuick = quickPicks
+    .map(placeKey)
+    .filter((key) => added.has(key));
+  const add = (option: PlaceOption) => {
+    if (!added.has(placeKey(option))) onChange([...places, toPlace(option)]);
   };
-  const proposedCoverage = proposedPlace && coverageHint(proposedPlace, places);
-  const choose = onChoose ?? setDraft;
   const hasAvailablePlaces =
     !added.has(nationwideKey) ||
     placeGroups.some(({ options }) =>
@@ -469,8 +491,45 @@ export function PlaceRanking({
   return (
     <Question
       title="Where do you want to work?"
-      hint="Put smaller places above any area that covers them."
+      hint="Pick every place you would work in. Falcon ranks jobs by the order below."
     >
+      <MultiChoices
+        label="Popular places"
+        options={quickPicks.map((option) => ({
+          value: placeKey(option),
+          label: option === nationwidePlace ? "All of Germany" : option.label,
+        }))}
+        values={pickedQuick}
+        onChange={(keys) => {
+          const removed = pickedQuick.filter((key) => !keys.includes(key));
+          const next = places.filter(
+            (place) => !removed.includes(placeKey(place)),
+          );
+          for (const key of keys)
+            if (!added.has(key)) {
+              const option = quickPicks.find((item) => placeKey(item) === key);
+              if (option) next.push(toPlace(option));
+            }
+          onChange(next);
+        }}
+      />
+      {hasAvailablePlaces && (
+        <div className="sp-q-part">
+          <small>Another place</small>
+          <div className="sp-add-row">
+            <PlacePicker
+              nationwide={nationwidePlace}
+              groups={placeGroups}
+              added={added}
+              onChange={add}
+            />
+          </div>
+        </div>
+      )}
+      <div className="sp-q-part">
+        <small>
+          Your order. Put smaller places above any area that covers them.
+        </small>
       <ol ref={ranking} className="sp-list sp-ranking">
         {places.map((place, index) => {
           const key = placeKey(place);
@@ -613,39 +672,11 @@ export function PlaceRanking({
           </span>
         </li>
       </ol>
+      </div>
       {hasRankedArea && (
         <p className="sp-area-credit">
           Area boundaries © BKG (2026), dl-de/by-2-0 (data adapted). Cities from
           Destatis.
-        </p>
-      )}
-      {hasAvailablePlaces && (
-        <div className="sp-add-row">
-          <PlacePicker
-            nationwide={nationwidePlace}
-            groups={placeGroups}
-            added={added}
-            selected={chosen}
-            onChange={(option) => choose(placeKey(option))}
-          />
-          <button
-            type="button"
-            className="sp-ghost sp-compact-action"
-            disabled={!proposedPlace}
-            onClick={() => {
-              if (!proposedPlace) return;
-              onChange([...places, proposedPlace]);
-              choose(undefined);
-            }}
-          >
-            <Plus size={14} /> Add as {ordinal(places.length + 1)} choice
-          </button>
-        </div>
-      )}
-      {proposedCoverage && (
-        <p className="sp-place-coverage" role="status">
-          <Info size={13} aria-hidden="true" />
-          {proposedCoverage}
         </p>
       )}
     </Question>
@@ -700,19 +731,34 @@ export type ChoiceOption<T> = { value: T; label: string; hint?: string };
 export function Question({
   title,
   hint,
+  action,
   children,
 }: {
   title: string;
   hint?: ReactNode;
+  /** Buttons on the right of the title and hint */
+  action?: ReactNode;
   children: ReactNode;
 }) {
   const id = useId();
-  return (
-    <div className="sp-q" role="group" aria-labelledby={id}>
+  const head = (
+    <>
       <h3 id={id} className="sp-q-title">
         {title}
       </h3>
       {hint && <p className="sp-q-hint">{hint}</p>}
+    </>
+  );
+  return (
+    <div className="sp-q" role="group" aria-labelledby={id}>
+      {action ? (
+        <div className="sp-q-head">
+          <div>{head}</div>
+          <div className="sp-q-actions">{action}</div>
+        </div>
+      ) : (
+        head
+      )}
       {children}
     </div>
   );

@@ -10,7 +10,7 @@ import {
   X,
 } from "lucide-react";
 import logo from "../../assets/falcon.svg";
-import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
+import { DEFAULT_CONCURRENCY, ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
 import type {
   AttachmentChanges,
   BrowserStatus,
@@ -25,7 +25,6 @@ import {
   subscriptionModelChoices,
 } from "./model-choices";
 import {
-  emptyAttachmentRow,
   initialAttachmentRows,
   SetupDocuments,
 } from "./setup-documents";
@@ -340,6 +339,10 @@ export function ConnectionSetup({
     ...data.settings,
     ...providerDraft,
     cvModels: providerDraft.cvModels ?? cvModels,
+    tailoringConcurrency:
+      providerDraft.tailoringConcurrency ?? DEFAULT_CONCURRENCY.tailoringConcurrency,
+    applyingConcurrency:
+      providerDraft.applyingConcurrency ?? DEFAULT_CONCURRENCY.applyingConcurrency,
   };
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -353,7 +356,6 @@ export function ConnectionSetup({
     (provider) => !catalog[provider],
   );
   const [documentBusy, setDocumentBusy] = useState("");
-  const [emptyAttachment] = useState(emptyAttachmentRow);
   const [editedAttachments, setEditedAttachments] =
     useState<AttachmentChanges>();
   const restoredRows = initialAttachmentRows(data);
@@ -362,10 +364,7 @@ export function ConnectionSetup({
   const removed = draftAttachments?.removed ?? [];
   const knownRows = new Set([...removed, ...rows.map(({ id }) => id)]);
   const attachmentChanges = {
-    rows:
-      draftAttachments || restoredRows.length
-        ? [...rows, ...restoredRows.filter(({ id }) => !knownRows.has(id))]
-        : [emptyAttachment],
+    rows: [...rows, ...restoredRows.filter(({ id }) => !knownRows.has(id))],
     removed,
   };
   const choosing = data.settings.step === SETUP_STEP.approach;
@@ -464,7 +463,7 @@ export function ConnectionSetup({
   const showCvIssue =
     cvIssue &&
     !documentBusy &&
-    (tailored || setupCvDocuments(data.documents, profile, mode).length > 0);
+    setupCvDocuments(data.documents, profile, mode).length > 0;
   const blocked = choosing
     ? !applyingChosen(applying)
     : choosingEngine
@@ -501,7 +500,7 @@ export function ConnectionSetup({
           : routing
             ? "Who does each task"
             : documents
-              ? "Bring your CV"
+              ? "Your CV and documents"
               : browser
                 ? "Connect the browser"
                 : "Choose your AI";
@@ -747,8 +746,8 @@ export function ConnectionSetup({
                           ? "Review your models. Falcon sends your CV to your AI provider for analysis."
                           : documents
                             ? mode === "as-is"
-                              ? "Upload the PDF Falcon sends with every application."
-                              : "Upload your LaTeX CV and approve how it looks in English and German."
+                              ? "The documents Falcon sends with your applications."
+                              : "Falcon tailors your CV to each job and attaches the rest when asked."
                             : browser
                               ? "Falcon opens application pages in BrowserOS Neo."
                               : "Falcon uses your own subscription to read postings and write documents."}

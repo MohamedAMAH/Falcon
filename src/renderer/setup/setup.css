@@ -2075,7 +2075,7 @@ code {
 .sp-content:has(.sp-step) {
   width: min(100%, 660px);
 }
-.sp-content:has(.sp-routes, .sp-cv-previews, .sp-documents) {
+.sp-content:has(.sp-routes, .sp-cv-previews) {
   width: min(100%, 760px);
 }
 .sp-step > .sp-head {
@@ -2212,4 +2212,91 @@ code {
 .sp-input.sp-input-jobs:disabled {
   @apply text-muted;
   background: transparent;
+}
+
+/* CV step: the upload box is a row shaped like the file it becomes */
+.sp-cv-slot {
+  gap: 10px;
+}
+.sp-documents .sp-drop:not(.is-loading) {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  text-align: left;
+}
+.sp-drop-text {
+  @apply grid;
+  gap: 2px;
+}
+.sp-drop-text strong {
+  font-size: 0.95rem;
+}
+.sp-drop-text small {
+  font-size: 0.84rem;
+}
+.sp-file-icon {
+  @apply grid flex-none bg-well text-forest;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.sp-documents .sp-cv-file {
+  gap: 14px;
+  padding: 12px 12px 12px 16px;
+}
+
+/* CV step fixes: the icon keeps its size in the file row (the generic
+   ".sp-file span" rule made it grow), the preview question keeps the
+   usual hint spacing, and each preview card has its title and Open
+   button on one line. */
+.sp-file > .sp-file-icon {
+  @apply grid flex-none;
+  gap: 0;
+}
+.sp-cv-previews .sp-q-hint {
+  margin: -6px 0 2px;
+}
+.sp-cv-pdf figcaption {
+  align-items: center;
+}
+.sp-cv-pdf figcaption > span {
+  @apply flex items-baseline;
+  gap: 8px;
+}
+
+/* A question with buttons on the right of its title and hint */
+.sp-q-head {
+  @apply flex items-start justify-between;
+  gap: 16px;
+}
+.sp-q-head > div:first-child {
+  @apply grid min-w-0;
+  gap: 4px;
+}
+.sp-q-head .sp-q-hint {
+  margin: 0;
+}
+.sp-q-actions {
+  @apply flex flex-none items-center;
+  gap: 8px;
+}
+.sp-cv-approved {
+  @apply inline-flex items-center text-forest;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+@media (max-width: 620px) {
+  .sp-q-head {
+    @apply flex-col;
+  }
+}
+/* Parts inside one question (another place, your order) sit a little apart */
+.sp-q > .sp-q-part {
+  margin-top: 6px;
 }

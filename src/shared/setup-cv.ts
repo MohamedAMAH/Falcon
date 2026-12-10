@@ -1,9 +1,14 @@
 import type {
   ApplyingMode,
+  CvLayout,
   DocumentRecord,
   Profile,
   SetupDrafts,
 } from "./types.js";
+
+export function matchingCvPageCounts(layout: CvLayout) {
+  return layout.pages.en === layout.pages.de;
+}
 
 export function uploadedCvLayout(profile: Profile) {
   const layout = profile.cvLayout;
@@ -54,10 +59,14 @@ export function cvSetupIssue(
     return mode === "tailored"
       ? "Upload your LaTeX CV to continue."
       : "Upload your PDF CV to continue.";
-  if (mode === "tailored")
+  if (mode === "tailored") {
+    const layout = uploadedCvLayout(profile);
+    if (layout && !matchingCvPageCounts(layout))
+      return "The translated CV has a different page count. Select Render again to fit it to the original.";
     return profile.approved.en && profile.approved.de
       ? ""
       : "Approve your CV previews to continue.";
+  }
   const selected =
     cvs.find(
       ({ id }) =>

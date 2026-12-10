@@ -17,10 +17,9 @@ import type {
   Settings,
   Snapshot,
 } from "../../shared/types";
-import { normalizeFields } from "../../shared/occupations";
+import { fields as allFields, normalizeFields } from "../../shared/occupations";
 import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
-import { FieldPicker } from "../occupation-picker";
 import { useSetupDraft, useSetupSecret } from "../setup-draft";
 import { SaveActions, SaveButton, type Run } from "../ui";
 import {
@@ -33,12 +32,27 @@ import {
   PlaceRanking,
   Question,
   Section,
+  YesNo,
 } from "./steps";
 
 /* Setup forms in the setup style, wired to the real settings. Each
    form keeps the id the footer submits, so Continue saves and moves on. */
 
 export const setupFormId = "setup-form";
+
+/* How often Falcon searches, with the current value kept if it is unusual */
+function intervalOptions(current: number) {
+  const presets = [
+    { value: 30, label: "Every 30 minutes" },
+    { value: 60, label: "Every hour" },
+    { value: 120, label: "Every 2 hours" },
+    { value: 240, label: "Every 4 hours" },
+    { value: 1440, label: "Once a day" },
+  ];
+  return presets.some(({ value }) => value === current)
+    ? presets
+    : [...presets, { value: current, label: `Every ${current} minutes` }];
+}
 
 /* One plain sentence per job source */
 const sourceNotes: Record<string, string> = {
@@ -92,9 +106,11 @@ export function LiveAnswers({
   const weeks = answers.relativeWeeks ?? 4;
   const values: Answers = {
     ...answers,
+    useAdvertisedHourlyPay: answers.useAdvertisedHourlyPay ?? true,
+    useAdvertisedAnnualPay: answers.useAdvertisedAnnualPay ?? true,
     ...(inSetup && {
       hourlySalary: answers.hourlySalary ?? 14,
-      annualSalary: answers.annualSalary ?? 45000,
+      annualSalary: answers.annualSalary ?? 46000,
     }),
     availability: answers.availability || "immediate",
     relativeWeeks: later ? weeks : null,
@@ -106,6 +122,8 @@ export function LiveAnswers({
   };
   const savedAnswers = {
     ...settings.answers,
+    useAdvertisedHourlyPay: settings.answers.useAdvertisedHourlyPay ?? true,
+    useAdvertisedAnnualPay: settings.answers.useAdvertisedAnnualPay ?? true,
     availability: settings.answers.availability || "immediate",
     relativeWeeks:
       settings.answers.availability === "relative"
@@ -159,7 +177,7 @@ export function LiveAnswers({
       >
         <AmountChoices
           label="Hourly rate"
-          presets={[13, 14, 15, 16, 18, 20]}
+          presets={[14, 16, 18, 20, 22]}
           value={values.hourlySalary}
           none={inSetup ? undefined : "Ask me"}
           fallback={16}
@@ -169,6 +187,16 @@ export function LiveAnswers({
           max={60}
           onChange={(hourlySalary) => patch({ hourlySalary })}
         />
+        <Question
+          title="Use the advertised hourly rate?"
+          hint="If the advertised minimum meets your rate, Falcon uses the middle of the range when asked."
+        >
+          <YesNo
+            label="Use the advertised hourly rate"
+            value={values.useAdvertisedHourlyPay ?? true}
+            onChange={(useAdvertisedHourlyPay) => patch({ useAdvertisedHourlyPay })}
+          />
+        </Question>
       </Question>
       <Question
         title="What yearly salary do you ask for?"
@@ -176,7 +204,7 @@ export function LiveAnswers({
       >
         <AmountChoices
           label="Yearly salary"
-          presets={[40000, 45000, 50000, 55000, 60000]}
+          presets={[46000, 50000, 55000, 60000]}
           value={values.annualSalary}
           none={inSetup ? undefined : "Ask me"}
           fallback={50000}
@@ -186,6 +214,16 @@ export function LiveAnswers({
           max={150000}
           onChange={(annualSalary) => patch({ annualSalary })}
         />
+        <Question
+          title="Use the advertised yearly salary?"
+          hint="If the advertised minimum meets your salary, Falcon uses the middle of the range when asked."
+        >
+          <YesNo
+            label="Use the advertised yearly salary"
+            value={values.useAdvertisedAnnualPay ?? true}
+            onChange={(useAdvertisedAnnualPay) => patch({ useAdvertisedAnnualPay })}
+          />
+        </Question>
       </Question>
       {settings.profile.examples.length === 1 && (
         <Question
@@ -280,7 +318,7 @@ export function LiveSearch({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const inSetup = data.settings.step < ONBOARDING_COMPLETE;
-  const [{ preferences: prefs, pendingPlace }, update] = useSetupDraft(
+  const [{ preferences: prefs }, update] = useSetupDraft(
     "search",
     (inSetup ? data.setupDrafts?.search : undefined) ?? {
       preferences: data.settings.preferences,
@@ -321,10 +359,16 @@ export function LiveSearch({
       )}
       <Question
         title="Which fields do you work in?"
-        hint="Falcon also searches for related roles in each field."
+        hint="Pick all that fit. Falcon also searches for related roles in each field."
       >
-        <FieldPicker
-          appearance="setup"
+        <MultiChoices
+          label="Fields of work"
+          layout="grid"
+          options={allFields.map(({ id, label, hint }) => ({
+            value: id,
+            label,
+            hint,
+          }))}
           values={fields}
           onChange={(occupations) => patch({ occupations })}
         />
@@ -338,37 +382,21 @@ export function LiveSearch({
       <PlaceRanking
         places={prefs.places}
         onChange={(places) => patch({ places })}
-        pendingPlace={pendingPlace}
-        onChoose={(pendingPlace) =>
-          update((current) => ({ ...current, pendingPlace }))
-        }
       />
 
+      {!inSetup && (
       <Question
         title="How often should Falcon search?"
-        hint="The wait starts when a search finishes."
+        hint="The wait starts when a search finishes. Paid sources spend their results on every search."
       >
         <Choices
           label="Search interval"
           value={prefs.intervalMinutes}
-          options={[
-            { value: 30, label: "Every 30 minutes" },
-            { value: 60, label: "Every hour" },
-            { value: 120, label: "Every 2 hours" },
-            { value: 240, label: "Every 4 hours" },
-            { value: 1440, label: "Once a day" },
-            ...([30, 60, 120, 240, 1440].includes(prefs.intervalMinutes)
-              ? []
-              : [
-                  {
-                    value: prefs.intervalMinutes,
-                    label: `Every ${prefs.intervalMinutes} minutes`,
-                  },
-                ]),
-          ]}
+          options={intervalOptions(prefs.intervalMinutes)}
           onChange={(intervalMinutes) => patch({ intervalMinutes })}
         />
       </Question>
+      )}
     </form>
   );
 }
@@ -391,6 +419,9 @@ export function LiveSources({
     run,
   );
   const [token, setToken] = useSetupSecret("apify", run);
+  const [intervalMinutes, setIntervalMinutes] = useState(
+    data.settings.preferences.intervalMinutes,
+  );
   const [savingToken, setSavingToken] = useState(false);
   const [tried, setTried] = useState(false);
   const hasToken = data.connections.some(({ kind }) => kind === "apify");
@@ -447,7 +478,10 @@ export function LiveSources({
         event.preventDefault();
         setTried(true);
         if (!sources.some((source) => source.enabled)) return;
-        void onSave({ sources });
+        void onSave({
+          sources,
+          preferences: { ...data.settings.preferences, intervalMinutes },
+        });
       }}
     >
       {tried && !sources.some((source) => source.enabled) && (
@@ -545,6 +579,17 @@ export function LiveSources({
             <Check size={13} /> Apify token saved in your system’s secret store.
           </p>
         )}
+      </Question>
+      <Question
+        title="How often should Falcon search?"
+        hint="The wait starts when a search finishes. Paid sources spend their results on every search."
+      >
+        <Choices
+          label="Search interval"
+          value={intervalMinutes}
+          options={intervalOptions(intervalMinutes)}
+          onChange={setIntervalMinutes}
+        />
       </Question>
     </form>
   );

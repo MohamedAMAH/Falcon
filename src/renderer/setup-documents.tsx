@@ -5,7 +5,6 @@ import {
   LoaderCircle,
   Plus,
   RefreshCw,
-  Save,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -17,11 +16,16 @@ import type {
   SetupDrafts,
   Snapshot,
 } from "../shared/types";
-import { ATTACHMENT_KINDS, currentDocuments } from "../shared/documents";
+import { ATTACHMENT_KINDS, currentDocuments, kindLabel } from "../shared/documents";
 import { Dropdown } from "./dropdown";
-import { setupCvDocuments, uploadedCvLayout } from "../shared/setup-cv";
+import { Question } from "./setup/steps";
+import { matchingCvPageCounts, setupCvDocuments, uploadedCvLayout } from "../shared/setup-cv";
 import { CvSetupPreviews } from "./setup-cv-preview";
 import type { Run } from "./ui";
+
+const setupAttachmentKinds = ATTACHMENT_KINDS.filter(
+  ({ value }) => value !== "attachment_list" && value !== "employment_reference",
+);
 
 const cvStages: Record<CvProgress, [title: string, detail: string]> = {
   importing: ["Uploading your CV", "Adding your PDF to Falcon."],
@@ -50,7 +54,7 @@ const SAVING_CV = "Approving your CVs";
 
 type CvDraft = NonNullable<SetupDrafts["cv"]>;
 
-export const emptyAttachmentRow = (): AttachmentChoice => ({
+const emptyAttachmentRow = (): AttachmentChoice => ({
   id: crypto.randomUUID(),
   kind: "recommendation",
 });
@@ -131,7 +135,8 @@ export function SetupDocuments({
     cv && cv.id === profile.source && profile.masters[profile.originalLanguage];
   const layout =
     cv?.id === profile.source ? uploadedCvLayout(profile) : undefined;
-  const approved = Boolean(profile.approved.en && profile.approved.de);
+  const matchingPages = !!layout && matchingCvPageCounts(layout);
+  const approved = Boolean(matchingPages && profile.approved.en && profile.approved.de);
   const visible = Boolean(
     layout &&
     ["en", "de"].every((language) =>
@@ -198,6 +203,20 @@ export function SetupDocuments({
     }
   }
 
+  /* Translates and renders both CVs again from the same .tex file */
+  async function renderAgain() {
+    if (busy || choosingCv.current) return;
+    choosingCv.current = true;
+    setDropError("");
+    if (!onCvProgress) setBusy("translating");
+    try {
+      await run({ type: "rebuild-cv-layout" });
+    } finally {
+      choosingCv.current = false;
+      setBusy("");
+    }
+  }
+
   async function onDrop(event: DragEvent) {
     if (!dropCv) return;
     event.preventDefault();
@@ -234,8 +253,20 @@ export function SetupDocuments({
 
   return (
     <div className="sp-stack sp-documents">
+      <Question
+        title={
+          tailored
+            ? "Which CV should Falcon tailor?"
+            : "Which CV should Falcon send?"
+        }
+        hint={
+          tailored
+            ? "One self-contained LaTeX file. Falcon keeps your layout and adapts the content to each job."
+            : "The original PDF of your CV. Falcon sends it unchanged with every application."
+        }
+      >
       <div
-        className="sp-stack"
+        className="sp-stack sp-cv-slot"
         onDragOver={(event) => {
           if (!dropCv || !event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -262,18 +293,13 @@ export function SetupDocuments({
         ) : tailored ? (
           layout && cv ? (
             <div className="sp-file sp-cv-file">
-              <FileText size={20} aria-hidden="true" />
+              <span className="sp-file-icon">
+                <FileText size={18} aria-hidden="true" />
+              </span>
               <div className="sp-cv-name">
                 <strong>{layout.uploadedSource ?? cv.filename}</strong>
                 <small>Falcon adapts this LaTeX CV to each job.</small>
               </div>
-              <button
-                type="button"
-                className="sp-quiet"
-                onClick={() => openOriginal(cv.id)}
-              >
-                Open PDF
-              </button>
               <button
                 type="button"
                 className="sp-quiet"
@@ -290,12 +316,13 @@ export function SetupDocuments({
               disabled={!!busy}
               onClick={() => void chooseLatex()}
             >
-              <Upload size={22} aria-hidden="true" />
-              <strong>Upload your CV as a .tex file</strong>
-              <small>
-                One self-contained LaTeX file. Falcon keeps your layout and
-                adapts the content to each job.
-              </small>
+              <span className="sp-file-icon">
+                <Upload size={18} aria-hidden="true" />
+              </span>
+              <span className="sp-drop-text">
+                <strong>Upload your .tex file</strong>
+                <small>Choose the LaTeX file of your CV.</small>
+              </span>
             </button>
           )
         ) : cv ? (
@@ -303,7 +330,9 @@ export function SetupDocuments({
             className="sp-file sp-cv-file"
             data-dragging={dragging || undefined}
           >
-            <FileText size={20} aria-hidden="true" />
+            <span className="sp-file-icon">
+              <FileText size={18} aria-hidden="true" />
+            </span>
             <div className="sp-cv-name">
               {cvs.length > 1 && !busy ? (
                 <Dropdown
@@ -348,13 +377,17 @@ export function SetupDocuments({
             disabled={!!busy}
             onClick={() => void chooseCv()}
           >
-            <Upload size={22} aria-hidden="true" />
-            <strong>Upload your CV as a PDF</strong>
-            <small>
-              {dropCv
-                ? "Choose or drop the original PDF of your CV."
-                : "Choose the original PDF of your CV."}
-            </small>
+            <span className="sp-file-icon">
+              <Upload size={18} aria-hidden="true" />
+            </span>
+            <span className="sp-drop-text">
+              <strong>Upload your PDF</strong>
+              <small>
+                {dropCv
+                  ? "Choose the file, or drop it here."
+                  : "Choose the PDF of your CV."}
+              </small>
+            </span>
           </button>
         )}
         {dropError && (
@@ -387,6 +420,7 @@ export function SetupDocuments({
           </div>
         )}
       </div>
+      </Question>
 
       {tailored && busy === SAVING_CV && (
         <div className="sp-cv-progress" role="status">
@@ -396,43 +430,56 @@ export function SetupDocuments({
       )}
       {tailored && layout && !loadingCv && (
         <section className="sp-stack sp-cv-previews" aria-label="CV previews">
-          <div>
-            <h2>Review your CVs</h2>
-            <p>Check how your LaTeX CV renders in English and German.</p>
-          </div>
+          <Question
+            title="Do your CVs look right?"
+            hint="Check how your CV looks in English and German, then approve it."
+            action={
+              <>
+                <button
+                  type="button"
+                  className="sp-ghost sp-compact-action"
+                  disabled={!!busy}
+                  title="Translate and render both CVs again from the same file"
+                  onClick={() => void renderAgain()}
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> Render again
+                </button>
+                {approved ? (
+                  <span className="sp-cv-approved">
+                    <Check size={15} aria-hidden="true" /> Approved
+                  </span>
+                ) : (
+                  <button
+                    className="sp-primary sp-small"
+                    type="button"
+                    disabled={!!busy || !visible || !matchingPages}
+                    onClick={() =>
+                      void perform(SAVING_CV, () =>
+                        run({ type: "accept-cv-layout", layoutId: layout.id }),
+                      )
+                    }
+                  >
+                    <Check size={15} aria-hidden="true" /> Approve CVs
+                  </button>
+                )}
+              </>
+            }
+          >
           <CvSetupPreviews
             key={layout.id}
             layout={layout}
             onReady={(language) => markPreviewReady(layout.id, language)}
+            onOpen={(language) => void run({ type: "open-cv-layout", language })}
           />
-          <div className="sp-cv-approve">
-            {approved ? (
-              <span>
-                <Check size={16} aria-hidden="true" /> CVs approved
-              </span>
-            ) : (
-              <button
-                className="sp-primary"
-                type="button"
-                disabled={!!busy || !visible}
-                onClick={() =>
-                  void perform(SAVING_CV, () =>
-                    run({ type: "accept-cv-layout", layoutId: layout.id }),
-                  )
-                }
-              >
-                <Save size={16} aria-hidden="true" /> Approve CVs
-              </button>
-            )}
-          </div>
+          </Question>
         </section>
       )}
 
-      <section
-        className="sp-stack sp-attachments"
-        aria-label="Additional documents"
+      <Question
+        title="Anything else Falcon should attach?"
+        hint="Certificates, reference letters and the like. Falcon attaches them when an employer asks for that kind of document."
       >
-        <h2>Additional documents</h2>
+      <div className="sp-stack sp-attachments">
         {attachmentRows.map((row, index) => {
           const staged = data.stagedAttachments?.find(
             (item) => item.id === row.id,
@@ -451,12 +498,12 @@ export function SetupDocuments({
               key={row.id}
             >
               <div className="sp-field">
-                <span className="sp-field-label">Document type</span>
                 <Dropdown
                   appearance="setup"
                   label="Document type"
                   value={row.kind}
-                  options={ATTACHMENT_KINDS.map((option) => ({
+                  valueLabel={kindLabel(row.kind)}
+                  options={setupAttachmentKinds.map((option) => ({
                     ...option,
                     disabled: !!busy,
                   }))}
@@ -470,7 +517,6 @@ export function SetupDocuments({
                 />
               </div>
               <div className="sp-field">
-                <span className="sp-field-label">File</span>
                 <div aria-live="polite">
                   {file ? (
                     <button
@@ -595,11 +641,8 @@ export function SetupDocuments({
             </button>
           )}
         </div>
-        <small>
-          Falcon attaches these when its necessary or when an employer asks for
-          that kind of document.
-        </small>
-      </section>
+      </div>
+      </Question>
     </div>
   );
 }

@@ -20,6 +20,7 @@ import {
 import { ModelApiUnavailable, type ModelApi } from "./model-api.js";
 import { applyingSkill } from "./skills/applying.js";
 import { applicantAnswer, applicantFacts } from "./application-facts.js";
+import { expectedPay } from "./advertised-pay.js";
 import { writeJobCoverLetter } from "./documents.js";
 import {
   inspectHtml,
@@ -73,11 +74,26 @@ export function dueReminders(
 
 const takesHourlyRate = (opportunity: Job["opportunity"]) =>
   opportunity === "Werkstudent" || opportunity === "Teilzeit";
+const salaryKeys = ["hourlySalary", "annualSalary"] as const;
+const historicalPay =
+  /\b(?:current|previous|last|existing|aktuell\w*|bisherig\w*|derzeitig\w*|letzt\w*)\b.{0,28}\b(?:salary|pay|wage|compensation|gehalt|bruttogehalt|jahresgehalt|stundenlohn|vergütung)\b/i;
+export const asksForHistoricalPay = (label: string) => historicalPay.test(label);
+
+export function expectedSalaryKey(label: string, opportunity: Job["opportunity"]) {
+  if (asksForHistoricalPay(label)) return;
+  if (/hourly (?:rate|pay|salary|wage)|stundenlohn|stundenvergütung|(?:per|pro) (?:hour|stunde)/i.test(label))
+    return "hourlySalary";
+  if (/annual salary|yearly salary|jahresgehalt|jahresvergütung|(?:per|pro) (?:year|jahr)/i.test(label))
+    return "annualSalary";
+  if (/salary|gehalt|compensation|vergütung|expected (?:pay|earnings)|gewünschter lohn/i.test(label))
+    return takesHourlyRate(opportunity) ? "hourlySalary" : "annualSalary";
+}
 
 export function formAnswers(
   answers: Answers,
   opportunity: Job["opportunity"],
   date = dateInBerlin(),
+  description?: string,
 ) {
   const availability =
     answers.availability === "immediate"
@@ -89,12 +105,12 @@ export function formAnswers(
     ...answers.extra,
     availability,
     annualSalary:
-      opportunity === "Vollzeit" && answers.annualSalary !== null
-        ? String(answers.annualSalary)
+      opportunity === "Vollzeit"
+        ? expectedPay(answers.annualSalary, answers.useAdvertisedAnnualPay, "year", description)
         : "",
     hourlySalary:
-      takesHourlyRate(opportunity) && answers.hourlySalary !== null
-        ? String(answers.hourlySalary)
+      takesHourlyRate(opportunity)
+        ? expectedPay(answers.hourlySalary, answers.useAdvertisedHourlyPay, "hour", description)
         : "",
   };
 }
@@ -365,7 +381,12 @@ export async function prepareApplication(
       /* The public entry remains available for manual review. */
     }
   }
-  const savedAnswers = formAnswers(settings.answers, job.opportunity);
+  const savedAnswers = formAnswers(
+    settings.answers,
+    job.opportunity,
+    undefined,
+    live.description || job.description,
+  );
   const facts = applicantFacts(settings.profile, job, dateInBerlin());
   const answers = Object.assign(
     Object.create(null) as Record<string, string>,
@@ -406,25 +427,14 @@ export async function prepareApplication(
       join(version, `attachment-${original.id.slice(0, 8)}.pdf`),
     );
   }
-  const preset = [
-    [
-      /hourly (?:rate|pay|salary)|stundenlohn|stundenvergütung/i,
-      "hourlySalary",
-    ],
-    [
-      /annual salary|yearly salary|jahresgehalt|jahresvergütung/i,
-      "annualSalary",
-    ],
-    [
-      /salary|gehalt|compensation|vergütung/i,
-      takesHourlyRate(job.opportunity) ? "hourlySalary" : "annualSalary",
-    ],
-    [/availability|start date|verfügbar|eintritt|startdatum/i, "availability"],
-  ] as const;
   const unmatched: ApplicationQuestion[] = [];
   for (const question of questions) {
     const label = question.key + " " + question.label;
-    const field = preset.find(([pattern]) => pattern.test(label))?.[1];
+    const field =
+      expectedSalaryKey(label, job.opportunity) ??
+      (/availability|start date|verfügbar|eintritt|startdatum/i.test(label)
+        ? "availability"
+        : undefined);
     const example =
       settings.answers.examples === "use" &&
       /example|beispiel/i.test(label) &&
@@ -432,14 +442,16 @@ export async function prepareApplication(
         ? settings.profile.examples[0]
         : "";
     answers[question.key] =
-      answers[question.key] ||
+      (asksForHistoricalPay(label)
+        ? settings.answers.extra[question.key]
+        : answers[question.key]) ||
       applicantAnswer(question.label, facts) ||
-      (field ? answers[field] : "") ||
+      (field ? savedAnswers[field] : "") ||
       example;
     if (!field && !answers[question.key] && !/example|beispiel/i.test(label))
       unmatched.push(question);
   }
-  const available = [...new Set(preset.map(([, field]) => field))].filter(
+  const available = [...salaryKeys, "availability" as const].filter(
     (field) => savedAnswers[field]?.trim(),
   );
   const matches = await matchApplicationAnswers(
@@ -531,7 +543,12 @@ export async function matchApplicationAnswers(
           ) {
             throw new Error("Invalid application answer matches.");
           }
-          return matches as string[];
+          return (matches as string[]).map((match, index) =>
+            salaryKeys.some((key) => key === match) &&
+            asksForHistoricalPay(questions[index].key + " " + questions[index].label)
+              ? ""
+              : match,
+          );
         },
         runner,
         undefined,

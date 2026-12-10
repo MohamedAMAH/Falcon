@@ -79,7 +79,13 @@ import {
   tailor,
   translateResume,
 } from "./documents.js";
-import { buildCvLayout, readCvLayoutPdf, validateCvTex } from "./cv-latex.js";
+import {
+  buildCvLayout,
+  cvLayoutPdfPath,
+  readCvLayoutPdf,
+  readCvLayoutSource,
+  validateCvTex,
+} from "./cv-latex.js";
 import { compileTex, texCompiler } from "./tectonic.js";
 import { chooseDocuments } from "./document-dialog.js";
 import { AttachmentDrafts } from "./attachment-drafts.js";
@@ -753,6 +759,40 @@ function setupCvMode() {
     .mode;
 }
 
+/* Rebuilds the previews from the same uploaded .tex and extracted CV details.
+   The previous preview remains available until the new one succeeds. */
+async function rebuildSetupCvLayout() {
+  if (store.settings().step !== SETUP_STEP.documents)
+    throw new Error("Open Documents during setup to render the CVs again.");
+  if (setupCvMode() !== "tailored")
+    throw new Error("Rendering again needs a LaTeX CV.");
+  const { profile } = store.settings();
+  const layout = profile.cvLayout;
+  if (!layout || layout.source !== profile.source)
+    throw new Error("Upload your LaTeX CV first.");
+  if (cvLayoutBusy) return false;
+  cvLayoutBusy = true;
+  try {
+    const original = profile.originalLanguage;
+    const [source, pdf] = await Promise.all([
+      readCvLayoutSource(root, layout.id, original),
+      readCvLayoutPdf(root, layout.id, original),
+    ]);
+    reportCvProgress("translating");
+    await buildCvLayout(
+      store,
+      root,
+      { filename: layout.uploadedSource ?? `${original}.tex`, source, pdf },
+      fixture?.runner,
+      () => reportCvProgress("rendering-previews"),
+      modelApi,
+    );
+    return true;
+  } finally {
+    cvLayoutBusy = false;
+  }
+}
+
 async function uploadSetupCvLatex(owner: BrowserWindow) {
   if (store.settings().step !== SETUP_STEP.documents)
     throw new Error("Open Documents during setup to prepare a CV preview.");
@@ -1023,6 +1063,22 @@ async function run(command: Command) {
       return attachmentDrafts.pick(window, command.id);
     case "open-staged-attachment":
       return attachmentDrafts.open(command.id);
+    case "open-cv-layout": {
+      // Opens the rendered English or German CV of the current layout.
+      const { profile } = store.settings();
+      const layout = profile.cvLayout;
+      if (
+        (command.language !== "en" && command.language !== "de") ||
+        !layout ||
+        layout.source !== profile.source
+      )
+        throw new Error("Upload your LaTeX CV first.");
+      const error = await shell.openPath(
+        cvLayoutPdfPath(root, layout.id, command.language),
+      );
+      if (error) throw new Error("The CV could not be opened.");
+      return;
+    }
     case "edit-attachments":
       if (store.settings().step !== SETUP_STEP.documents)
         throw new Error("Edit additional documents during the Documents step.");
@@ -1073,6 +1129,8 @@ async function run(command: Command) {
       );
     case "upload-cv-latex":
       return uploadSetupCvLatex(window);
+    case "rebuild-cv-layout":
+      return rebuildSetupCvLayout();
     case "accept-cv-layout":
       return store.atomic(() => {
         const settings = store.settings();

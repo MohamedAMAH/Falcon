@@ -11,7 +11,9 @@ import type {
 import {
   chooseAttachments,
   applicationVersion,
+  asksForHistoricalPay,
   dateInBerlin,
+  expectedSalaryKey,
   formAnswers,
   hasPreparedApplicationFiles,
   matchApplicationAnswers,
@@ -543,7 +545,10 @@ async function fillAndSubmit(
   const origin = route.origin;
   const portal = portalLoginScope(route, job.company);
   const prepared = { ...item.preparedAnswers };
-  const saved = formAnswers(settings.answers, job.opportunity);
+  const saved = formAnswers(settings.answers, job.opportunity, undefined, job.description);
+  for (const key of ["hourlySalary", "annualSalary"] as const) {
+    if (prepared[key]) saved[key] = prepared[key];
+  }
   const profile = settings.profile;
   const facts = applicantFacts(profile, job, dateInBerlin());
   const resume = profile.approved[profile.originalLanguage]
@@ -567,9 +572,17 @@ async function fillAndSubmit(
       resume?.links.find(({ label }) => /portfolio|website/i.test(label))
         ?.url ?? "",
   };
-  const answerFor = (field: ReturnType<typeof controls>[number]) =>
-    knownAnswer(field, prepared, contact) ||
-    applicantAnswer(field.label, facts);
+  const answerFor = (field: ReturnType<typeof controls>[number]) => {
+    if (asksForHistoricalPay(field.label))
+      return prepared[field.questionKey] ||
+        settings.answers.extra[field.key] || settings.answers.extra[field.label] || "";
+    const salaryKey = expectedSalaryKey(field.label, job.opportunity);
+    return (
+      knownAnswer(field, prepared, contact) ||
+      applicantAnswer(field.label, facts) ||
+      (salaryKey ? saved[salaryKey] : "")
+    );
+  };
   const current = () => store.application(item.jobId);
   const pause = (details: string, questions: ApplicationQuestion[] = []) => {
     const application = current();

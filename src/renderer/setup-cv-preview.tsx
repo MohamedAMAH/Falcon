@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { LoaderCircle, RefreshCw } from "lucide-react";
+import { ExternalLink, LoaderCircle, RefreshCw } from "lucide-react";
 import type { CvLayout, Language } from "../shared/types";
 import { languageName } from "./ui";
 
@@ -8,11 +8,13 @@ function CvSetupPdf({
   language,
   pages,
   onReady,
+  onOpen,
 }: {
   id: string;
   language: Language;
   pages: number;
   onReady: (language: Language) => void;
+  onOpen: (language: Language) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const readyCallback = useRef(onReady);
@@ -79,8 +81,18 @@ function CvSetupPdf({
   return (
     <figure className="sp-cv-pdf">
       <figcaption>
-        <strong>{languageName[language]} CV</strong>
-        {pages > 1 && <small>{pages} pages</small>}
+        <span>
+          <strong>{languageName[language]} CV</strong>
+          {pages > 1 && <small>{pages} pages</small>}
+        </span>
+        <button
+          type="button"
+          className="sp-ghost sp-compact-action"
+          aria-label={`Open the ${languageName[language]} CV as a PDF`}
+          onClick={() => onOpen(language)}
+        >
+          <ExternalLink size={13} aria-hidden="true" /> Open
+        </button>
       </figcaption>
       {status === "loading" && (
         <p role="status">
@@ -117,9 +129,11 @@ function CvSetupPdf({
 export function CvSetupPreviews({
   layout,
   onReady,
+  onOpen,
 }: {
   layout: CvLayout;
   onReady: (language: Language) => void;
+  onOpen: (language: Language) => void;
 }) {
   return (
     <div className="sp-cv-pdfs">
@@ -130,6 +144,7 @@ export function CvSetupPreviews({
           language={language}
           pages={layout.pages[language]}
           onReady={onReady}
+          onOpen={onOpen}
         />
       ))}
     </div>
