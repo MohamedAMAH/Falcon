@@ -52,3 +52,9 @@ Thumbs.db
 *.[hH][eE][iI][cC]
 *.[hH][eE][iI][fF]
 *.[pP][sS][dD]
+
+# App and tray assets
+!/assets/falcon.svg
+!/assets/icon.png
+!/assets/tray.png
+!/assets/tray@2x.png
