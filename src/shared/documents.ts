@@ -67,6 +67,14 @@ export const ATTACHMENT_KINDS = DOCUMENT_KINDS.filter(
   (kind) => kind.value !== "cv",
 );
 
+export function nextAttachmentKind(
+  added: readonly { kind: DocumentKind }[],
+  options: readonly (typeof ATTACHMENT_KINDS)[number][] = ATTACHMENT_KINDS,
+) {
+  const used = new Set(added.map(({ kind }) => kind));
+  return options.find(({ value }) => !used.has(value))?.value ?? "other";
+}
+
 export const isDocumentKind = (value: unknown): value is DocumentKind =>
   DOCUMENT_KINDS.some((kind) => kind.value === value);
 

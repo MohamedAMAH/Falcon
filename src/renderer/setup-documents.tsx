@@ -16,7 +16,12 @@ import type {
   SetupDrafts,
   Snapshot,
 } from "../shared/types";
-import { ATTACHMENT_KINDS, currentDocuments, kindLabel } from "../shared/documents";
+import {
+  ATTACHMENT_KINDS,
+  currentDocuments,
+  kindLabel,
+  nextAttachmentKind,
+} from "../shared/documents";
 import { Dropdown } from "./dropdown";
 import { Question } from "./setup/steps";
 import { matchingCvPageCounts, setupCvDocuments, uploadedCvLayout } from "../shared/setup-cv";
@@ -53,11 +58,6 @@ const UPLOADING_ATTACHMENT = "Uploading document";
 const SAVING_CV = "Approving your CVs";
 
 type CvDraft = NonNullable<SetupDrafts["cv"]>;
-
-const emptyAttachmentRow = (): AttachmentChoice => ({
-  id: crypto.randomUUID(),
-  kind: "recommendation",
-});
 
 export function initialAttachmentRows({
   documents,
@@ -622,8 +622,11 @@ export function SetupDocuments({
             ref={addDocument}
             disabled={!!busy}
             onClick={() => {
-              const row = emptyAttachmentRow();
-              setAttachmentRows((rows) => [...rows, row]);
+              const id = crypto.randomUUID();
+              setAttachmentRows((rows) => [
+                ...rows,
+                { id, kind: nextAttachmentKind(rows, setupAttachmentKinds) },
+              ]);
             }}
           >
             <Plus size={13} aria-hidden="true" /> Add document
