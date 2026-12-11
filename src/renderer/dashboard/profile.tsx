@@ -7,7 +7,7 @@ import {
   RefreshCw,
   Upload,
 } from "lucide-react";
-import { ATTACHMENT_KINDS, kindLabel } from "../../shared/documents";
+import { ATTACHMENT_KINDS, kindLabel, nextAttachmentKind } from "../../shared/documents";
 import type { DocumentRecord, Language, Resume } from "../../shared/types";
 import { Dropdown } from "../dropdown";
 import { date, languageName, SaveActions, SaveButton } from "../ui";
@@ -71,7 +71,10 @@ function Attachments() {
           className="db-link"
           aria-expanded={adding}
           disabled={uploading}
-          onClick={() => setAdding(!adding)}
+          onClick={() => {
+            if (!adding) setKind(nextAttachmentKind(files));
+            setAdding(!adding);
+          }}
         >
           {adding ? (
             "Cancel"
@@ -98,16 +101,14 @@ function Attachments() {
       )}
       {adding && (
         <div className="db-doc-upload">
-          <div className="sp-field">
-            <span className="sp-field-label">Document type</span>
-            <Dropdown
-              appearance="setup"
-              label="Document type"
-              value={kind}
-              options={ATTACHMENT_KINDS}
-              onChange={setKind}
-            />
-          </div>
+          <span className="sp-field-label">Document type</span>
+          <Dropdown
+            appearance="setup"
+            label="Document type"
+            value={kind}
+            options={ATTACHMENT_KINDS}
+            onChange={setKind}
+          />
           <button
             type="button"
             className="db-button db-button-small"
@@ -121,7 +122,7 @@ function Attachments() {
               }
             }}
           >
-            <Upload size={13} aria-hidden="true" /> Upload PDF
+            <Upload size={13} aria-hidden="true" /> Upload
           </button>
         </div>
       )}
@@ -292,19 +293,19 @@ export function ProfileScreen() {
               )}
           </Panel>
           <Attachments />
-          {tailoring && <TailoringSettings />}
+          <TailoringSettings />
         </div>
 
         <Panel
-          title="CV details"
-          note={canPreview ? "Scroll to view the full CV as a PDF." : undefined}
+          title="Preview PDF"
+          note={canPreview ? "Check your CV’s layout and formatting." : undefined}
           className="pv-cv-panel"
           action={
             tailoring ? (
               <div
                 className="db-seg db-seg-quiet"
                 role="group"
-                aria-label="CV details language"
+                aria-label="Preview language"
               >
                 <SegPill />
                 {(["en", "de"] as const).map((id) => (

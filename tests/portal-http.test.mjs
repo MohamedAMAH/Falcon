@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -568,16 +568,18 @@ test("new portals register once with the first saved login", async (t) => {
 });
 
 test("applying carries the chosen CV through the form, resumes missing answers, and submits once", async (t) => {
-  for (const mode of ["confirmed", "lost confirmation", "original CV"]) {
+  for (const mode of ["confirmed", "lost confirmation", "original CV", "approved CV"]) {
     await t.test(mode, async () => {
       const root = await mkdtemp(join(tmpdir(), "falcon-submit-"));
       const store = new Store(":memory:");
       const settings = { ...store.settings(), profile: sampleProfile() };
+      if (mode === "approved CV") settings.profile.cvMode = "latex";
       store.set("settings", settings);
       const id = store.ingest(posting()).jobId;
       const disconnected = mode === "lost confirmation";
       let cv = Buffer.from("pinned CV");
       let originalCvId;
+      let approvedCv;
       let draftId = null;
       if (mode === "original CV") {
         const pdf = await PDFDocument.create();
@@ -599,6 +601,18 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
           ...settings,
           profile: { ...settings.profile, source: replacement.id },
         });
+        store.enqueue("tailoring", id);
+      } else if (mode === "approved CV") {
+        const pdf = await PDFDocument.create();
+        pdf.addPage();
+        cv = Buffer.from(await pdf.save());
+        approvedCv = { layoutId: "approved-layout", language: "de" };
+        const layout = join(root, "cv-layouts", approvedCv.layoutId);
+        await mkdir(layout, { recursive: true });
+        await writeFile(join(layout, "de.pdf"), cv);
+        await writeFile(join(layout, "en.pdf"), Buffer.from("Different PDF"));
+        queueApplication(store, id, { approvedCv }, true);
+        assert.deepEqual(store.queues().map(({ lane }) => lane), ["applying"]);
         store.enqueue("tailoring", id);
       } else {
         draftId = store.saveDraft(1, {
@@ -708,6 +722,7 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
       const pending = store.application(id);
       assert.equal(pending.state, "needs-input");
       assert.equal(pending.originalCvId, originalCvId);
+      assert.deepEqual(pending.approvedCv, approvedCv);
       assert.deepEqual(pending.questions, [
         { key: "portal:summary", label: "Why this role?" },
       ]);
@@ -751,6 +766,7 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
         );
         assert.equal(record.draftId, draftId);
         assert.equal(record.originalCvId, originalCvId);
+        assert.deepEqual(record.approvedCv, approvedCv);
         assert.deepEqual(record.uploadedFiles, ["cv.pdf"]);
         assert.equal(record.actualAnswers["Why this role?"], "Relevant work");
       }

@@ -825,18 +825,20 @@ export function TaskModels({
 
 /* A plain number field for jobs at once: digits only, no arrows, kept
    between 1 and the limit when the field is left. */
-function JobsField({
+export function JobsField({
   label,
   value,
   max,
   disabled,
   onChange,
+  commitOnBlur = false,
 }: {
   label: string;
   value: number;
   max: number;
   disabled: boolean;
   onChange: (value: number) => void;
+  commitOnBlur?: boolean;
 }) {
   const [typed, setTyped] = useState<string | null>(null);
   return (
@@ -852,12 +854,18 @@ function JobsField({
         const digits = event.target.value.replace(/\D/g, "");
         setTyped(digits);
         const number = Number(digits);
-        if (digits && number >= 1 && number <= max) onChange(number);
+        if (!commitOnBlur && digits && number >= 1 && number <= max) onChange(number);
+      }}
+      onKeyDown={(event) => {
+        if (commitOnBlur && event.key === "Enter") {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
       }}
       onBlur={() => {
         const number = Math.min(max, Math.max(1, Number(typed ?? value) || 1));
         setTyped(null);
-        onChange(number);
+        if (!commitOnBlur || (typed !== null && number !== value)) onChange(number);
       }}
     />
   );

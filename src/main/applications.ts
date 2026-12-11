@@ -22,6 +22,7 @@ import { applyingSkill } from "./skills/applying.js";
 import { applicantAnswer, applicantFacts } from "./application-facts.js";
 import { expectedPay } from "./advertised-pay.js";
 import { writeJobCoverLetter } from "./documents.js";
+import { cvLayoutPdfPath } from "./cv-latex.js";
 import {
   inspectHtml,
   publicAddress,
@@ -159,20 +160,27 @@ export const newApplication = (
 });
 
 export function applicationVersion(
-  app: Pick<Application, "draftId" | "originalCvId">,
+  app: Pick<Application, "draftId" | "originalCvId" | "approvedCv">,
 ) {
+  if (app.approvedCv)
+    return `approved-${app.approvedCv.layoutId}-${app.approvedCv.language}`;
   if (app.originalCvId) return `original-${app.originalCvId}`;
   return app.draftId ? `draft-${app.draftId}` : null;
 }
 
 export function hasPreparedApplicationFiles(app: Application) {
-  return app.originalCvId ? app.preparedAnswers !== undefined : !!app.draftId;
+  return app.originalCvId || app.approvedCv
+    ? app.preparedAnswers !== undefined
+    : !!app.draftId;
 }
+
+type ApplicationCv = number | { originalCvId: string } |
+  { approvedCv: NonNullable<Application["approvedCv"]> };
 
 export function queueApplication(
   store: Store,
   jobId: number,
-  selected?: number | { originalCvId: string },
+  selected?: ApplicationCv,
   autoSubmit = false,
   allowDraftPreparation = false,
 ) {
@@ -203,13 +211,17 @@ export function queueApplication(
     );
   if (store.active("applying", jobId)) return;
   const { profile } = store.settings();
+  const approvedCv = typeof selected === "object" && "approvedCv" in selected
+    ? selected.approvedCv
+    : undefined;
   const originalCvId =
-    profile.cvMode === "original-pdf"
+    approvedCv ? undefined : profile.cvMode === "original-pdf"
       ? profile.source
-      : typeof selected === "object"
+      : typeof selected === "object" && "originalCvId" in selected
         ? selected.originalCvId
         : undefined;
-  if (profile.cvMode === "original-pdf" && !originalCvId)
+  const directCv = Boolean(approvedCv || originalCvId);
+  if (profile.cvMode === "original-pdf" && !directCv)
     throw new Error("Upload a PDF CV before applying.");
   if (
     originalCvId &&
@@ -219,18 +231,18 @@ export function queueApplication(
   )
     throw new Error("Choose an original CV in Profile and CV before applying.");
   const draft =
-    !originalCvId && typeof selected === "number"
+    !directCv && typeof selected === "number"
       ? store.draft(selected)
       : null;
-  let revision = originalCvId ? null : store.activeTask("tailoring", jobId);
+  let revision = directCv ? null : store.activeTask("tailoring", jobId);
   const reviewDraft =
     allowDraftPreparation &&
-    !originalCvId &&
+    !directCv &&
     (!!revision || !draft?.approvedAt || draft.status !== "ready");
-  if (profile.cvMode === "latex" && !draft?.approvedAt && !reviewDraft)
+  if (!approvedCv && profile.cvMode === "latex" && !draft?.approvedAt && !reviewDraft)
     throw new Error("Approve a tailored CV for this job before applying.");
   if (
-    !originalCvId &&
+    !directCv &&
     typeof selected === "number" &&
     (!draft || draft.jobId !== jobId)
   )
@@ -239,7 +251,7 @@ export function queueApplication(
     store.run("DELETE FROM kv WHERE key=?", `application-browser:${jobId}`);
     if (
       !draft &&
-      !originalCvId &&
+      !directCv &&
       !revision &&
       (reviewDraft || !store.drafts().some((item) => item.jobId === jobId))
     ) {
@@ -249,7 +261,10 @@ export function queueApplication(
     store.saveApplication({
       ...newApplication(jobId, route, revision ? null : (draft?.id ?? null)),
       ...(originalCvId && { originalCvId }),
-      details: originalCvId
+      ...(approvedCv && { approvedCv }),
+      details: approvedCv
+        ? "Queued with your approved CV."
+        : originalCvId
         ? "Preparing the application with your original CV."
         : revision
           ? "Waiting for this job’s tailoring."
@@ -278,9 +293,10 @@ export async function prepareApplication(
   const job = store.job(task.jobId);
   const app = store.application(job.id);
   if (!app || app.state !== "queued") return;
-  if (!app.originalCvId && store.active("tailoring", job.id))
+  const directCv = Boolean(app.originalCvId || app.approvedCv);
+  if (!directCv && store.active("tailoring", job.id))
     return { wait: "Waiting for this job’s tailoring to finish." };
-  const draft = app.originalCvId
+  const draft = directCv
     ? null
     : task.payload.tailoringTaskId
       ? store.draftForTask(task.payload.tailoringTaskId)
@@ -296,13 +312,14 @@ export async function prepareApplication(
     : undefined;
   if (app.originalCvId && !originalCv)
     return block("Falcon could not find the original CV for this application.");
-  if (!originalCv && (!draft || draft.status !== "ready"))
+  if (!directCv && (!draft || draft.status !== "ready"))
     return block(
       task.payload.tailoringTaskId
         ? "The requested tailoring did not produce a ready draft. Review the result and choose a version before continuing."
         : "Review a ready draft before continuing.",
     );
   if (
+    !directCv &&
     (settings.profile.cvMode === "latex" || task.payload.reviewDraft) &&
     !draft?.approvedAt
   )
@@ -325,16 +342,24 @@ export async function prepareApplication(
   const version = join(folder, applicationVersion(selection)!);
   await mkdir(version, { recursive: true });
   const packetFiles: string[] = [];
-  if (originalCv) {
+  const approved = app.approvedCv;
+  const sourcePath = approved
+    ? cvLayoutPdfPath(root, approved.layoutId, approved.language)
+    : originalCv
+      ? join(root, "originals", originalCv.id, originalCv.filename)
+      : null;
+  if (sourcePath) {
     try {
       await copyFile(
-        join(root, "originals", originalCv.id, originalCv.filename),
+        sourcePath,
         join(version, "cv.pdf"),
       );
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       return block(
-        "Falcon could not find the original CV for this application.",
+        approved
+          ? "Falcon could not find the approved CV for this application."
+          : "Falcon could not find the original CV for this application.",
       );
     }
     if (settings.profile.coverLetter === true) {
@@ -412,7 +437,7 @@ export async function prepareApplication(
   const selectedAttachments = chooseAttachments(
     attachments.filter(
       ({ kind }) =>
-        !(kind === "cv" && originalCv) &&
+        !(kind === "cv" && directCv) &&
         !(kind === "cover_letter" && packetFiles.includes("cover-letter.pdf")),
     ),
     documents,

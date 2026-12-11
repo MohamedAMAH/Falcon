@@ -134,6 +134,23 @@ export function activityDate(timestamp: string) {
   return { day: dayFormat.format(date), at: timeFormat.format(date) };
 }
 
+export function workflowStages(data: Snapshot) {
+  const off = data.stagesOff ?? {};
+  return {
+    search: { on: !off.search, paused: !!data.searchPaused },
+    sorting: { on: !off.sorting, paused: data.paused.sorting },
+    tailoring: {
+      on: data.settings.profile.cvMode !== "original-pdf",
+      paused: data.paused.tailoring,
+    },
+    applying: { on: off.applying === false, paused: data.paused.applying },
+    inbox: {
+      on: !off.inbox && data.connections.some(({ kind }) => kind === "gmail"),
+      paused: !!data.inboxPaused,
+    },
+  };
+}
+
 /* Dashboard tasks and their wording for the activity log. */
 const sessionPhrases: Record<string, [done: string, doing: string]> = {
   "sort posting": ["sorted a posting", "sorting a posting"],

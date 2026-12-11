@@ -1,10 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { m, useReducedMotion } from "framer-motion";
 import { useStore } from "zustand";
 import {
@@ -12,7 +6,6 @@ import {
   Briefcase,
   ClipboardList,
   FileUser,
-  Gauge,
   Pause,
   Play,
   Plug,
@@ -22,11 +15,12 @@ import {
   Sun,
   MapPinned,
   Workflow,
+  Route,
   FileSearch,
 } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
 import { ErrorMessage, stamp, type ScreenProps } from "../ui";
-import { fromSnapshot, laneLabels } from "./live";
+import { fromSnapshot, laneLabels, workflowStages } from "./live";
 import {
   cx,
   createDashboardNavigation,
@@ -43,7 +37,8 @@ import { Applications } from "./applications";
 import { Activity, Sources } from "./system";
 import { ConnectionsScreen } from "./connections";
 import { ProfileScreen } from "./profile";
-import { SearchScreen, WorkflowScreen } from "./you";
+import { SearchScreen } from "./you";
+import { WorkflowScreen } from "./workflow";
 
 const nav = [
   { id: "today", label: "Today", icon: Sun, group: "WORK" },
@@ -56,9 +51,9 @@ const nav = [
   },
   { id: "profile", label: "Profile", icon: FileUser, group: "YOU" },
   { id: "search", label: "Search", icon: Search, group: "YOU" },
-  { id: "workflow", label: "Workflow", icon: Gauge, group: "YOU" },
-  { id: "sources", label: "Sources", icon: Rss, group: "SYSTEM" },
+  { id: "workflow", label: "Workflow", icon: Route, group: "SYSTEM" },
   { id: "connections", label: "Connections", icon: Plug, group: "SYSTEM" },
+  { id: "sources", label: "Sources", icon: Rss, group: "SYSTEM" },
   { id: "activity", label: "Activity", icon: ActivityIcon, group: "SYSTEM" },
   {
     id: "profile-preview",
@@ -141,8 +136,15 @@ export function Dashboard({
   error,
 }: ScreenProps & { error: string }) {
   const [navigation] = useState(createDashboardNavigation);
-  const { screen, selected, sourceFilter, jobSection, connectionTab, route, direction } =
-    useStore(navigation);
+  const {
+    screen,
+    selected,
+    sourceFilter,
+    jobSection,
+    connectionTab,
+    route,
+    direction,
+  } = useStore(navigation);
   const reduceMotion = useReducedMotion();
   const navRef = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
@@ -175,7 +177,10 @@ export function Dashboard({
   const { preferredJobs, sources, attention } = view;
   const latest = data.searches[0];
   const searching = latest?.finished === null;
-  const paused = Object.values(data.paused).every(Boolean);
+  const stages = workflowStages(data);
+  const enabledStages = Object.values(stages).filter((stage) => stage.on);
+  const paused =
+    enabledStages.length > 0 && enabledStages.every((stage) => stage.paused);
   const active = sources.filter((source) => source.state !== "off");
   const healthy = active.filter(
     (source) => source.state === "ok" || source.state === "limited",
@@ -188,7 +193,9 @@ export function Dashboard({
   const interval = data.settings.preferences.intervalMinutes * 60_000;
   const searchStatus = searching ? (
     `${completed} of ${latest.results.length} sources complete`
-  ) : data.paused.sorting ? (
+  ) : !stages.search.on ? (
+    "Search off"
+  ) : stages.search.paused ? (
     "Search paused"
   ) : (
     <SearchCountdown at={data.nextSearchAt} />
@@ -330,15 +337,18 @@ export function Dashboard({
                     "db-live",
                     searching
                       ? "is-running"
-                      : data.paused.sorting && "is-paused",
+                      : (!stages.search.on || stages.search.paused) &&
+                          "is-paused",
                   )}
                 />
                 <span>
                   {searching
                     ? "Searching"
-                    : data.paused.sorting
-                      ? "Paused"
-                      : "Live"}
+                    : !stages.search.on
+                      ? "Off"
+                      : stages.search.paused
+                        ? "Paused"
+                        : "Live"}
                 </span>
                 <small>{searchStatus}</small>
               </p>
@@ -351,7 +361,8 @@ export function Dashboard({
                   />
                 </span>
               ) : (
-                !data.paused.sorting && (
+                stages.search.on &&
+                !stages.search.paused && (
                   <SearchCountdown at={data.nextSearchAt} interval={interval} />
                 )
               )}
@@ -359,7 +370,9 @@ export function Dashboard({
                 type="button"
                 className="db-primary w-full"
                 onClick={search}
-                disabled={searching || data.paused.sorting}
+                disabled={
+                  searching || !stages.search.on || stages.search.paused
+                }
               >
                 {searching ? (
                   <RefreshCw size={15} className="db-spin" />
@@ -426,6 +439,7 @@ export function Dashboard({
           <button
             type="button"
             className="db-status-button"
+            disabled={!enabledStages.length}
             onClick={() => void run({ type: "pause-all", paused: !paused })}
           >
             {paused ? <Play size={13} /> : <Pause size={13} />}

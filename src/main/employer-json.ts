@@ -6,7 +6,6 @@ import {
   parseJson,
   published,
   record,
-  records,
   regions,
   result,
   sections,
@@ -22,7 +21,6 @@ import {
 
 const amazon = "https://www.amazon.jobs";
 const pwc = "https://jobs.pwc.de";
-const uber = "https://jobs.uber.com";
 const ibmFields = [
   "title",
   "url",
@@ -270,42 +268,6 @@ export const jsonFeeds = {
         },
         items(jobs).length >= size &&
           (page + 1) * size < (Number(data.totalHits) || Infinity),
-      );
-    },
-  },
-  uber: {
-    pages: 10,
-    async list(reader, page) {
-      const data = await reader.json(
-        address(`${uber}/api/jobs/search/`, {
-          location: "Berlin",
-          page: page + 1,
-        }),
-      );
-      return result(
-        data.jobs,
-        (job) => {
-          const locations = records(job.Locations).filter((place) =>
-            german(place.Country),
-          );
-          if (!locations.length) return null;
-          const id = string(job.Id);
-          return {
-            id,
-            title: string(job.Title),
-            url: new URL(
-              string(records(job.Urls)[0]?.Url) ||
-                `/en/jobs/${encodeURIComponent(id)}/`,
-              uber,
-            ).href,
-            places: locations.map((place) => string(place.City)),
-            workMode: job.Remote ? "remote" : "",
-            description: string(job.Description),
-            postedAt: published(job.DisplayDate),
-            employment: [string(job.ContractType), string(job.WorkPattern)],
-          };
-        },
-        page + 1 < (Number(data.totalPages) || 1),
       );
     },
   },

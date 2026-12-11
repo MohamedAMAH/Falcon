@@ -2386,6 +2386,10 @@ test("crash recovery, manual pause, quota reset and concurrent lane progress", a
     },
   );
   engine.tick();
+  assert.equal(engine.snapshot([]).stagesOff.applying, true);
+  assert.equal(store.queues().find(({ lane }) => lane === "applying").state, "queued");
+  assert.deepEqual(progress, []);
+  engine.setStageOff("applying", false);
   await until(() => progress.length === 1);
   assert.deepEqual(progress, ["applying"]);
   store.set("providerPause", { codex: new Date(Date.now() - 1).toISOString() });
@@ -2452,7 +2456,7 @@ test("queue settings preserve legacy limits and schedule each lane independently
           .length,
     );
   try {
-    engine.tick();
+    engine.setStageOff("applying", false);
     assert.deepEqual(running(), [2, 3, 1]);
     store.set("settings", { ...store.settings(), applyingConcurrency: 2 });
     engine.tick();
@@ -2718,6 +2722,58 @@ test("search schedules from collection completion and saves the criteria for eac
   assert.equal(store.lastFullSearch().id, original.id);
   assert.equal(engine.snapshot([]).nextSearchAt, scheduled);
   store.db.close();
+});
+
+test("pausing search stops collection and keeps postings already collected", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const settings = store.settings();
+  store.set("settings", {
+    ...settings,
+    sources: [settings.sources.find(({ id }) => id === "arbeitnow")],
+  });
+  let secondPage;
+  const requested = new Promise((resolve) => { secondPage = resolve; });
+  const engine = new Engine(store, { tailoring: async () => {}, applying: async () => {} }, {
+    paid: false,
+    credential: () => null,
+    transport: async (url, { signal }) => {
+      if (new URL(url).searchParams.has("page")) {
+        secondPage();
+        return new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+      }
+      return responses({
+        data: [{
+          slug: "software-engineer",
+          title: "Software Engineer",
+          company_name: "Example Systems",
+          description: "Develop software.",
+          location: "Dortmund",
+          url: "https://example.test/engineering",
+        }],
+        links: { next: "https://www.arbeitnow.com/api/job-board-api?page=2" },
+      });
+    },
+  });
+  store.set("paused", {sorting: true, tailoring: true, applying: true});
+  const search = engine.search();
+  await Promise.race([requested, search.then(() => assert.fail("Search finished before requesting page two."))]);
+  engine.pauseStage("search", true);
+  await search;
+
+  const [run] = store.searches();
+  assert.ok(run.finished);
+  assert.deepEqual(run.results, [{
+    source: "arbeitnow",
+    state: "partial",
+    count: 1,
+    pages: 1,
+    message: "Stopped by request.",
+  }]);
+  assert.equal(store.jobs().length, 1);
+  assert.equal(engine.snapshot([]).nextSearchAt, null);
 });
 
 test("opening a previously extracted CV recovers its header and body formatting from the original PDF", async () => {

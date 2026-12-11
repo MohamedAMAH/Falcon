@@ -235,7 +235,9 @@ function SourcesCard() {
       note={
         searching
           ? "Searching now"
-          : data.paused.sorting
+          : data.stagesOff?.search
+            ? "Search off"
+          : data.searchPaused
             ? "Paused"
             : `${data.settings.preferences.intervalMinutes} min between searches`
       }
@@ -418,7 +420,7 @@ export function Today() {
               type="button"
               className="db-primary"
               onClick={search}
-              disabled={searching || data.paused.sorting}
+              disabled={searching || !!data.searchPaused || !!data.stagesOff?.search}
             >
               <RefreshCw
                 size={15}

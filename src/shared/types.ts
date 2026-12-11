@@ -51,6 +51,8 @@ export const PROVIDER_INSTALL_URLS = {
 export type Provider = "codex" | "claude";
 export type Language = "en" | "de";
 export type Lane = "sorting" | "tailoring" | "applying";
+/* Tailoring is switched off through the CV mode instead. */
+export type SwitchableStage = "search" | "sorting" | "applying" | "inbox";
 export type WorkMode = "on-site" | "hybrid" | "remote";
 export type Verdict = "Strong match" | "Possible match" | "Filtered out";
 
@@ -323,6 +325,7 @@ export interface Application {
   route: string;
   draftId: number | null;
   originalCvId?: string;
+  approvedCv?: { layoutId: string; language: Language };
   state: ApplicationStatus;
   details: string;
   reference: string | null;
@@ -352,6 +355,21 @@ export interface QueueItem {
   message: string;
   availableAt: string;
 }
+
+export type ActivityTaskGroupKey = {
+  lane: Lane;
+} & ({ runId: number } | { day: string });
+
+export interface ActivityTaskGroup {
+  key: ActivityTaskGroupKey;
+  timestamp: string;
+  retry: boolean;
+  total: number;
+  finished: number;
+  failed: number;
+}
+
+export const activityTaskPageSize = 50;
 
 export interface Usage {
   input: number | null;
@@ -468,6 +486,13 @@ export interface Snapshot {
   applications: Application[];
   queues: QueueItem[];
   paused: Record<Lane, boolean>;
+  /** Scheduled searches and the hourly inbox check pause on their own. */
+  searchPaused?: boolean;
+  inboxPaused?: boolean;
+  /** Steps taken out of the pipeline; Resume all leaves them off. */
+  stagesOff?: Partial<Record<SwitchableStage, boolean>>;
+  inboxChecking?: boolean;
+  nextInboxAt?: string | null;
   providerPause: string | null;
   documents: DocumentRecord[];
   stagedAttachments?: StagedAttachment[];
@@ -521,6 +546,10 @@ export type Command =
   | { type: "recheck" }
   | { type: "pause"; lane: Lane; paused: boolean }
   | { type: "pause-all"; paused: boolean }
+  | { type: "pause-stage"; stage: "search" | "inbox"; paused: boolean }
+  | { type: "stage-off"; stage: SwitchableStage; off: boolean }
+  | { type: "search-interval"; minutes: number }
+  | { type: "tailoring-mode"; enabled: boolean }
   | { type: "mark-jobs-seen"; through: number }
   | { type: "weekly-application-goal"; goal: number }
   | { type: "launch-at-login"; enabled: boolean }
@@ -542,6 +571,7 @@ export type Command =
   | { type: "apply"; id: number; draftId?: number; reviewed?: true }
   | { type: "apply-after-review"; id: number }
   | { type: "apply-original"; id: number }
+  | { type: "apply-approved-cv"; id: number }
   | {
       type: "application-outcome";
       id: number;
@@ -611,8 +641,15 @@ export interface DesktopApi {
   snapshotUpdate(jobsVersion: number, revision: number): Promise<LiveUpdate>;
   onSnapshotChanged(listener: (revision: number) => void): () => void;
   jobText(id: number): Promise<JobText>;
+  activityTaskGroups(): Promise<ActivityTaskGroup[]>;
+  activityTasks(
+    group: ActivityTaskGroupKey,
+    page: number,
+  ): Promise<QueueItem[]>;
   run(command: Command): Promise<void | boolean>;
-  setupSecret(kind: SetupSecretKind): Promise<{ value: string; verified: boolean }>;
+  setupSecret(
+    kind: SetupSecretKind,
+  ): Promise<{ value: string; verified: boolean }>;
   refreshApiModelCatalog(): Promise<ApiModelCatalog>;
   /** A saved Apify token or Jev key, read only when the person asks to see it. */
   connectionSecret(id: string): Promise<string>;

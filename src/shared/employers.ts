@@ -24,9 +24,7 @@ export const employers = {
   nvidia: ["NVIDIA"],
   pwc: ["PwC", "PricewaterhouseCoopers"],
   sap: ["SAP"],
-  servicenow: ["ServiceNow"],
   siemens: ["Siemens"],
-  uber: ["Uber"],
   zalando: ["Zalando"],
   zeiss: ["ZEISS", "Carl Zeiss"],
 } as const;

@@ -5,6 +5,7 @@ import type {
   SearchRun,
   Snapshot,
   SnapshotUpdate,
+  SwitchableStage,
 } from "../shared/types.js";
 import { lanes, now, type Store } from "./store.js";
 import {
@@ -26,6 +27,7 @@ export class Engine {
   private readonly running = new Map<Lane, number>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private searchRunning = false;
+  private searchController?: AbortController;
   private readonly modelRetry = new Map<Lane, number>();
   constructor(
     readonly store: Store,
@@ -49,11 +51,7 @@ export class Engine {
     this.timer = setInterval(() => {
       this.tick();
       const { step } = this.store.settings();
-      if (
-        step < ONBOARDING_COMPLETE ||
-        this.searchRunning ||
-        this.store.get("searchPaused", false)
-      )
+      if (step < ONBOARDING_COMPLETE || this.searchRunning || this.searchHeld())
         return;
       const previous = this.store.searches()[0];
       const next = this.nextSearchAt(previous);
@@ -75,11 +73,11 @@ export class Engine {
   stop() {
     clearInterval(this.timer);
     this.timer = undefined;
+    this.searchController?.abort();
   }
 
   pause(lane: Lane, paused: boolean) {
     this.store.set("paused", { ...this.store.paused(), [lane]: paused });
-    if (lane === "sorting") this.store.set("searchPaused", paused);
     this.store.event(
       `${lane[0].toUpperCase() + lane.slice(1)} ${paused ? "paused" : "resumed"}.`,
     );
@@ -94,19 +92,54 @@ export class Engine {
         applying: paused,
       });
       this.store.set("searchPaused", paused);
+      this.store.set("inboxPaused", paused);
       this.store.event(
         paused ? "Background work paused." : "Background work resumed.",
       );
     });
+    if (paused) this.searchController?.abort();
+    this.tick();
+  }
+
+  stagesOff(): Partial<Record<SwitchableStage, boolean>> {
+    return {
+      applying: true,
+      ...this.store.get<Partial<Record<SwitchableStage, boolean>>>("stages-off", {}),
+    };
+  }
+
+  private searchHeld() {
+    return this.store.get("searchPaused", false) || !!this.stagesOff().search;
+  }
+
+  /* Off takes a step out of the pipeline. Unlike a pause, Resume all does
+     not bring it back. */
+  setStageOff(stage: SwitchableStage, off: boolean) {
+    this.store.set("stages-off", { ...this.stagesOff(), [stage]: off });
+    const name = {
+      search: "Search",
+      sorting: "Sorting",
+      applying: "Applying",
+      inbox: "Inbox check",
+    }[stage];
+    this.store.event(`${name} switched ${off ? "off" : "on"}.`);
+    if (stage === "search" && off) this.searchController?.abort();
+    this.tick();
+  }
+
+  /* Search and the inbox check are scheduled, not queued, so they pause
+     separately from the sorting, tailoring and applying lanes. */
+  pauseStage(stage: "search" | "inbox", paused: boolean) {
+    this.store.set(stage === "search" ? "searchPaused" : "inboxPaused", paused);
+    this.store.event(
+      `${stage === "search" ? "Search" : "Inbox check"} ${paused ? "paused" : "resumed"}.`,
+    );
+    if (stage === "search" && paused) this.searchController?.abort();
     this.tick();
   }
 
   private nextSearchAt(latest: SearchRun | undefined) {
-    if (
-      this.searchRunning ||
-      !latest?.finished ||
-      this.store.get("searchPaused", false)
-    )
+    if (this.searchRunning || !latest?.finished || this.searchHeld())
       return null;
     const { sources, preferences } = this.store.settings();
     if (!sources.some((source) => source.enabled)) return null;
@@ -139,8 +172,10 @@ export class Engine {
         );
       return;
     }
+    if (this.stagesOff().search)
+      throw new Error("Turn search on to start one.");
     if (this.store.get("searchPaused", false))
-      throw new Error("Resume sorting to start the search.");
+      throw new Error("Resume search to start one.");
     const settings = this.store.settings();
     const sources = settings.sources.filter(
       (source) => source.enabled && (!onlySource || source.id === onlySource),
@@ -153,6 +188,8 @@ export class Engine {
     if ((!last || last.finished) && !sources.length)
       throw new Error("Enable at least one source first.");
     this.searchRunning = true;
+    const controller = new AbortController();
+    this.searchController = controller;
     try {
       if (!last || last.finished)
         this.store.startSearch(
@@ -190,8 +227,12 @@ export class Engine {
               this.store.atomic(() => {
                 const { jobId, added, completed } = this.store.ingest(posting);
                 const job = this.store.job(jobId);
-                if (!job.decision && (completed || (job.complete && !job.review) ||
-                  (added && !isEmployer(source.id))))
+                if (
+                  !job.decision &&
+                  (completed ||
+                    (job.complete && !job.review) ||
+                    (added && !isEmployer(source.id)))
+                )
                   this.store.enqueue("sorting", jobId, { runId: current.id });
               });
             },
@@ -200,10 +241,13 @@ export class Engine {
               this.store.updateSearch(current);
             },
             {
+              signal: controller.signal,
               apify: source.paid ? this.options.credential() : null,
               allowPaid: this.options.paid,
               fetch: this.options.transport,
-              ...((source.id === "arbeitnow" || source.id === "ba" || isEmployer(source.id)) && {
+              ...((source.id === "arbeitnow" ||
+                source.id === "ba" ||
+                isEmployer(source.id)) && {
                 searchStartedAt: current.started,
                 previousSuccessfulSearchAt:
                   this.store.lastSuccessfulSourceSearch(
@@ -211,7 +255,9 @@ export class Engine {
                     source.id === "ba" ? current.criteria : undefined,
                   ),
               }),
-              ...((source.id === "ba" || source.id === "xing" || isEmployer(source.id)) && {
+              ...((source.id === "ba" ||
+                source.id === "xing" ||
+                isEmployer(source.id)) && {
                 previousPosting: (id) =>
                   this.store.sourcePosting(source.id, id),
               }),
@@ -255,11 +301,12 @@ export class Engine {
         (sum, source) => sum + source.count,
         0,
       );
-      this.store.event(
-        `The search finished. Falcon collected ${count} ${count === 1 ? "result" : "results"}.`,
-      );
+      this.store.event(current.results.some(({ message }) => message === "Stopped by request.")
+        ? "The search was stopped. Collected postings were saved."
+        : `The search finished. Falcon collected ${count} ${count === 1 ? "result" : "results"}.`);
     } finally {
       this.searchRunning = false;
+      this.searchController = undefined;
       this.tick();
     }
   }
@@ -277,6 +324,7 @@ export class Engine {
 
   tick() {
     const settings = this.store.settings();
+    const off = this.stagesOff();
     const paused = this.store.paused();
     const capacity: Record<Lane, number> = {
       sorting: settings.concurrency,
@@ -286,6 +334,8 @@ export class Engine {
     for (const lane of lanes) {
       if (
         paused[lane] ||
+        (lane === "tailoring" && settings.profile.cvMode === "original-pdf") ||
+        (lane !== "tailoring" && off[lane]) ||
         (this.modelRetry.get(lane) ?? 0) > Date.now() ||
         (lane !== "applying" &&
           subscriptionRoutePause(this.store, settings, lane))
@@ -390,6 +440,9 @@ export class Engine {
       drafts: this.store.drafts(),
       applications: this.store.applications(),
       paused: this.store.paused(),
+      searchPaused: this.store.get("searchPaused", false),
+      inboxPaused: this.store.get("inboxPaused", false),
+      stagesOff: this.stagesOff(),
       providerPause: this.providerPause(),
       documents: this.store.documents(),
       connections: this.store.connections(),

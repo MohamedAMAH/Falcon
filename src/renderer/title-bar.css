@@ -2,7 +2,7 @@
 
 /* Window title strip. The window buttons are Chirp's, unchanged. */
 :root {
-  --title-bar: 40px;
+  --title-bar: 32px;
   --title-cream: #ebebd8;
   --title-forest: #455230;
   --title-tint: color-mix(in srgb, var(--title-forest) 11%, var(--title-cream));
@@ -39,7 +39,7 @@ body {
 /* Chirp's window buttons */
 .title-bar-controls {
   align-self: flex-start;
-  height: 40px;
+  height: var(--title-bar);
   @apply flex;
   -webkit-app-region: no-drag;
 }
@@ -48,7 +48,7 @@ body {
   @apply grid;
   place-items: center;
   width: 46px;
-  height: 40px;
+  height: 100%;
   @apply min-h-0 p-0;
   border: 0;
   border-radius: 0;

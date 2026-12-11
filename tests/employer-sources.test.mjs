@@ -22,11 +22,10 @@ const additional = [
   "jetbrains",
   "kuka",
   "nvidia",
-  "servicenow",
   "zeiss",
 ];
 
-test("existing workspaces and setup drafts gain every employer source without resetting source choices", async (t) => {
+test("existing workspaces and setup drafts update employer sources without resetting source choices", async (t) => {
   const folder = await mkdtemp(join(tmpdir(), "falcon-employer-sources-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const filename = join(folder, "workspace.sqlite");
@@ -37,8 +36,18 @@ test("existing workspaces and setup drafts gain every employer source without re
     .map((source) =>
       source.id === "xing" ? { ...source, enabled: false } : source,
     );
-  old.set("settings", { ...old.settings(), sources });
-  old.saveSetupDraft({ sources });
+  const oldSources = [
+    ...sources,
+    ...["uber", "servicenow"].map((id) => ({
+      id,
+      label: id,
+      paid: false,
+      enabled: true,
+      budget: 0,
+    })),
+  ];
+  old.set("settings", { ...old.settings(), sources: oldSources });
+  old.saveSetupDraft({ sources: oldSources });
   old.db.exec("PRAGMA user_version=25");
   old.db.close();
   const upgraded = new Store(filename);
@@ -73,7 +82,7 @@ test("existing workspaces and setup drafts gain every employer source without re
   }
 });
 
-test("the nine selected employer sites yield complete German postings", async () => {
+test("the additional employer sites yield complete German postings", async () => {
   const date = "2026-12-10T12:00:00Z";
   const title = "Software Engineer";
   const description = "<p>Develop software for industrial robots.</p>";
@@ -169,14 +178,6 @@ test("the nine selected employer sites yield complete German postings", async ()
             },
           })
         : Response.json({ data: { jobDescription: description } }),
-    servicenow: (path) =>
-      path === "/jobs/"
-        ? new Response(
-            `<div class="card-job"><h2 class="card-title"><a class="js-view-job" href="/jobs/jbr123/software-engineer/">${title}</a></h2><span class="job-location-item">Munich</span></div>`,
-          )
-        : new Response(
-            `<script type="application/ld+json">${JSON.stringify({ "@type": "JobPosting", description })}</script>`,
-          ),
     zeiss: workday,
   };
   const store = new Store(":memory:");

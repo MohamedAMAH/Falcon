@@ -197,7 +197,7 @@
   grid-row: 1;
   grid-column: 2;
   @apply min-w-0 min-h-0 overflow-auto;
-  padding: 24px 28px 40px 16px;
+  padding: 12px 28px 40px 16px;
 }
 
 .db-statusbar {
@@ -563,6 +563,7 @@
   @apply list-none;
   margin: 0 -8px;
   @apply p-0 grid;
+  row-gap: 8px;
 }
 .db-attention li + li {
   border-top: 1px solid var(--line);
@@ -2491,11 +2492,15 @@
   gap: 12px;
 }
 .db-doc-upload {
-  @apply flex items-end;
-  gap: 10px;
+  @apply grid;
+  grid-template-columns: minmax(0, 280px) max-content;
+  gap: 6px 10px;
 }
-.db-doc-upload .sp-field {
-  flex: 0 1 280px;
+.db-doc-upload .sp-field-label {
+  grid-column: 1 / -1;
+}
+.db-doc-upload .db-button {
+  height: auto;
 }
 .pv-files + .db-doc-upload {
   margin-top: 16px;
@@ -2758,9 +2763,6 @@
 }
 .db-you-content {
   @apply min-w-0;
-}
-.db-workflow-grid {
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
 .db-you-content > .sp-section:first-child {
   padding-top: 0;
@@ -3544,7 +3546,7 @@
 .db-searches > li + li {
   border-top: 1px solid var(--line);
 }
-.db-search-run summary {
+.db-search-run :is(summary, .db-activity-summary) {
   @apply grid;
   grid-template-columns: 3.75rem minmax(0, 1fr) auto 16px;
   @apply items-center;
@@ -3558,10 +3560,12 @@
   @apply hidden;
 }
 .db-search-run summary:hover,
-.db-search-run[open] summary {
+.db-search-run[open] summary,
+.db-search-run .db-activity-summary:hover,
+.db-search-run.is-open .db-activity-summary {
   @apply bg-well;
 }
-.db-search-run summary:focus-visible {
+.db-search-run :is(summary, .db-activity-summary):focus-visible {
   outline: 2px solid var(--moss);
   outline-offset: -2px;
 }
@@ -3612,7 +3616,7 @@
   @apply text-muted;
   transition: rotate 200ms var(--out);
 }
-.db-search-run[open] .db-search-chevron {
+.db-search-run:is([open], .is-open) .db-search-chevron {
   rotate: 180deg;
 }
 .db-search-body {
@@ -3620,8 +3624,25 @@
   gap: 12px;
   padding: 10px 8px 14px;
 }
+.db-activity-summary {
+  @apply w-full border-0 bg-transparent text-left;
+  color: inherit;
+}
+.db-log-run-body {
+  gap: 0;
+  padding-top: 6px;
+}
+.db-log-pagination {
+  @apply flex items-center justify-end;
+  gap: 8px;
+  padding: 4px 0 8px;
+}
+.db-log-pagination small {
+  @apply text-muted tabular-nums;
+  margin-right: auto;
+}
 .db-search-places {
-  @apply flex flex-wrap;
+  @apply grid justify-items-start;
   gap: 6px;
 }
 .db-search-places span {
@@ -3676,4 +3697,503 @@
 }
 .db-search-sources .db-health-dot {
   align-self: center;
+}
+
+/* Workflow preview: the steps as stations on one line. Dots travel along the
+   track next to a step that is working; everything else stays still. */
+.wf-line-panel {
+  padding: 0;
+  overflow: hidden;
+}
+.wf-line {
+  @apply list-none m-0 grid items-start;
+  grid-template-columns:
+    auto minmax(24px, 1fr) auto minmax(24px, 1fr) auto
+    minmax(24px, 1fr) auto minmax(24px, 1fr) auto;
+  padding: 56px 48px 40px;
+  background:
+    radial-gradient(
+      120% 90% at 50% 0%,
+      var(--tint) 0%,
+      transparent 70%
+    );
+}
+.wf-gap {
+  margin: 0 -18px;
+  padding-top: 35px;
+}
+.wf-track {
+  @apply relative block bg-line;
+  height: 2px;
+  border-radius: 2px;
+}
+.wf-track i {
+  @apply absolute bg-forest;
+  top: -2px;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  opacity: 0;
+}
+.wf-track.is-flowing {
+  background: linear-gradient(90deg, var(--tint-line), var(--color-line));
+}
+.wf-track.is-flowing i {
+  animation: wf-travel 2.4s linear infinite;
+}
+.wf-track.is-flowing i:nth-child(2) {
+  animation-delay: 0.8s;
+}
+.wf-track.is-flowing i:nth-child(3) {
+  animation-delay: 1.6s;
+}
+@keyframes wf-travel {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    left: calc(100% - 6px);
+    opacity: 0;
+  }
+}
+.wf-station .wf-pick {
+  @apply grid justify-items-center text-center;
+  gap: 4px;
+  width: 136px;
+  padding: 0 0 4px;
+  border-radius: 16px;
+}
+.wf-station .wf-pick:focus-visible {
+  outline: 2px solid var(--color-forest);
+  outline-offset: 4px;
+}
+.wf-dot {
+  @apply relative grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 10px;
+  border-radius: 50%;
+  background: var(--paper-hi);
+  @apply text-forest;
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    0 6px 18px -12px rgb(29 35 24 / 0.4);
+  transition:
+    background 240ms var(--out),
+    box-shadow 240ms var(--out),
+    transform 240ms var(--spring);
+}
+.wf-station.is-running .wf-dot {
+  @apply bg-lime;
+}
+.wf-station.is-running .wf-dot::before {
+  content: "";
+  @apply absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 2px solid var(--color-lime);
+  animation: wf-ring 1.8s var(--out) infinite;
+}
+@keyframes wf-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+.wf-station.is-paused .wf-dot {
+  @apply bg-well text-muted;
+}
+.wf-station.is-off .wf-dot {
+  background: transparent;
+  @apply text-muted;
+  box-shadow: none;
+  outline: 1.5px dashed var(--color-rule);
+  outline-offset: -1.5px;
+}
+.wf-station.is-blocked .wf-dot {
+  @apply text-rust;
+}
+.wf-count {
+  @apply absolute grid rounded-pill;
+  place-items: center;
+  top: -2px;
+  right: -4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 3px var(--color-card);
+}
+.wf-count {
+  @apply bg-forest;
+  color: #f5f8ea;
+}
+.wf-station strong {
+  font-size: 0.95rem;
+  font-weight: 620;
+}
+.wf-station small {
+  @apply text-muted;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.wf-station.is-running small {
+  @apply text-forest font-semibold;
+}
+.wf-station.is-blocked small {
+  @apply text-rust;
+}
+
+/* Controls under each station: the switch takes the step in or out of the
+   pipeline; Pause holds it for now. */
+.wf-station {
+  @apply grid justify-items-center;
+  gap: 10px;
+}
+.wf-controls {
+  @apply flex items-center justify-center;
+  gap: 8px;
+  min-height: 28px;
+}
+.wf-controls > span {
+  @apply flex;
+}
+.wf-pause {
+  @apply inline-flex items-center rounded-pill whitespace-nowrap;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  background: var(--paper-hi);
+  box-shadow: inset 0 0 0 1px var(--line);
+  @apply text-ink;
+  transition:
+    background 160ms var(--out),
+    transform 160ms var(--out);
+}
+.wf-pause:hover {
+  @apply bg-well;
+}
+.wf-pause:active {
+  transform: translateY(1px);
+}
+.wf-pause[aria-pressed="true"] {
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--tint-line);
+  @apply text-forest;
+}
+.wf-pause:focus-visible {
+  outline: 2px solid var(--color-forest);
+  outline-offset: 2px;
+}
+
+/* The chosen station */
+.wf-detail {
+  @apply grid items-center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  gap: 24px;
+  padding: 20px 28px;
+  border-top: 1px solid var(--color-line);
+}
+/* The circle is the switch: hovering darkens it and shows a power mark. */
+.wf-overlay {
+  @apply absolute grid;
+  inset: 0;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(29 35 24 / 0.62);
+  color: #f5f8ea;
+  opacity: 0;
+  transition: opacity 180ms var(--out);
+  pointer-events: none;
+}
+.wf-station.is-off .wf-overlay {
+  background: rgb(69 82 48 / 0.82);
+  color: var(--color-lime);
+}
+.wf-station .wf-pick:hover:not(:disabled) .wf-overlay,
+.wf-station .wf-pick:focus-visible .wf-overlay {
+  opacity: 1;
+}
+.wf-station .wf-pick:disabled {
+  cursor: not-allowed;
+}
+.wf-station .wf-pick:disabled strong {
+  @apply text-muted;
+}
+.wf-detail-text h2 {
+  @apply m-0;
+  font-size: 1rem;
+  font-weight: 620;
+}
+.wf-detail-text p {
+  @apply m-0 text-muted;
+  margin-top: 2px;
+  font-size: 0.86rem;
+}
+.wf-detail > .wf-detail-actions:nth-child(2) {
+  grid-column: 3;
+}
+.wf-detail-actions {
+  @apply flex items-center;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.wf-toggle {
+  @apply flex items-center;
+  gap: 10px;
+  margin-right: 6px;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+.wf-jobs {
+  @apply list-none m-0 p-0 flex flex-wrap;
+  gap: 6px;
+}
+.wf-jobs button {
+  @apply inline-flex items-baseline rounded-pill;
+  gap: 6px;
+  max-width: 260px;
+  height: 30px;
+  padding: 0 12px;
+  align-items: center;
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--tint-line);
+  transition: background 160ms var(--out);
+}
+.wf-jobs button:hover {
+  @apply bg-lime;
+}
+.wf-jobs strong {
+  @apply truncate;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.wf-jobs small,
+.wf-jobs-more {
+  @apply text-muted whitespace-nowrap;
+  font-size: 0.76rem;
+}
+.wf-jobs-more {
+  @apply self-center;
+  padding: 0 4px;
+}
+
+@media (max-width: 1100px) {
+  .wf-line {
+    padding: 44px 20px 30px;
+  }
+  .wf-station .wf-pick {
+    width: 116px;
+  }
+  .wf-detail {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .wf-jobs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-track.is-flowing i,
+  .wf-station.is-running .wf-dot::before,
+  .wf-detail {
+    animation: none;
+  }
+  .wf-track.is-flowing i:first-child {
+    opacity: 1;
+    left: calc(50% - 3px);
+  }
+}
+
+/* Cards under the line */
+.wf-cards {
+  @apply grid items-stretch;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.wf-card {
+  @apply flex flex-col;
+  gap: 20px;
+}
+.wf-card .db-panel-head {
+  margin-bottom: 0;
+}
+.wf-next {
+  @apply flex items-center;
+  gap: 18px;
+}
+.wf-ring {
+  @apply relative grid flex-none;
+  place-items: center;
+}
+.wf-ring svg {
+  rotate: -90deg;
+}
+.wf-ring-track {
+  fill: none;
+  stroke: var(--color-line);
+}
+.wf-ring-fill {
+  fill: none;
+  stroke: var(--color-forest);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 600ms var(--out);
+}
+.wf-ring > span {
+  @apply absolute inset-0 grid;
+  place-items: center;
+}
+.wf-ring strong {
+  font-size: 1.05rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.wf-next-text {
+  @apply grid;
+  gap: 3px;
+}
+.wf-next-text strong {
+  font-size: 1rem;
+  font-weight: 620;
+}
+.wf-next-text small,
+.wf-field small,
+.wf-card-foot {
+  @apply text-muted;
+  font-size: 0.82rem;
+}
+.wf-field {
+  @apply grid;
+  gap: 10px;
+}
+.wf-field > strong {
+  font-size: 0.9rem;
+  font-weight: 620;
+}
+.wf-capacity {
+  @apply list-none m-0 p-0 grid;
+}
+.wf-capacity li {
+  @apply grid items-center;
+  grid-template-columns: auto minmax(0, 1fr) auto 56px;
+  gap: 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--color-line);
+}
+.wf-capacity li:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.wf-capacity-icon {
+  @apply grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--paper-hi);
+  @apply text-forest;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.wf-capacity-text {
+  @apply grid min-w-0;
+  gap: 2px;
+}
+.wf-capacity-text strong {
+  font-size: 0.92rem;
+  font-weight: 620;
+}
+.wf-capacity-text small {
+  @apply text-muted;
+  font-size: 0.8rem;
+}
+.wf-capacity-meter {
+  @apply block overflow-hidden bg-line;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 4px;
+  max-width: 220px;
+}
+.wf-capacity-meter span {
+  @apply block h-full bg-forest;
+  border-radius: inherit;
+  transition: width 400ms var(--out);
+}
+.wf-capacity-now {
+  @apply text-muted whitespace-nowrap;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.wf-card-foot {
+  @apply m-0;
+  margin-top: auto;
+}
+.wf-capacity-text small button {
+  @apply font-semibold text-forest underline;
+  margin-left: 4px;
+  text-underline-offset: 2px;
+}
+@media (max-width: 1100px) {
+  .wf-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Search interval: the dashboard's segmented control */
+.wf-interval {
+  @apply grid justify-items-start;
+}
+.wf-every .wf-every-row {
+  @apply flex items-center;
+  gap: 10px;
+  padding-top: 10px;
+  font-size: 0.86rem;
+  @apply text-muted;
+}
+.wf-num {
+  width: 52px;
+  height: 34px;
+  @apply rounded-pill text-center text-ink;
+  background: var(--paper-hi);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  transition: box-shadow 160ms var(--out);
+}
+.wf-num:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--color-forest),
+    0 0 0 3px rgb(212 228 127 / 0.5);
+}
+.wf-capacity .sp-input.sp-input-jobs {
+  width: 56px;
+  min-height: 34px;
+  height: 34px;
+  padding: 0;
+  @apply rounded-pill;
+  background: var(--paper-hi);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.wf-capacity .sp-input.sp-input-jobs:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px var(--color-forest),
+    0 0 0 3px rgb(212 228 127 / 0.5);
 }

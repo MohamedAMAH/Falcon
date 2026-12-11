@@ -465,7 +465,7 @@ export function resumeApplication(store: Store, id: number) {
   const item = store.application(id);
   if (
     !item?.autoSubmit ||
-    (!item.draftId && !item.originalCvId) ||
+    (!item.draftId && !item.originalCvId && !item.approvedCv) ||
     !["entry-point", "needs-input"].includes(item.state)
   )
     throw new Error("This application is not waiting to resume.");
@@ -478,7 +478,9 @@ export function resumeApplication(store: Store, id: number) {
       questions: [],
       details: prepared
         ? "Continuing in BrowserOS Neo."
-        : "Preparing the application with your original CV.",
+        : item.approvedCv
+          ? "Preparing the application with your approved CV."
+          : "Preparing the application with your original CV.",
     });
     store.enqueue("applying", id, { draftId: item.draftId ?? undefined });
   });
@@ -912,7 +914,7 @@ async function fillAndSubmit(
           root,
           version,
           upload.label,
-          !!item.originalCvId,
+          !!(item.originalCvId || item.approvedCv),
           settings.profile.coverLetter !== false,
         );
         if (file) {
@@ -1115,6 +1117,7 @@ async function fillAndSubmit(
                 route: snapshot.url,
                 draftId: item.draftId,
                 originalCvId: item.originalCvId,
+                approvedCv: item.approvedCv,
                 actualAnswers: progress.answers,
                 uploadedFiles: progress.uploads,
               },

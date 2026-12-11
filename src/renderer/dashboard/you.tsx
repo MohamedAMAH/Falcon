@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import type { Settings } from "../../shared/types";
 import { LiveAnswers, LiveSearch, setupFormId } from "../setup/live-forms";
-import { Section, Switch } from "../setup/steps";
 import { SaveActions, SaveButton, SaveReveal, type ScreenProps } from "../ui";
-import { isActive, laneLabels } from "./live";
 import { cx, useDash } from "./state";
 import { Panel, SegPill } from "./ui";
 
@@ -91,13 +89,23 @@ export function SearchScreen() {
 }
 
 export function TailoringSettings() {
-  return <UserForm form={TailoringForm} title="Tailoring" collapseSave />;
+  const { data } = useDash();
+  const title =
+    data.settings.profile.cvMode === "original-pdf"
+      ? "Application documents"
+      : "Tailoring";
+  return <UserForm form={TailoringForm} title={title} collapseSave />;
 }
 
 function TailoringForm({ data, onSave, onDirtyChange }: UserFormProps) {
   const { profile } = data.settings;
+  const tailoring = profile.cvMode !== "original-pdf";
+  const savedCoverLetter = profile.coverLetter ?? tailoring;
   const [language, setLanguage] = useState(profile.preferredLanguage);
-  const dirty = language !== profile.preferredLanguage;
+  const [coverLetter, setCoverLetter] = useState(savedCoverLetter);
+  const letterChanged = coverLetter !== savedCoverLetter;
+  const dirty =
+    letterChanged || (tailoring && language !== profile.preferredLanguage);
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   return (
     <form
@@ -107,112 +115,70 @@ function TailoringForm({ data, onSave, onDirtyChange }: UserFormProps) {
         void onSave({
           profile: {
             ...profile,
-            preferredLanguage: language,
+            ...(tailoring && { preferredLanguage: language }),
+            ...(letterChanged && { coverLetter }),
           },
         });
       }}
     >
+      {tailoring && (
+        <div className="pv-row">
+          <span>
+            <strong>CV language</strong>
+            <small>Language used for tailored documents</small>
+          </span>
+          <div className="db-seg" role="group" aria-label="CV language">
+            <SegPill />
+            {(
+              [
+                ["posting", "Posting"],
+                ["en", "English"],
+                ["de", "German"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={language === id}
+                onClick={() => setLanguage(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="pv-row">
         <span>
-          <strong>CV language</strong>
-          <small>Language used for tailored documents</small>
+          <strong>Write a cover letter for each job?</strong>
+          <small>A one-page letter written for the posting.</small>
         </span>
-        <div className="db-seg" role="group" aria-label="CV language">
+        <div
+          className="db-seg"
+          role="group"
+          aria-label="Write a cover letter for each job"
+        >
           <SegPill />
-          {(
-            [
-              ["posting", "Posting"],
-              ["en", "English"],
-              ["de", "German"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={language === id}
-              onClick={() => setLanguage(id)}
-            >
-              {label}
-            </button>
-          ))}
+          <button
+            type="button"
+            aria-pressed={coverLetter}
+            onClick={() => setCoverLetter(true)}
+          >
+            Yes
+          </button>
+          <button
+            type="button"
+            aria-pressed={!coverLetter}
+            onClick={() => setCoverLetter(false)}
+          >
+            No
+          </button>
         </div>
       </div>
     </form>
   );
 }
 
-export function WorkflowScreen() {
-  return (
-    <div className="db-page">
-      <PageHead
-        title="Workflow"
-        note="Manage the answers Falcon uses when applying and the queues it runs in the background."
-      />
-      <div className="db-you-grid db-workflow-grid">
-        <UserForm form={LiveAnswers} title="Application answers" />
-        <BackgroundWork />
-      </div>
-    </div>
-  );
-}
-
-function BackgroundWork() {
-  const { data, run } = useDash();
-  return (
-    <Panel className="db-you-content sp-stack">
-      <Section title="Background work">
-        <ul className="sp-list">
-          {(Object.keys(laneLabels) as (keyof typeof laneLabels)[]).map(
-            (lane) => {
-              const tasks = data.queues.filter(
-                (task) => task.lane === lane && isActive(task),
-              );
-              const running = tasks.filter(
-                (task) => task.state === "running",
-              ).length;
-              const paused = data.paused[lane];
-              return (
-                <li key={lane}>
-                  <span>
-                    <strong>{laneLabels[lane]}</strong>
-                    <small>
-                      {paused
-                        ? "Paused"
-                        : `${running} running · ${tasks.length - running} waiting`}
-                    </small>
-                  </span>
-                  <Switch
-                    on={!paused}
-                    label={laneLabels[lane]}
-                    onChange={(on) =>
-                      void run({ type: "pause", lane, paused: !on })
-                    }
-                  />
-                </li>
-              );
-            },
-          )}
-        </ul>
-      </Section>
-      {data.launchAtLogin !== undefined && (
-        <Section title="Startup">
-          <ul className="sp-list">
-            <li>
-              <span>
-                <strong>Start with Windows</strong>
-                <small>Open Falcon in the tray when you sign in.</small>
-              </span>
-              <Switch
-                on={data.launchAtLogin}
-                label="Start with Windows"
-                onChange={(enabled) =>
-                  void run({ type: "launch-at-login", enabled })
-                }
-              />
-            </li>
-          </ul>
-        </Section>
-      )}
-    </Panel>
-  );
+export function ApplicationAnswers() {
+  return <UserForm form={LiveAnswers} title="Application answers" />;
 }

@@ -32,12 +32,14 @@ export async function collectEmployer(
     save: (job: EmployerJob & { checkedAt?: string }) => Promise<void>;
     onPage: () => void;
     pace: boolean;
+    signal?: AbortSignal;
   },
 ) {
   const feed: EmployerFeed = feeds[employer];
   let requests = 0;
   async function text(url: string, init?: RequestInit) {
-    if (requests++ && options.pace) await delay(500);
+    if (requests++ && options.pace) await delay(500, undefined, { signal: options.signal });
+    options.signal?.throwIfAborted();
     return options.request(url, init);
   }
   const reader: EmployerReader = {

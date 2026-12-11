@@ -479,7 +479,7 @@ Graduated with distinction.\par
   await button(page, "Skip").click();
   await button(skipBrowser, "Continue").click();
   await heading(page, "Following up on replies");
-  assert.equal((await page.evaluate(() => window.falcon.snapshot())).paused.applying, true);
+  assert.equal((await page.evaluate(() => window.falcon.snapshot())).stagesOff.applying, true);
   await screenshot(page, "setup-inbox");
   await button(page, "Finish setup").click();
   await heading(page, "Setup complete");
@@ -517,6 +517,11 @@ Graduated with distinction.\par
     await screenshot(page, "overview");
     await button(page, "Pause all").click();
     await expect(button(page, "Resume all")).toBeVisible();
+    await button(page, "Workflow").click();
+    const applyingSwitch = page.getByRole("switch", { name: "Applying: Off" });
+    await expect(applyingSwitch).toHaveAttribute("aria-checked", "false");
+    await applyingSwitch.click();
+    await expect(page.getByRole("switch", { name: "Applying: Paused" })).toHaveAttribute("aria-checked", "true");
     await page
       .getByRole("navigation", { name: "Workspace" })
       .getByRole("button", { name: /^Jobs/ })

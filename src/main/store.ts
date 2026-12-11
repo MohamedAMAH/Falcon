@@ -1,5 +1,7 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type {
+  ActivityTaskGroup,
+  ActivityTaskGroupKey,
   Application,
   Connection,
   Decision,
@@ -18,7 +20,7 @@ import type {
   SetupDrafts,
   SourceResult,
 } from "../shared/types.js";
-import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types.js";
+import { activityTaskPageSize, ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types.js";
 import { defaultSettings, stellenwerkSource, xingSource } from "./defaults.js";
 import { employerSources, isEmployer } from "../shared/employers.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
@@ -29,6 +31,8 @@ const encode = JSON.stringify;
 const decode = <T>(value: unknown): T => JSON.parse(String(value)) as T;
 export const now = () => new Date().toISOString();
 export const lanes: Lane[] = ["sorting", "tailoring", "applying"];
+const taskRun = "json_extract(tasks.payload,'$.runId')";
+const taskDay = "date(tasks.available_at,'localtime')";
 const slug = (value: string) =>
   value
     .normalize("NFKD")
@@ -546,6 +550,19 @@ export class Store {
         this.db.exec("PRAGMA user_version=26");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 26) {
+      this.atomic(() => {
+        const remaining = (sources: Settings["sources"]) =>
+          sources.filter(({ id }) => id !== "uber" && id !== "servicenow");
+        const settings = this.get<Settings | null>("settings", null);
+        if (settings) {
+          this.set("settings", { ...settings, sources: remaining(settings.sources) });
+        }
+        const { sources } = this.setupDrafts();
+        if (sources) this.saveSetupDraft({ sources: remaining(sources) });
+        this.db.exec("PRAGMA user_version=27");
+      });
+    }
     // This connection owns the live feed. SQLite rolls its journal back with the write.
     this.db.exec(`
       CREATE TEMP TABLE live_changes (version INTEGER PRIMARY KEY, job_id INTEGER, task_id INTEGER);
@@ -639,6 +656,9 @@ export class Store {
   onChange(listener: (revision: number) => void) {
     this.changeListeners.add(listener);
     return () => this.changeListeners.delete(listener);
+  }
+  notifySnapshotChanged() {
+    this.publishChange();
   }
   private publishChange() {
     this.snapshotRevision++;
@@ -891,6 +911,42 @@ export class Store {
   queues() {
     return this.rows(
       "SELECT * FROM tasks WHERE state IN ('running','queued','waiting') OR id IN (SELECT id FROM tasks ORDER BY id DESC LIMIT 300) ORDER BY id DESC",
+    ).map((row) => this.task(row));
+  }
+  activityTaskGroups(): ActivityTaskGroup[] {
+    return this.rows(
+      `SELECT lane, ${taskRun} AS run_id,
+         CASE WHEN ${taskRun} IS NULL THEN ${taskDay} END AS day,
+         COALESCE(searches.started, MAX(tasks.available_at)) AS timestamp,
+         COALESCE(searches.retry, 0) AS retry, COUNT(*) AS total,
+         SUM(tasks.state='done') AS finished, SUM(tasks.state='failed') AS failed
+       FROM tasks LEFT JOIN searches ON searches.id=${taskRun}
+       GROUP BY lane, run_id, day ORDER BY timestamp DESC`,
+    ).map((row) => {
+      const lane = row.lane as Lane;
+      return {
+        key: row.run_id === null
+          ? { lane, day: String(row.day) }
+          : { lane, runId: Number(row.run_id) },
+        timestamp: String(row.timestamp),
+        retry: Boolean(row.retry),
+        total: Number(row.total),
+        finished: Number(row.finished),
+        failed: Number(row.failed),
+      };
+    });
+  }
+  activityTasks(group: ActivityTaskGroupKey, page: number) {
+    const filter = "runId" in group
+      ? `${taskRun} = ?`
+      : `${taskRun} IS NULL AND ${taskDay} = ?`;
+    return this.rows(
+      `SELECT * FROM tasks WHERE lane=? AND ${filter}
+       ORDER BY available_at DESC, id DESC LIMIT ? OFFSET ?`,
+      group.lane,
+      "runId" in group ? group.runId : group.day,
+      activityTaskPageSize,
+      page * activityTaskPageSize,
     ).map((row) => this.task(row));
   }
   runningTaskCount() {

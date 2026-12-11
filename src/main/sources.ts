@@ -25,7 +25,6 @@ import {
 import { isGermanCity } from "../shared/places.js";
 import { isEmployer } from "../shared/employers.js";
 import { collectEmployer } from "./employer-collect.js";
-import { canReadEmployerInBrowser, employerBrowser } from "./employer-browser.js";
 import {
   agencyLocationKey,
   agencyLocations,
@@ -382,21 +381,26 @@ export async function publicAddress(raw: string) {
 }
 
 export type Transport = typeof fetch;
+const sourceTimeout = (milliseconds: number, signal?: AbortSignal) =>
+  signal ? AbortSignal.any([signal, AbortSignal.timeout(milliseconds)]) : AbortSignal.timeout(milliseconds);
+
 export async function publicGet(
   raw: string,
   transport: Transport = fetch,
   headers?: HeadersInit,
   preserveUrl = false,
+  signal?: AbortSignal,
 ) {
   let next = raw;
   for (let redirects = 0; redirects < 8; redirects++) {
+    signal?.throwIfAborted();
     const checked =
       transport === fetch ? await publicAddress(next) : canonicalRoute(next);
     const href = preserveUrl ? new URL(next).href : checked;
     const response = await transport(href, {
       headers,
       redirect: "manual",
-      signal: AbortSignal.timeout(20_000),
+      signal: sourceTimeout(20_000, signal),
     });
     const location = response.headers.get("location");
     if (![301, 302, 303, 307, 308].includes(response.status) || !location)
@@ -624,9 +628,10 @@ async function hydrateXing(
   post: Posting,
   locations: PostingLocation[],
   transport: Transport,
+  signal?: AbortSignal,
 ) {
-  if (transport === fetch) await delay(500);
-  const page = await publicGet(post.url, transport, xingHeaders).catch(
+  if (transport === fetch) await delay(500, undefined, { signal });
+  const page = await publicGet(post.url, transport, xingHeaders, false, signal).catch(
     () => null,
   );
   if (page?.response.status === 429)
@@ -671,6 +676,7 @@ async function hydrateXing(
 async function hydrate(
   post: Posting,
   transport: Transport,
+  signal?: AbortSignal,
 ): Promise<Posting | null> {
   let result = post;
   if (post.source === "ba") {
@@ -680,7 +686,7 @@ async function hydrate(
       );
       const response = await transport(
         `${agency}/pc/v4/jobdetails/${encoded}`,
-        { headers: agencyHeaders, signal: AbortSignal.timeout(20_000) },
+        { headers: agencyHeaders, signal: sourceTimeout(20_000, signal) },
       );
       if (response.ok) {
         const detail = object(await response.json());
@@ -711,6 +717,9 @@ async function hydrate(
     const { response, href } = await publicGet(
       result.route ?? result.url,
       transport,
+      undefined,
+      false,
+      signal,
     );
     if ([404, 410].includes(response.status) && result.route) return null;
     if (response.ok) {
@@ -720,7 +729,7 @@ async function hydrate(
         detail.route ?? (href !== result.url ? href : result.route);
       let best = detail;
       if (!detail.description && external && external !== href) {
-        const employer = await publicGet(external, transport);
+        const employer = await publicGet(external, transport, undefined, false, signal);
         if (employer.response.ok)
           best = inspectHtml(await employer.response.text(), employer.href);
         if (best.closed || [404, 410].includes(employer.response.status))
@@ -772,6 +781,7 @@ export async function collectSource(
   onProgress: (result: SourceResult) => void,
   options: {
     fetch?: Transport;
+    signal?: AbortSignal;
     apify?: string | null;
     allowPaid?: boolean;
     searchStartedAt?: string;
@@ -785,6 +795,8 @@ export async function collectSource(
   } = {},
 ) {
   const transport = options.fetch ?? fetch;
+  const { signal } = options;
+  const wait = (milliseconds: number) => delay(milliseconds, undefined, { signal });
   const typeTerms = opportunitySearchTerms(criteria.opportunities);
   const result: SourceResult = {
     source: source.id,
@@ -796,6 +808,7 @@ export async function collectSource(
   const seen = new Set<string>();
   const emit = () => onProgress({ ...result });
   async function save(job: Posting | null, hydratePosting = true) {
+    signal?.throwIfAborted();
     if (
       !job ||
       seen.has(job.externalId) ||
@@ -805,7 +818,8 @@ export async function collectSource(
     )
       return;
     seen.add(job.externalId);
-    const full = hydratePosting ? await hydrate(job, transport) : job;
+    const full = hydratePosting ? await hydrate(job, transport, signal) : job;
+    signal?.throwIfAborted();
     if (!full) return;
     onJob(full);
     result.count++;
@@ -814,16 +828,17 @@ export async function collectSource(
     const retryable = !source.paid && transport === fetch;
     const attempts = retryable ? 3 : 1;
     for (let attempt = 1; attempt <= attempts; attempt++) {
+      signal?.throwIfAborted();
       let response: Response;
       try {
         response = await transport(href, {
           ...init,
           redirect: "error",
-          signal: AbortSignal.timeout(90_000),
+          signal: sourceTimeout(90_000, signal),
         });
       } catch (error) {
-        if (attempt === attempts) throw error;
-        await delay(attempt * 1200);
+        if (signal?.aborted || attempt === attempts) throw error;
+        await wait(attempt * 1200);
         continue;
       }
       if (response.ok) return response.json() as Promise<unknown>;
@@ -842,7 +857,7 @@ export async function collectSource(
           "The source requested a pause. Waiting before retrying.";
         emit();
         await response.body?.cancel();
-        await delay(
+        await wait(
           Math.min(90, Math.max(1, Number.isFinite(seconds) ? seconds : 30)) *
             1000,
         );
@@ -910,7 +925,7 @@ export async function collectSource(
         )
           throw new Error("The source returned an invalid pagination link.");
         next = candidate.href;
-        if (transport === fetch) await delay(1050);
+        if (transport === fetch) await wait(1050);
       }
     } else if (source.id === "ba") {
       const queries = agencyQueries(criteria.occupations);
@@ -927,7 +942,7 @@ export async function collectSource(
         const size = 100;
         const pages = new Set<string>();
         for (let page = 1; ; page++) {
-          if (result.pages && transport === fetch) await delay(150);
+          if (result.pages && transport === fetch) await wait(150);
           const params = new URLSearchParams({
             size: String(size),
             page: String(page),
@@ -1027,11 +1042,13 @@ export async function collectSource(
         return [...items.slice(offset), ...items.slice(0, offset)];
       }
       async function searchPage(query: XingQuery, page = 1, signature = "") {
-        if (result.pages && transport === fetch) await delay(1500);
+        if (result.pages && transport === fetch) await wait(1500);
         const { response } = await publicGet(
           xingSearchUrl(query, page),
           transport,
           xingHeaders,
+          false,
+          signal,
         );
         if (!response.ok)
           throw new Error(`Source returned HTTP ${response.status}.`);
@@ -1060,7 +1077,7 @@ export async function collectSource(
               storedXingDetail(
                 post,
                 options.previousPosting?.(post.externalId),
-              ) ?? (await hydrateXing(post, locations, transport)),
+              ) ?? (await hydrateXing(post, locations, transport, signal)),
             );
           const detail = details.get(post.externalId);
           if (
@@ -1124,7 +1141,7 @@ export async function collectSource(
       ))
         await searchAlternative(query);
     } else if (source.id === "stellenwerk") {
-      const { response } = await publicGet(stellenwerkDirectory, transport);
+      const { response } = await publicGet(stellenwerkDirectory, transport, undefined, false, signal);
       if (!response.ok)
         throw new Error(`Source returned HTTP ${response.status}.`);
       const portals = stellenwerkPortals(
@@ -1145,7 +1162,7 @@ export async function collectSource(
         for (const work of pending.slice(0, available)) {
           const { portal, start, signature } = work;
           if (requested && transport === fetch)
-            await delay(work.serviceRetries ? 1000 * work.serviceRetries : 500);
+            await wait(work.serviceRetries ? 1000 * work.serviceRetries : 500);
           requested++;
           let page: ReturnType<typeof readStellenwerkPage> | null;
           try {
@@ -1252,31 +1269,25 @@ export async function collectSource(
         result.message = `Could not read ${[...skipped.values()].join(", ")}. Falcon will retry on the next search.`;
       }
     } else if (isEmployer(source.id)) {
-      let browser: ReturnType<typeof employerBrowser> | undefined;
       const collected = await collectEmployer(source.id, {
         searchStart,
         previous: options.previousPosting,
         previousSuccessfulAt: options.previousSuccessfulSearchAt,
         pace: transport === fetch,
+        signal,
         request: async (href, init) => {
-          if (browser) return browser.read(href);
           let response: Response;
           if (init?.method === "POST") {
             if (transport === fetch) await publicAddress(href);
             else canonicalRoute(href);
             response = await transport(new URL(href).href, {
-                ...init, redirect: "error", signal: AbortSignal.timeout(20_000),
+                ...init, redirect: "error", signal: sourceTimeout(20_000, signal),
             });
           } else {
-            ({ response } = await publicGet(href, transport, init?.headers, true));
+            ({ response } = await publicGet(href, transport, init?.headers, true, signal));
           }
           if (!response.ok) {
             await response.body?.cancel();
-            if (response.status === 403 && transport === fetch &&
-              init?.method !== "POST" && canReadEmployerInBrowser(source.id)) {
-              browser = employerBrowser(source.id);
-              return browser.read(href);
-            }
             throw new SourceHttpError(response.status);
           }
           return response.text();
@@ -1296,7 +1307,7 @@ export async function collectSource(
             sourceText, description, complete: Boolean(description), sourceUpdatedAt: item.checkedAt,
           }), false);
         },
-      }).finally(async () => { await browser?.close(); });
+      });
       Object.assign(result, collected);
     } else if (Object.hasOwn(actorIds, source.id)) {
       if (!options.allowPaid || !options.apify || source.budget < 1) {
@@ -1368,8 +1379,15 @@ export async function collectSource(
         }
       }
     } else throw new Error("No adapter is available for this source.");
+    signal?.throwIfAborted();
     if (result.state === "running") result.state = "complete";
   } catch (error) {
+    if (signal?.aborted) {
+      result.state = "partial";
+      result.message = "Stopped by request.";
+      emit();
+      return result;
+    }
     result.state = isEmployer(source.id) && result.count > 0 ? "partial" : "failed";
     result.message =
       error instanceof Error &&

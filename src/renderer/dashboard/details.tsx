@@ -135,7 +135,7 @@ export function ApplicationDetails({
   );
   const mayResume =
     item?.autoSubmit &&
-    (item.draftId || item.originalCvId) &&
+    (item.draftId || item.originalCvId || item.approvedCv) &&
     !running &&
     (item?.state === "entry-point" ||
       (item?.state === "needs-input" && !item?.questions?.length));

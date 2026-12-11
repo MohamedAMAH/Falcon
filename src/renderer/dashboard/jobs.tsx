@@ -29,6 +29,7 @@ import {
   type Verdict,
 } from "./data";
 import type { Draft, FitBlocker, JobSummary } from "../../shared/types";
+import { uploadedCvLayout } from "../../shared/setup-cv";
 import { Dropdown } from "../dropdown";
 import { JobList } from "./job-list";
 import { ApplicationDetails, PdfPreview } from "./details";
@@ -557,34 +558,55 @@ function Reader({
   const { run, data } = useDash();
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
-  const [startingOriginal, setStartingOriginal] = useState(false);
+  const [startingApplication, setStartingApplication] = useState(false);
   const [showApplication, setShowApplication] = useState(
     section === "application",
   );
   const application = data.applications.find((item) => item.jobId === job.id);
+  const { profile } = data.settings;
   const sorting = job.sorting;
   const needsVerdict = !original.decision && !sorting;
   const originalCv = data.documents.find(
-    ({ id, kind }) => kind === "cv" && id === data.settings.profile.source,
+    ({ id, kind }) => kind === "cv" && id === profile.source,
   );
-  const canApplyWithOriginal =
-    !sorting &&
-    data.settings.profile.cvMode !== "latex" &&
-    !!originalCv &&
-    job.verdict !== "filtered" &&
+  const canStartApplication =
+    !sorting && job.verdict !== "filtered" &&
     (!application ||
       (!application.autoSubmit &&
-        ["entry-point", "needs-input"].includes(application.state)) ||
-      (application.state === "needs-input" &&
+        ["entry-point", "needs-input"].includes(application.state)));
+  const canApplyWithOriginal =
+    !sorting &&
+    profile.cvMode !== "latex" &&
+    !!originalCv &&
+    job.verdict !== "filtered" &&
+    (canStartApplication ||
+      (application?.state === "needs-input" &&
         application.originalCvId &&
         application.originalCvId !== originalCv.id &&
         !application.preparedAnswers));
+  const canApplyWithoutTailoring =
+    canStartApplication && profile.cvMode === "latex" &&
+    Boolean(uploadedCvLayout(profile) && profile.approved.en && profile.approved.de);
   const canApplyAfterReview =
     needsVerdict &&
     !application &&
     (data.settings.profile.cvMode !== "original-pdf" || !!originalCv);
-  const applyWithOriginal =
-    data.settings.profile.cvMode !== "latex" && !!originalCv;
+  const applyWithOriginal = profile.cvMode !== "latex" && !!originalCv;
+  const directApplication = canApplyWithoutTailoring
+    ? {
+        type: "apply-approved-cv" as const,
+        title: "Approved CV",
+        note: "Uses the PDF for the application’s language.",
+        label: "Apply without tailoring",
+      }
+    : canApplyWithOriginal && !canApplyAfterReview
+      ? {
+          type: "apply-original" as const,
+          title: "Original CV",
+          note: originalCv.filename,
+          label: "Apply with original CV",
+        }
+      : null;
   const related = data.applications.find(
     (item) =>
       item.jobId !== job.id &&
@@ -726,14 +748,14 @@ function Reader({
               <button
                 type="button"
                 className="db-button"
-                disabled={startingOriginal}
+                disabled={startingApplication}
                 onClick={async () => {
-                  setStartingOriginal(true);
+                  setStartingApplication(true);
                   try {
                     if (await run({ type: "apply-after-review", id: job.id }))
                       setShowApplication(true);
                   } finally {
-                    setStartingOriginal(false);
+                    setStartingApplication(false);
                   }
                 }}
               >
@@ -793,32 +815,34 @@ function Reader({
             </button>
           )}
         </header>
-        {canApplyWithOriginal && !canApplyAfterReview && (
+        {directApplication && (
           <div className="db-tailor">
             <span>
-              <strong>Original CV</strong>
-              <small>{originalCv.filename}</small>
+              <strong>{directApplication.title}</strong>
+              <small>{directApplication.note}</small>
             </span>
             <button
               type="button"
               className="db-button"
-              disabled={startingOriginal}
+              disabled={startingApplication}
               onClick={async () => {
-                setStartingOriginal(true);
+                setStartingApplication(true);
                 try {
-                  await run({ type: "apply-original", id: job.id });
+                  await run({ type: directApplication.type, id: job.id });
                 } finally {
-                  setStartingOriginal(false);
+                  setStartingApplication(false);
                 }
               }}
             >
-              <Send size={15} /> Apply with original CV
+              <Send size={15} /> {directApplication.label}
             </button>
           </div>
         )}
         {application && (
           <p className="db-stage-note">
             {applicationLabels[application.state]}
+            {application.approvedCv &&
+              ` · Approved ${languageName[application.approvedCv.language]} CV`}
             {application.originalCvId &&
               (data.documents.some(
                 ({ id, cvInput }) =>

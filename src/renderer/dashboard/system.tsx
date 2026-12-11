@@ -1,12 +1,30 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowRight, ChevronDown, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
-import type { JobSummary, QueueItem, SourceResult } from "../../shared/types";
+import {
+  activityTaskPageSize,
+  type ActivityTaskGroup,
+  type JobSummary,
+  type QueueItem,
+  type SourceResult,
+} from "../../shared/types";
 import { SaveActions, SaveButton, SaveReveal } from "../ui";
 import type { ActivityItem, Source } from "./data";
-import { activityDate, isActive, laneLabels, modeList } from "./live";
+import { activityDate, laneLabels, modeList } from "./live";
 import { cx, useDash } from "./state";
 import { Empty, Panel, SegPill } from "./ui";
 
@@ -102,15 +120,15 @@ const day = (value: string) =>
     month: "short",
   });
 const time = (value: string) =>
-  new Date(value).toLocaleTimeString("en-GB", {
-    hour: "2-digit",
+  new Date(value).toLocaleTimeString("en-US", {
+    hour: "numeric",
     minute: "2-digit",
+    hour12: true,
   });
 
 function SearchHistory() {
   const { data, sources } = useDash();
-  const name = (id: string) =>
-    sources.find((source) => source.id === id)?.name ?? id;
+  const sourceNames = new Map(sources.map(({ id, name }) => [id, name]));
   return (
     <Panel
       title="Searches"
@@ -120,17 +138,20 @@ function SearchHistory() {
       {data.searches.length ? (
         <ul className="db-searches db-scroll">
           {data.searches.map((search) => {
-            const failed = search.results.filter(
+            const results = search.results.filter(({ source }) =>
+              sourceNames.has(source),
+            );
+            const failed = results.filter(
               ({ state }) => state === "failed",
             ).length;
-            const total = search.results.reduce(
+            const total = results.reduce(
               (sum, { count }) => sum + count,
               0,
             );
             const stopped = search.results.some(
               ({ message }) => message === "Stopped by request.",
             );
-            const limited = search.results.some(({ state }) =>
+            const limited = results.some(({ state }) =>
               ["partial", "capped", "catching-up", "budget"].includes(state),
             );
             const status = !search.finished
@@ -189,7 +210,7 @@ function SearchHistory() {
                       </div>
                     )}
                     <ul className="db-search-sources">
-                      {search.results.map((result) => (
+                      {results.map((result) => (
                         <li
                           key={result.source}
                           className={cx(
@@ -203,7 +224,7 @@ function SearchHistory() {
                             )}
                           />
                           <span>
-                            <strong>{name(result.source)}</strong>
+                            <strong>{sourceNames.get(result.source)}</strong>
                             <small>
                               {result.state === "catching-up"
                                 ? result.message
@@ -271,7 +292,7 @@ function SourceCard({ source }: { source: Source }) {
           <button
             type="button"
             className="db-button db-button-small"
-            disabled={searching || data.paused.sorting}
+            disabled={searching || !!data.searchPaused || !!data.stagesOff?.search}
             onClick={() => void run({ type: "retry-source", id: source.id })}
           >
             <RefreshCw size={13} /> Retry
@@ -394,7 +415,11 @@ export function Activity() {
               </button>
             ))}
           </div>
-          <ActivityLog key={lane} lane={lane} />
+          {lane === "Search" || lane === "Inbox" || lane === "General" ? (
+            <DailyActivityLog key={lane} lane={lane} />
+          ) : (
+            <ActivityLog key={lane} lane={lane} />
+          )}
         </div>
       </div>
     </div>
@@ -407,7 +432,275 @@ type ActivityRow =
   | { kind: "event"; key: string; item: ActivityItem }
   | { kind: "empty"; key: string };
 
-function ActivityLog({ lane }: { lane: ActivityItem["lane"] | "All" }) {
+type ActivityCard =
+  | { kind: "tasks"; id: string; timestamp: string; group: ActivityTaskGroup }
+  | {
+      kind: "events";
+      id: string;
+      timestamp: string;
+      lane: ActivityItem["lane"];
+      rows: ActivityItem[];
+    };
+
+const taskHistoryKey = ["activity-tasks"] as const;
+const number = new Intl.NumberFormat();
+
+function ActivityLog({
+  lane,
+}: {
+  lane: "All" | "Sorting" | "Tailoring" | "Applying";
+}) {
+  const { activity, data } = useDash();
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: [...taskHistoryKey, "groups"],
+    queryFn: () => window.falcon.activityTaskGroups(),
+  });
+  const [expanded, setExpanded] = useState<string>();
+  const titles = useMemo(
+    () => new Map(data.jobs.map((job) => [job.id, job])),
+    [data.jobs],
+  );
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: taskHistoryKey });
+  }, [data.queues, queryClient]);
+  const cards = useMemo(() => {
+    const groups = new Map<string, Extract<ActivityCard, { kind: "events" }>>();
+    for (const item of activity) {
+      if (lane !== "All" && item.lane !== lane) continue;
+      if (
+        item.jobId &&
+        !item.error &&
+        (item.lane === "Sorting" ||
+          item.lane === "Tailoring" ||
+          item.lane === "Applying")
+      )
+        continue;
+      const id = `events/${item.lane}/${item.day}`;
+      let group = groups.get(id);
+      if (!group) {
+        group = {
+          kind: "events",
+          id,
+          timestamp: item.timestamp,
+          lane: item.lane,
+          rows: [],
+        };
+        groups.set(id, group);
+      }
+      group.rows.push(item);
+    }
+    const cards: ActivityCard[] = [...groups.values()];
+    for (const group of query.data ?? []) {
+      const label = laneLabels[group.key.lane];
+      if (lane !== "All" && lane !== label) continue;
+      const period =
+        "runId" in group.key
+          ? `search/${group.key.runId}`
+          : `day/${group.key.day}`;
+      cards.push({
+        kind: "tasks",
+        id: `${group.key.lane}/${period}`,
+        timestamp: group.timestamp,
+        group,
+      });
+    }
+    return cards.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  }, [activity, lane, query.data]);
+  return (
+    <div
+      className="db-log-scroll db-scroll"
+      tabIndex={0}
+      role="region"
+      aria-label="Activity log"
+    >
+      {query.isError && (
+        <p className="db-column-empty" role="status">
+          Could not load task history.{" "}
+          <button
+            type="button"
+            className="db-link"
+            onClick={() => void query.refetch()}
+          >
+            Try again
+          </button>
+        </p>
+      )}
+      {!cards.length && !query.isError && (
+        <p className="db-column-empty" role="status">
+          {query.isPending ? "Loading activity…" : "No events in this view."}
+        </p>
+      )}
+      <ul className="db-searches">
+        {cards.map((card) => (
+          <ActivityRunCard
+            key={card.id}
+            card={card}
+            open={expanded === card.id}
+            onToggle={() =>
+              setExpanded(expanded === card.id ? undefined : card.id)
+            }
+            titles={titles}
+          />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ActivityRunCard({
+  card,
+  open,
+  onToggle,
+  titles,
+}: {
+  card: ActivityCard;
+  open: boolean;
+  onToggle: () => void;
+  titles: Map<number, JobSummary>;
+}) {
+  const id = useId();
+  const group = card.kind === "tasks" ? card.group : null;
+  const label =
+    card.kind === "tasks" ? laneLabels[card.group.key.lane] : card.lane;
+  const total = card.kind === "tasks" ? card.group.total : card.rows.length;
+  const search = group && "runId" in group.key;
+  const openTasks = group ? group.total - group.finished - group.failed : 0;
+  const detail = group
+    ? [
+        search && (group.retry ? "Source retry" : "Search run"),
+        group.finished > 0 && `${number.format(group.finished)} finished`,
+        openTasks > 0 && `${number.format(openTasks)} open`,
+        group.failed > 0 && `${number.format(group.failed)} failed`,
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
+  return (
+    <li className={cx("db-search-run", open && "is-open")}>
+      <button
+        type="button"
+        className="db-activity-summary"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={onToggle}
+      >
+        <time className="db-search-when" dateTime={card.timestamp}>
+          <b>{day(card.timestamp)}</b>
+          {search && <small>{time(card.timestamp)}</small>}
+        </time>
+        <span className="db-search-main">
+          <strong>{label}</strong>
+          {detail && <small title={detail}>{detail}</small>}
+        </span>
+        <span className="db-search-total">
+          <b>{number.format(total)}</b>
+          <small>
+            {group
+              ? total === 1
+                ? "job"
+                : "jobs"
+              : total === 1
+                ? "event"
+                : "events"}
+          </small>
+        </span>
+        <ChevronDown
+          className="db-search-chevron"
+          size={16}
+          aria-hidden="true"
+        />
+      </button>
+      <div id={id} hidden={!open}>
+        {open && (
+          <div className="db-search-body db-log-run-body">
+            {card.kind === "tasks" ? (
+              <ActivityRunTasks group={card.group} titles={titles} />
+            ) : (
+              card.rows.map((item, index) => (
+                <LogRow
+                  key={index}
+                  row={{ kind: "event", key: String(index), item }}
+                  titles={titles}
+                />
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function ActivityRunTasks({
+  group,
+  titles,
+}: {
+  group: ActivityTaskGroup;
+  titles: Map<number, JobSummary>;
+}) {
+  const [page, setPage] = useState(0);
+  const pageCount = Math.max(1, Math.ceil(group.total / activityTaskPageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const query = useQuery({
+    queryKey: [...taskHistoryKey, group.key, currentPage],
+    queryFn: () => window.falcon.activityTasks(group.key, currentPage),
+    placeholderData: keepPreviousData,
+  });
+  return (
+    <>
+      {pageCount > 1 && (
+        <div className="db-log-pagination" aria-label="Jobs in this group">
+          <small>
+            Page {number.format(currentPage + 1)} of {number.format(pageCount)}
+          </small>
+          <button
+            type="button"
+            className="db-button db-button-small"
+            disabled={currentPage === 0 || query.isPlaceholderData}
+            onClick={() => setPage(currentPage - 1)}
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            className="db-button db-button-small"
+            disabled={currentPage + 1 === pageCount || query.isPlaceholderData}
+            onClick={() => setPage(currentPage + 1)}
+          >
+            Next
+          </button>
+        </div>
+      )}
+      {query.isPending && (
+        <p className="db-column-empty" role="status">
+          Loading jobs…
+        </p>
+      )}
+      {query.isError && (
+        <p className="db-column-empty" role="status">
+          Could not load these jobs.{" "}
+          <button
+            type="button"
+            className="db-link"
+            onClick={() => void query.refetch()}
+          >
+            Try again
+          </button>
+        </p>
+      )}
+      {query.data?.map((task) => (
+        <LogRow
+          key={task.id}
+          row={{ kind: "task", key: String(task.id), task }}
+          titles={titles}
+        />
+      ))}
+    </>
+  );
+}
+
+function DailyActivityLog({ lane }: { lane: "Search" | "Inbox" | "General" }) {
   const { activity, data } = useDash();
   const viewport = useRef<HTMLDivElement>(null);
   const titles = useMemo(
@@ -415,52 +708,23 @@ function ActivityLog({ lane }: { lane: ActivityItem["lane"] | "All" }) {
     [data.jobs],
   );
   const rows = useMemo(() => {
-    const dated: { timestamp: string; row: ActivityRow }[] = [];
-    const recentSorted = new Set(
-      activity.flatMap((item) =>
-        item.status === "Sorted" && item.jobId ? [item.jobId] : [],
-      ),
-    );
-    for (const task of data.queues) {
-      if (
-        (!isActive(task) &&
-          task.state !== "failed" &&
-          (task.lane !== "sorting" || recentSorted.has(task.jobId))) ||
-        (lane !== "All" && laneLabels[task.lane] !== lane)
-      )
-        continue;
-      dated.push({
-        timestamp: task.availableAt,
-        row: { kind: "task", key: `task-${task.id}`, task },
-      });
-    }
-
-    const occurrences = new Map<string, number>();
-    for (const item of activity) {
-      if (lane !== "All" && item.lane !== lane) continue;
-      const base = `${item.timestamp}/${item.lane}/${item.jobId ?? ""}`;
-      const index = occurrences.get(base) ?? 0;
-      occurrences.set(base, index + 1);
-      dated.push({
-        timestamp: item.timestamp,
-        row: { kind: "event", key: `event-${base}/${index}`, item },
-      });
-    }
     const rows: ActivityRow[] = [];
     let day: string | undefined;
-    for (const { timestamp, row } of dated.sort((a, b) =>
-      b.timestamp.localeCompare(a.timestamp),
-    )) {
-      const currentDay = activityDate(timestamp).day;
-      if (currentDay !== day) {
-        rows.push({ kind: "heading", key: currentDay, label: currentDay });
-        day = currentDay;
+    for (const [index, item] of activity.entries()) {
+      if (item.lane !== lane) continue;
+      if (item.day !== day) {
+        day = item.day;
+        rows.push({ kind: "heading", key: day, label: day });
       }
-      rows.push(row);
+      rows.push({
+        kind: "event",
+        key: `event-${item.timestamp}/${index}`,
+        item,
+      });
     }
     if (!rows.length) rows.push({ kind: "empty", key: "empty" });
     return rows;
-  }, [activity, data.queues, lane]);
+  }, [activity, lane]);
   const getItemKey = useCallback((index: number) => rows[index].key, [rows]);
   const list = useVirtualizer({
     count: rows.length,
@@ -524,7 +788,12 @@ function LogRow({
       queued: "Queued",
       running: "Running",
       waiting: "Waiting",
-      done: job?.decision ? "Sorted" : "Review",
+      done:
+        task.lane === "sorting"
+          ? job?.decision
+            ? "Sorted"
+            : "Review"
+          : "Finished",
       failed: "Failed",
     }[task.state];
     return (

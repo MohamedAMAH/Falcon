@@ -13,6 +13,9 @@ const bridge: DesktopApi = {
     };
   },
   jobText: (id) => ipcRenderer.invoke("falcon:job-text", id),
+  activityTaskGroups: () => ipcRenderer.invoke("falcon:activity-task-groups"),
+  activityTasks: (group, page) =>
+    ipcRenderer.invoke("falcon:activity-tasks", group, page),
   run: (command) => ipcRenderer.invoke("falcon:run", command),
   setupSecret: (kind) => ipcRenderer.invoke("falcon:setup-secret", kind),
   refreshApiModelCatalog: () => ipcRenderer.invoke("falcon:api-model-catalog"),

@@ -25,6 +25,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  ActivityTaskGroupKey,
   ApifyUsage,
   BrowserStatus,
   Command,
@@ -63,13 +64,14 @@ import {
 import { gmailActivity } from "../shared/gmail-activity.js";
 import { modelDefaults } from "./defaults.js";
 import { engineRoot, localFiles } from "./paths.js";
-import { Store, folderName, now } from "./store.js";
+import { Store, folderName, lanes, now } from "./store.js";
 import { Engine } from "./engine.js";
 import { codexQuota, detectProvider } from "./subscription.js";
 import { detectBrowser, openApplicationInNeo } from "./browser.js";
 import { resumeApplication, runApplication } from "./portal.js";
 import { loginsForPortal } from "./portal-logins.js";
 import {
+  applicationLanguage,
   extractResume,
   importDocuments,
   renderPdf,
@@ -92,6 +94,7 @@ import { pruneEmptyApplicationFolders } from "./application-folders.js";
 import { ModelApi, ModelApiUnavailable } from "./model-api.js";
 import {
   cvSetupIssue,
+  matchingCvPageCounts,
   setupApplying,
   setupCvDocuments,
   uploadedCvLayout,
@@ -148,6 +151,7 @@ let modelApi: ModelApi;
 let root: string;
 let background: ReturnType<typeof setInterval>;
 let maintenanceRunning = false;
+let inboxChecking = false;
 let nextMail = 0;
 let nextQuota = 0;
 let nextApifyUsage = 0;
@@ -348,13 +352,23 @@ async function maintain() {
       }
     }
     if (testRoot) return;
-    if (Date.now() >= nextMail) {
+    if (
+      Date.now() >= nextMail &&
+      !store.get("inboxPaused", false) &&
+      !engine.stagesOff().inbox
+    ) {
       nextMail = Date.now() + 60 * 60_000;
-      for (const account of store
+      const accounts = store
         .connections()
         .filter(
           (item) => item.kind === "gmail" && !item.gmailReconnectReason,
-        )) {
+        );
+      if (accounts.length) {
+        inboxChecking = true;
+        store.notifySnapshotChanged();
+      }
+      for (const account of accounts) {
+        if (store.get("inboxPaused", false) || engine.stagesOff().inbox) break;
         const encrypted = store.secret(account.id);
         try {
           const secret = decrypt(account.id);
@@ -394,6 +408,10 @@ async function maintain() {
           );
         }
       }
+      if (inboxChecking) {
+        inboxChecking = false;
+        store.notifySnapshotChanged();
+      }
     }
     if (Date.now() >= nextQuota) {
       nextQuota = Date.now() + 5 * 60_000;
@@ -404,6 +422,10 @@ async function maintain() {
         store.set("quota", await codexQuota());
     }
   } finally {
+    if (inboxChecking) {
+      inboxChecking = false;
+      store.notifySnapshotChanged();
+    }
     maintenanceRunning = false;
   }
 }
@@ -894,7 +916,8 @@ async function run(command: Command) {
       )
         throw new Error("Connect BrowserOS Neo or skip this step.");
       store.atomic(() => {
-        store.set("paused", { ...store.paused(), applying: command.skip });
+        if (command.skip)
+          store.set("stages-off", { ...engine.stagesOff(), applying: true });
         settingsPatch({ step: SETUP_STEP.inbox });
       });
       engine.tick();
@@ -904,8 +927,10 @@ async function run(command: Command) {
       return shell.openExternal(BROWSEROS_DOWNLOAD_URL);
     case "search":
     case "retry-source":
+      if (engine.stagesOff().search)
+        throw new Error("Turn search on to start one.");
       if (store.get("searchPaused", false))
-        throw new Error("Resume sorting to start the search.");
+        throw new Error("Resume search to start one.");
       if (!store.settings().sources.some((source) => source.enabled))
         throw new Error("Enable at least one source first.");
       if (
@@ -957,6 +982,35 @@ async function run(command: Command) {
       return engine.pause(command.lane, command.paused);
     case "pause-all":
       return engine.pauseAll(command.paused);
+    case "pause-stage":
+      return engine.pauseStage(command.stage, command.paused);
+    case "stage-off":
+      return engine.setStageOff(command.stage, command.off);
+    case "search-interval":
+      return store.atomic(() =>
+        settingsPatch({
+          preferences: {
+            ...store.settings().preferences,
+            intervalMinutes: command.minutes,
+          },
+        }),
+      );
+    case "tailoring-mode": {
+      const { profile } = store.settings();
+      const layout = uploadedCvLayout(profile);
+      if (command.enabled &&
+        (!layout || !matchingCvPageCounts(layout) || !profile.approved.en || !profile.approved.de))
+        throw new Error("Tailoring needs an approved LaTeX CV.");
+      if (!command.enabled && !store.documents().some(({ id, kind }) => kind === "cv" && id === profile.source))
+        throw new Error("Upload a PDF CV in Profile before turning tailoring off.");
+      store.atomic(() =>
+        settingsPatch({
+          profile: { ...profile, cvMode: command.enabled ? "latex" : "original-pdf" },
+        }),
+      );
+      engine.tick();
+      return;
+    }
     case "mark-jobs-seen": {
       store.job(command.through);
       const selected = store.settings().preferences.opportunities;
@@ -1177,6 +1231,17 @@ async function run(command: Command) {
       engine.tick();
       return;
     }
+    case "apply-approved-cv": {
+      const settings = store.settings();
+      const job = store.reviewableJob(command.id);
+      const layout = uploadedCvLayout(settings.profile);
+      const language = applicationLanguage(job, settings);
+      if (settings.profile.cvMode !== "latex" || !layout || !settings.profile.approved[language])
+        throw new Error("Approve the CV in the application’s language before applying.");
+      queueApplication(store, job.id, { approvedCv: { layoutId: layout.id, language } }, !fixture);
+      engine.tick();
+      return;
+    }
     case "application-outcome": {
       const item = store.application(command.id);
       if (
@@ -1235,6 +1300,7 @@ async function run(command: Command) {
             route: existing.route,
             draftId: existing.draftId,
             originalCvId: existing.originalCvId,
+            approvedCv: existing.approvedCv,
             recordedAt: now(),
             actualAnswers,
           },
@@ -1555,13 +1621,15 @@ async function run(command: Command) {
       if (!task) throw new Error("Only failed tasks can be retried.");
       if (task.lane === "applying") {
         const item = store.application(task.jobId);
-        if (item?.autoSubmit && (item.draftId || item.originalCvId))
+        if (item?.autoSubmit && (item.draftId || item.originalCvId || item.approvedCv))
           resumeApplication(store, task.jobId);
         else
           queueApplication(
             store,
             task.jobId,
-            item?.originalCvId
+            item?.approvedCv
+              ? { approvedCv: item.approvedCv }
+              : item?.originalCvId
               ? { originalCvId: item.originalCvId }
               : task.payload.draftId,
             item?.autoSubmit,
@@ -1677,6 +1745,8 @@ async function initialize() {
         ),
         ...attachmentDrafts.snapshot(),
         setupDrafts: store.setupDrafts(),
+        inboxChecking,
+        nextInboxAt: nextMail ? new Date(nextMail).toISOString() : null,
         ...(process.platform === "win32" && app.isPackaged
           ? { launchAtLogin: app.getLoginItemSettings().openAtLogin }
           : {}),
@@ -1701,6 +1771,21 @@ async function initialize() {
       throw new Error("Choose a job to read.");
     const { description, sourceText } = store.job(id);
     return { description, sourceText };
+  });
+  ipcMain.handle("falcon:activity-task-groups", (event) => {
+    requireMainFrame(event);
+    return store.activityTaskGroups();
+  });
+  ipcMain.handle("falcon:activity-tasks", (event, group: ActivityTaskGroupKey, page: number) => {
+    requireMainFrame(event);
+    if (
+      !group || !lanes.includes(group.lane) ||
+      !Number.isSafeInteger(page) || page < 0 ||
+      ("runId" in group
+        ? !Number.isSafeInteger(group.runId) || group.runId < 1
+        : typeof group.day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(group.day))
+    ) throw new Error("Choose a valid activity group.");
+    return store.activityTasks(group, page);
   });
   ipcMain.handle("falcon:run", async (event, command: Command) => {
     requireMainFrame(event);
