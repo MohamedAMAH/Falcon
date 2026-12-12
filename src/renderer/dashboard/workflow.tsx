@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   FilePen,
   Inbox,
@@ -21,6 +21,14 @@ import {
 import { JobsField } from "../setup-engine";
 import { Switch } from "../setup/steps";
 import { matchingCvPageCounts, uploadedCvLayout } from "../../shared/setup-cv";
+import {
+  customIntervalMinutes,
+  searchSchedule,
+  SEARCH_INTERVAL_PRESETS,
+  type CustomSearchInterval,
+  type SearchScheduleChange,
+} from "../../shared/search-schedule";
+import { stamp } from "../ui";
 import { Panel, SegPill } from "./ui";
 import { isActive, workflowStages } from "./live";
 import { cx, useDash } from "./state";
@@ -119,265 +127,427 @@ function RunningJobs({ tasks }: { tasks: QueueItem[] }) {
   );
 }
 
-function Ring({ share, children }: { share: number; children: ReactNode }) {
-  const size = 96;
-  const stroke = 7;
-  const radius = (size - stroke) / 2;
-  const length = 2 * Math.PI * radius;
-  return (
-    <div className="wf-ring">
-      <svg
-        width={size}
-        height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        aria-hidden="true"
-      >
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          className="wf-ring-track"
-          strokeWidth={stroke}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          className="wf-ring-fill"
-          strokeWidth={stroke}
-          strokeDasharray={length}
-          strokeDashoffset={length * (1 - Math.min(1, Math.max(0, share)))}
-        />
-      </svg>
-      <span>{children}</span>
-    </div>
-  );
+const HOUR = 60;
+const DAY = 1440;
+const stops = SEARCH_INTERVAL_PRESETS;
+const otherStop = stops.length + 1;
+
+function every(minutes: number) {
+  if (minutes % DAY === 0)
+    return minutes === DAY ? "Once a day" : `Every ${minutes / DAY} days`;
+  if (minutes % HOUR === 0)
+    return minutes === HOUR ? "Every hour" : `Every ${minutes / HOUR} hours`;
+  return `Every ${minutes} minutes`;
 }
 
-const DAY = 1440;
-const presets = [
-  { minutes: 30, label: "30 min" },
-  { minutes: 60, label: "1 hour" },
-  { minutes: 120, label: "2 hours" },
-  { minutes: DAY, label: "1 day" },
-];
+const short = (minutes: number) =>
+  minutes % DAY === 0
+    ? `${minutes / DAY}d`
+    : minutes % HOUR === 0
+      ? `${minutes / HOUR}h`
+      : `${minutes}m`;
 
-/* The dashboard's segmented control. Other opens a number with hours or days. */
-function IntervalSeg({
+const shortTime = new Intl.DateTimeFormat("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const datedTime = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const clock = (time: number, withDay: boolean) =>
+  (withDay ? datedTime : shortTime).format(time);
+
+/* Keep the first marker and thin out the rest when the view spans many checks. */
+function ahead(first: number | null, step: number, end: number) {
+  if (first === null || first > end) return [];
+  const stride = step * Math.max(1, Math.ceil((end - first) / (39 * step)));
+  const times: number[] = [];
+  for (let time = first; time <= end; time += stride) times.push(time);
+  return times;
+}
+
+type IntervalInput = { count: string; unit: CustomSearchInterval["unit"] };
+
+function customInterval(input: IntervalInput): CustomSearchInterval | undefined {
+  const count = Number(input.count);
+  if (!Number.isInteger(count) || count < 1) return;
+  return {
+    count: Math.min(input.unit === "days" ? 30 : 72, count),
+    unit: input.unit,
+  };
+}
+
+function IntervalEditor({
   value,
   onChange,
+  onCommit,
+  onCancel,
 }: {
-  value: number;
-  onChange: (minutes: number) => void;
+  value: IntervalInput;
+  onChange: (value: IntervalInput) => void;
+  onCommit: () => void;
+  onCancel: () => void;
 }) {
-  const preset = presets.some((option) => option.minutes === value);
-  const [other, setOther] = useState(!preset);
-  const [unit, setUnit] = useState<"hours" | "days">(
-    value % DAY === 0 && value > DAY ? "days" : "hours",
-  );
-  const size = unit === "days" ? DAY : 60;
-  const [typed, setTyped] = useState<string | null>(null);
+  const { count, unit } = value;
   const max = unit === "days" ? 30 : 72;
-  const suggested = preset
-    ? 3
-    : Math.min(max, Math.max(1, Math.round(value / size)));
   return (
-    <div className="wf-interval">
-      <div className="db-seg" role="group" aria-label="Search interval">
+    <span
+      className="wf-every-edit"
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (!event.currentTarget.contains(next) && !next?.classList.contains("wf-slider"))
+          onCommit();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" && event.target instanceof HTMLInputElement)
+          onCommit();
+        if (event.key === "Escape") onCancel();
+      }}
+    >
+      Every
+      <input
+        className="sp-input wf-every-num"
+        type="text"
+        inputMode="numeric"
+        maxLength={2}
+        aria-label={`Number of ${unit}, 1 to ${max}`}
+        value={count}
+        onChange={(event) =>
+          onChange({ ...value, count: event.target.value.replace(/\D/g, "") })
+        }
+      />
+      <span className="db-seg" role="group" aria-label="Unit">
         <SegPill />
-        {presets.map((option) => (
+        {(["hours", "days"] as const).map((option) => (
           <button
-            key={option.minutes}
+            key={option}
             type="button"
-            aria-pressed={!other && value === option.minutes}
-            onClick={() => {
-              setOther(false);
-              setTyped(null);
-              onChange(option.minutes);
-            }}
+            aria-pressed={unit === option}
+            onClick={() => onChange({ ...value, unit: option })}
           >
-            {option.label}
+            {option === "hours" ? "Hours" : "Days"}
           </button>
         ))}
-        <button
-          type="button"
-          aria-pressed={other}
-          onClick={() => setOther(true)}
-        >
-          Other
-        </button>
-      </div>
-      <div
-        className={cx("sp-collapse wf-every", other && "is-open")}
-        aria-hidden={!other}
-      >
-        <div className="sp-collapse-body">
-          <div className="wf-every-row">
-            <span>Every</span>
-            <input
-              className="wf-num"
-              type="text"
-              inputMode="numeric"
-              maxLength={2}
-              aria-label={`Number of ${unit}`}
-              tabIndex={other ? 0 : -1}
-              value={typed ?? String(suggested)}
-              onChange={(event) => {
-                const digits = event.target.value.replace(/\D/g, "");
-                setTyped(digits);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") event.currentTarget.blur();
-              }}
-              onBlur={(event) => {
-                if (typed === null) return;
-                if (
-                  event.relatedTarget instanceof HTMLButtonElement &&
-                  event.relatedTarget.closest(".wf-interval") ===
-                    event.currentTarget.closest(".wf-interval")
-                )
-                  return;
-                if (!typed) {
-                  setTyped(null);
-                  return;
-                }
-                const count = Math.min(max, Math.max(1, Number(typed)));
-                const minutes = count * size;
-                if (minutes !== value) onChange(minutes);
-                setTyped(String(count));
-              }}
-            />
-            <div className="db-seg" role="group" aria-label="Unit">
-              <SegPill />
-              {(["hours", "days"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  tabIndex={other ? 0 : -1}
-                  aria-pressed={unit === option}
-                  onClick={() => {
-                    setUnit(option);
-                    const count = Math.min(
-                      option === "days" ? 30 : 72,
-                      Number(typed ?? suggested) || 1,
-                    );
-                    setTyped(String(count));
-                    const minutes = count * (option === "days" ? DAY : 60);
-                    if (minutes !== value) onChange(minutes);
-                  }}
-                >
-                  {option === "hours" ? "Hours" : "Days"}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+      </span>
+    </span>
   );
 }
 
 function ScheduleCard({ now }: { now: number }) {
   const { data, run, searching } = useDash();
-  const { preferences } = data.settings;
-  const interval = preferences.intervalMinutes;
+  const saved = searchSchedule(data.settings);
+  const savedMinutes = data.settings.preferences.intervalMinutes;
+  const [saving, setSaving] = useState<SearchScheduleChange | null>(null);
+  const [dragStop, setDragStop] = useState<number | null>(null);
+  const dragging = useRef(false);
+  const [draft, setDraft] = useState<IntervalInput | null>(null);
+  const pending = useRef<{ custom: CustomSearchInterval; timer: number } | null>(null);
+  const mode = saving?.mode ?? saved.mode;
+  const minutes = saving?.mode === "preset" ? saving.minutes : savedMinutes;
+  const custom = saving?.mode === "custom" ? saving.custom ?? saved.custom : saved.custom;
+  const position = dragStop ?? (
+    mode === "manual" ? 0 : mode === "custom" ? otherStop : stops.indexOf(minutes) + 1
+  );
+  const manual = position === 0;
+  const onOther = position === otherStop;
+  const editor = draft ?? { count: custom ? String(custom.count) : "", unit: custom?.unit ?? "hours" };
+  const previewCustom = (draft && customInterval(draft)) || custom;
+  const interval = manual ? null : onOther
+    ? previewCustom ? customIntervalMinutes(previewCustom) : null
+    : stops[position - 1];
+
+  const save = async (change: SearchScheduleChange) => {
+    setSaving(change);
+    await run({ type: "search-schedule", change });
+    setSaving((current) => (current === change ? null : current));
+  };
+  const cancelEdit = () => {
+    window.clearTimeout(pending.current?.timer);
+    pending.current = null;
+    setDraft(null);
+  };
+  const commitEdit = () => {
+    const change = pending.current?.custom;
+    cancelEdit();
+    if (change) void save({ mode: "custom", custom: change });
+  };
+  const edit = (value: IntervalInput) => {
+    setDraft(value);
+    window.clearTimeout(pending.current?.timer);
+    const change = customInterval(value);
+    pending.current = change
+      ? { custom: change, timer: window.setTimeout(commitEdit, 650) }
+      : null;
+  };
+  useEffect(() => () => {
+    const change = pending.current;
+    if (!change) return;
+    window.clearTimeout(change.timer);
+    pending.current = null;
+    void run({ type: "search-schedule", change: { mode: "custom", custom: change.custom } });
+  }, [run]);
+  const choose = (index: number) => {
+    cancelEdit();
+    if (index === 0) void save({ mode: "manual" });
+    else if (index === otherStop) void save({ mode: "custom" });
+    else void save({ mode: "preset", minutes: stops[index - 1] });
+  };
+
   const latest = data.searches[0];
-  const off = !!data.stagesOff?.search;
-  const paused = !!data.searchPaused;
   const total = latest?.results.length ?? 0;
   const done = searching
-    ? latest!.results.filter(
+    ? (latest?.results.filter(
         (result) => result.state !== "pending" && result.state !== "running",
-      ).length
+      ).length ?? 0)
     : 0;
-  const span = interval * 60_000;
-  const lastRun = data.searches.find((item) => item.finished);
-  const remaining = data.nextSearchAt
-    ? Date.parse(data.nextSearchAt) - now
-    : null;
-  const share = searching
-    ? total
-      ? done / total
-      : 0
-    : remaining === null || off || paused
-      ? 0
-      : 1 - remaining / span;
-  const minutes =
-    remaining === null ? null : Math.max(0, Math.ceil(remaining / 60_000));
-  const big = searching
-    ? `${done}/${total}`
-    : off
-      ? "Off"
-      : paused
-        ? "Paused"
-        : minutes === null
-          ? "–"
-          : minutes >= 120
-            ? `${Math.round(minutes / 60)} h`
-            : `${minutes} min`;
-  const label = searching
-    ? "Searching now"
-    : off
-      ? "Search is off"
-      : paused
-        ? "Search is paused"
-        : minutes === null
-          ? "No search scheduled"
-          : "Until the next search";
+  const lastRun = data.searches.find((item) => item.finished && !item.retry);
+  const searchOff = !!data.stagesOff?.search;
+  const searchPaused = !!data.searchPaused;
   const gmail = data.connections.filter(({ kind }) => kind === "gmail");
+  const inboxNote = data.inboxChecking
+    ? "Checking now"
+    : data.stagesOff?.inbox
+      ? "Off"
+      : !gmail.length
+        ? "Not connected"
+        : data.inboxPaused
+          ? "Paused"
+          : gmail.every(({ gmailReconnectReason }) => gmailReconnectReason)
+            ? "Reconnect Gmail"
+            : null;
+
+  // Preview regular interval changes from the current anchor. Leaving Manual
+  // starts a fresh wait, even if an earlier run finished long ago.
+  const anchor = saved.mode === "manual" ? now : Math.max(
+    Date.parse(lastRun?.finished ?? "") || 0,
+    Date.parse(saved.startFrom ?? "") || 0,
+  );
+  const nextSearch =
+    interval !== null && !searching && !searchOff && !searchPaused &&
+      data.settings.sources.some(({ enabled }) => enabled)
+      ? data.nextSearchAt
+        ? Date.parse(data.nextSearchAt) + (interval - savedMinutes) * 60_000
+        : anchor ? anchor + interval * 60_000 : null
+      : null;
+  const nextCheck =
+    !inboxNote && data.nextInboxAt ? Date.parse(data.nextInboxAt) : null;
+
+  /* Keep the next run in view even for a long custom wait. */
+  const span = Math.max(
+    Math.min(8 * DAY, Math.max(6 * HOUR, (interval ?? HOUR) * 4)) * 60_000,
+    nextSearch === null ? 0 : (nextSearch - now) * 1.65,
+  );
+  const start = now - span / 3;
+  const end = start + span;
+  const at = (time: number) =>
+    `${Math.min(100, Math.max(0, ((time - start) / span) * 100))}%`;
+  const withDay = span > DAY * 60_000;
+
+  const upcoming = ahead(
+    nextSearch === null ? null : Math.max(now, nextSearch),
+    (interval ?? HOUR) * 60_000,
+    end,
+  );
+  const runs = data.searches
+    .filter(
+      (item) =>
+        Date.parse(item.finished ?? new Date(now).toISOString()) >= start,
+    )
+    .map((item) => ({
+      id: item.id,
+      from: Math.max(start, Date.parse(item.started)),
+      to: item.finished ? Date.parse(item.finished) : now,
+      live: !item.finished,
+      retry: item.retry,
+    }));
+  const checkTime = nextCheck === null ? null : Math.max(now, nextCheck);
+  const checks = ahead(checkTime, HOUR * 60_000, end);
+  const gmailStatus =
+    inboxNote ??
+    (checkTime === null ? "Waiting for the next check" : `Next check at ${clock(checkTime, false)}`);
+
+  const headline = searching
+    ? "Searching now"
+    : searchOff
+      ? "Search is off"
+      : searchPaused
+        ? "Search is paused"
+        : manual
+          ? "Manual search"
+          : interval === null
+            ? "Enter a custom interval"
+            : nextSearch
+              ? nextSearch <= now
+                ? "Next search soon"
+                : until(new Date(nextSearch).toISOString(), now).replace(
+                    /^In/,
+                    "Next search in",
+                  )
+              : "No search scheduled";
+  const sub = searching
+    ? total
+      ? `${done} of ${total} sources finished.`
+      : "Starting collection."
+    : manual && !searchOff && !searchPaused
+      ? "Use Search now to start a search."
+      : nextSearch && interval !== null
+        ? nextSearch <= now
+          ? `${every(interval)} after collection finishes.`
+          : `At ${clock(nextSearch, new Date(nextSearch).toDateString() !== new Date(now).toDateString())}.`
+        : lastRun?.finished
+          ? `Last search ended ${stamp(lastRun.finished)}.`
+          : "No search has finished yet.";
+
   return (
-    <Panel
-      title="Schedule"
-      note="When Falcon searches and checks your inbox"
-      className="wf-card"
-    >
-      <div className="wf-next">
-        <Ring share={share}>
-          <strong>{big}</strong>
-        </Ring>
-        <div className="wf-next-text">
-          <strong>{label}</strong>
-          <small>
-            {data.inboxChecking
-              ? "Checking Gmail."
-              : !gmail.length
-                ? "Connect Gmail to check replies."
-                : data.stagesOff?.inbox
-                  ? "Gmail checks are off."
-                  : data.inboxPaused
-                    ? "Gmail checks are paused."
-                    : gmail.every(
-                          ({ gmailReconnectReason }) => gmailReconnectReason,
-                        )
-                      ? "Reconnect Gmail to check replies."
-                      : data.nextInboxAt
-                        ? `Next Gmail check at ${new Intl.DateTimeFormat("en-GB", { timeStyle: "short" }).format(new Date(data.nextInboxAt))}.`
-                        : "Gmail is checked every hour."}
-          </small>
-        </div>
+    <Panel title="Schedule" className="wf-card">
+      <div className="wf-when">
+        <strong aria-live="polite">{headline}</strong>
+        <small>{sub}</small>
       </div>
-      <div className="wf-field">
-        <strong>How often Falcon searches</strong>
-        <IntervalSeg
-          value={interval}
-          onChange={(minutes) => {
-            if (minutes !== interval)
-              void run({ type: "search-interval", minutes });
+
+      <div
+        className="wf-timeline"
+        role="img"
+        aria-label={`Search and Gmail timeline. ${headline}. Gmail. ${gmailStatus}.`}
+      >
+        <div className="wf-lane">
+          <span className="wf-lane-name">
+            <Search size={14} /> Search
+          </span>
+          <div className="wf-lane-track">
+            {runs.map((item) => (
+              <i
+                key={item.id}
+                className={cx("wf-run", item.live && "is-live")}
+                style={{
+                  left: at(item.from),
+                  width: `max(6px, calc(${at(item.to)} - ${at(item.from)}))`,
+                }}
+                title={`${item.retry ? "Source retry" : "Search"} · ${item.live ? "In progress" : `Ended at ${clock(item.to, withDay)}`}`}
+              />
+            ))}
+            {upcoming.map((time, index) => (
+              <i
+                key={time}
+                className={cx("wf-next", index === 0 && "is-first")}
+                style={{ left: at(time) }}
+                title={`${index === 0 ? "Next search" : "Estimated search"} · ${clock(time, withDay)}`}
+              />
+            ))}
+            {!searching && (searchOff || searchPaused || manual) && (
+              <em>{searchOff ? "Off" : searchPaused ? "Paused" : "Manual"}</em>
+            )}
+          </div>
+        </div>
+        <div className="wf-lane">
+          <span className="wf-lane-name">
+            <Inbox size={14} /> Gmail
+          </span>
+          <div className="wf-lane-track">
+            {checks.map((time) => (
+              <i
+                key={time}
+                className="wf-check"
+                style={{ left: at(time) }}
+                title={`Gmail check · ${clock(time, withDay)}`}
+              />
+            ))}
+            {inboxNote && <em>{inboxNote}</em>}
+          </div>
+        </div>
+        <div className="wf-axis">
+          <span>{clock(start, withDay)}</span>
+          <span className="wf-now" style={{ left: at(now) }}>
+            Now
+          </span>
+          <span>{clock(end, withDay)}</span>
+        </div>
+        <span
+          className="wf-now-line"
+          style={{
+            left: `calc(76px + (100% - 76px) * ${(now - start) / span})`,
           }}
         />
       </div>
-      <p className="wf-card-foot">
-        {lastRun
-          ? `Last search finished ${new Intl.DateTimeFormat("en-GB", {
-              dateStyle: "medium",
-              timeStyle: "short",
-            }).format(
-              new Date(lastRun.finished!),
-            )} and found ${lastRun.results.reduce((sum, result) => sum + result.count, 0)} postings.`
-          : "Falcon has not finished a search yet."}
-      </p>
+
+      <div
+        className="wf-every"
+        style={{ ["--wf-stop-count" as string]: otherStop + 1 }}
+      >
+        <div className="wf-every-head">
+          <strong>How often Falcon searches</strong>
+          {onOther && (
+            <IntervalEditor
+              value={editor}
+              onChange={edit}
+              onCommit={commitEdit}
+              onCancel={cancelEdit}
+            />
+          )}
+        </div>
+        <input
+          type="range"
+          className="wf-slider"
+          min={0}
+          max={otherStop}
+          step={1}
+          value={position}
+          aria-label="Search interval"
+          aria-valuetext={
+            manual ? "Manual" :
+              interval === null ? "Other" :
+              onOther ? `Other, ${every(interval).toLowerCase()}` : every(interval)
+          }
+          style={{
+            // On Other the thumb sits at the end without a filled line behind it.
+            ["--fill" as string]: onOther
+              ? "0%"
+              : `${(position / otherStop) * 100}%`,
+          }}
+          onPointerDown={(event) => {
+            if (!event.isPrimary || event.button !== 0) return;
+            dragging.current = true;
+            event.currentTarget.setPointerCapture(event.pointerId);
+          }}
+          onPointerCancel={() => {
+            dragging.current = false;
+            setDragStop(null);
+          }}
+          onLostPointerCapture={() => {
+            if (!dragging.current) return;
+            dragging.current = false;
+            if (dragStop !== null) choose(dragStop);
+            setDragStop(null);
+          }}
+          onChange={(event) => {
+            const index = Number(event.target.value);
+            if (dragging.current) {
+              if (index !== otherStop && pending.current) cancelEdit();
+              setDragStop(index);
+            } else choose(index);
+          }}
+        />
+        <div className="wf-stops" aria-hidden="true">
+          <span className={cx(manual && "is-on")}>Manual</span>
+          {stops.map((minutes, index) => (
+            <span key={minutes} className={cx(index + 1 === position && "is-on")}>
+              {short(minutes)}
+            </span>
+          ))}
+          <span className={cx(onOther && "is-on")}>Other</span>
+        </div>
+        <small>{manual
+          ? "Falcon searches when you click Search now."
+          : saved.startFrom && (!lastRun?.finished || saved.startFrom > lastRun.finished)
+            ? "The countdown restarted when you switched from Manual."
+            : "The wait starts when Falcon finishes collecting jobs."}</small>
+      </div>
+
       {data.launchAtLogin !== undefined && (
-        <div className="pv-row">
+        <div className="pv-row wf-startup">
           <span>
             <strong>Start with Windows</strong>
             <small>Open Falcon in the tray when you sign in.</small>
@@ -608,7 +778,9 @@ export function WorkflowScreen() {
               ? "No sources"
               : data.nextSearchAt
                 ? until(data.nextSearchAt, now)
-                : "Idle"
+                : searchSchedule(settings).mode === "manual"
+                  ? "Manual"
+                  : "Idle"
             : statusLabel[searchState],
       waiting: 0,
       about: `Looks for new postings on ${sources} sources.`,

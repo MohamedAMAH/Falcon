@@ -1002,15 +1002,8 @@ async function run(command: Command) {
       return engine.pauseStage(command.stage, command.paused);
     case "stage-off":
       return engine.setStageOff(command.stage, command.off);
-    case "search-interval":
-      return store.atomic(() =>
-        settingsPatch({
-          preferences: {
-            ...store.settings().preferences,
-            intervalMinutes: command.minutes,
-          },
-        }),
-      );
+    case "search-schedule":
+      return engine.setSearchSchedule(command.change);
     case "tailoring-mode": {
       const { profile } = store.settings();
       const layout = uploadedCvLayout(profile);

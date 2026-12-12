@@ -3,6 +3,7 @@ import type {
   Lane,
   QueueItem,
   SearchRun,
+  Settings,
   Snapshot,
   SnapshotUpdate,
   SourceCheck,
@@ -21,6 +22,12 @@ import type { Jev } from "./jev.js";
 import { checkSource, collectSource, type Transport } from "./sources.js";
 import type { XingSearchPosition } from "./xing.js";
 import { isEmployer } from "../shared/employers.js";
+import {
+  customIntervalMinutes,
+  searchSchedule,
+  SEARCH_INTERVAL_PRESETS,
+  type SearchScheduleChange,
+} from "../shared/search-schedule.js";
 
 type Handler = (item: QueueItem) => Promise<void | { wait: string }>;
 
@@ -50,16 +57,30 @@ export class Engine {
   start() {
     if (this.timer) return;
     this.store.recover();
+    const interrupted = this.store.searches()[0];
+    if (
+      interrupted &&
+      !interrupted.finished &&
+      (interrupted.retry || this.automaticSearchHeld(this.store.settings()))
+    ) {
+      interrupted.finished = now();
+      for (const result of interrupted.results) {
+        if (result.state !== "pending" && result.state !== "running") continue;
+        result.state = "partial";
+        result.message = "Interrupted by restart.";
+      }
+      this.store.updateSearch(interrupted);
+    }
     this.timer = setInterval(() => {
       this.tick();
-      const { step } = this.store.settings();
-      if (step < ONBOARDING_COMPLETE || this.searchRunning || this.searchHeld())
+      const settings = this.store.settings();
+      if (settings.step < ONBOARDING_COMPLETE || this.searchRunning || this.automaticSearchHeld(settings))
         return;
       const previous = this.store.searches()[0];
-      const next = this.nextSearchAt(previous);
+      const next = this.nextSearchAt(previous, settings);
       if (
-        previous &&
-        (!previous.finished || (next && Date.now() >= Date.parse(next)))
+        (previous && !previous.finished) ||
+        (next && Date.now() >= Date.parse(next))
       ) {
         void this.search().catch(() =>
           this.store.event(
@@ -106,12 +127,57 @@ export class Engine {
   stagesOff(): Partial<Record<SwitchableStage, boolean>> {
     return {
       applying: true,
-      ...this.store.get<Partial<Record<SwitchableStage, boolean>>>("stages-off", {}),
+      ...this.store.get<Partial<Record<SwitchableStage, boolean>>>(
+        "stages-off",
+        {},
+      ),
     };
   }
 
   private searchHeld() {
     return this.store.get("searchPaused", false) || !!this.stagesOff().search;
+  }
+
+  private automaticSearchHeld(settings: Settings) {
+    const schedule = searchSchedule(settings);
+    return this.searchHeld() || schedule.mode === "manual" ||
+      (schedule.mode === "custom" && !schedule.custom);
+  }
+
+  setSearchSchedule(change: SearchScheduleChange) {
+    const settings = this.store.settings();
+    const current = searchSchedule(settings);
+    let intervalMinutes = settings.preferences.intervalMinutes;
+    let custom = current.custom;
+    if (change.mode === "preset") {
+      if (!SEARCH_INTERVAL_PRESETS.includes(change.minutes))
+        throw new Error("Choose a search interval from the slider.");
+      intervalMinutes = change.minutes;
+    } else if (change.mode === "custom") {
+      if (change.custom !== undefined) {
+        const { count, unit } = change.custom;
+        if (
+          (unit !== "hours" && unit !== "days") ||
+          !Number.isInteger(count) || count < 1 || count > (unit === "days" ? 30 : 72)
+        )
+          throw new Error("Choose 1 to 72 hours or 1 to 30 days.");
+        custom = { count, unit };
+      }
+      if (custom) intervalMinutes = customIntervalMinutes(custom);
+    } else if (change.mode !== "manual") {
+      throw new Error("Choose a search schedule.");
+    }
+
+    this.store.set("settings", {
+      ...settings,
+      preferences: { ...settings.preferences, intervalMinutes },
+      searchSchedule: {
+        mode: change.mode,
+        custom,
+        startFrom: change.mode === "manual" ? undefined :
+          current.mode === "manual" ? now() : current.startFrom,
+      },
+    });
   }
 
   /* Off takes a step out of the pipeline. Unlike a pause, Resume all does
@@ -145,16 +211,19 @@ export class Engine {
     this.tick();
   }
 
-  private nextSearchAt(latest: SearchRun | undefined) {
-    if (this.searchRunning || !latest?.finished || this.searchHeld())
+  private nextSearchAt(latest: SearchRun | undefined, settings: Settings) {
+    if (this.searchRunning || (latest && !latest.finished) || this.automaticSearchHeld(settings))
       return null;
-    const { sources, preferences } = this.store.settings();
+    const { sources, preferences } = settings;
     if (!sources.some((source) => source.enabled)) return null;
-    const last = latest.retry ? this.store.lastFullSearch() : latest;
-    return last?.finished
-      ? new Date(
-          Date.parse(last.finished) + preferences.intervalMinutes * 60_000,
-        ).toISOString()
+    const last = latest?.retry ? this.store.lastFullSearch() : latest;
+    const schedule = searchSchedule(settings);
+    const start = [last?.finished, schedule.startFrom]
+      .filter((time): time is string => Boolean(time))
+      .sort()
+      .at(-1);
+    return start
+      ? new Date(Date.parse(start) + preferences.intervalMinutes * 60_000).toISOString()
       : null;
   }
 
@@ -472,10 +541,11 @@ export class Engine {
   ): SnapshotUpdate;
   snapshot(reminders: number[], jobsVersion?: number): SnapshotUpdate {
     const searches = this.store.searches();
+    const settings = this.store.settings();
     return {
       revision: this.store.revision,
       jobsVersion: this.store.jobsVersion,
-      settings: this.store.settings(),
+      settings,
       ...this.store.liveChanges(jobsVersion),
       drafts: this.store.drafts(),
       applications: this.store.applications(),
@@ -500,7 +570,7 @@ export class Engine {
       jobsSeenThrough: this.store.get("jobs-seen-through", 0),
       jobsSeenByType: this.store.get("jobs-seen-by-type", {}),
       weeklyApplicationGoal: this.store.get("weekly-application-goal", 10),
-      nextSearchAt: this.nextSearchAt(searches[0]),
+      nextSearchAt: this.nextSearchAt(searches[0], settings),
     };
   }
 }

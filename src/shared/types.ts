@@ -9,6 +9,7 @@ import type {
   ReasoningEffort,
 } from "./model-api.js";
 import type { Opportunity } from "./opportunities.js";
+import type { SearchSchedule, SearchScheduleChange } from "./search-schedule.js";
 export type { Opportunity } from "./opportunities.js";
 
 export const SETUP_STEP = {
@@ -193,6 +194,7 @@ export interface Settings {
   applyingConcurrency: number;
   sources: SourceConfig[];
   preferences: Preferences;
+  searchSchedule?: SearchSchedule;
   profile: Profile;
   answers: Answers;
 }
@@ -560,7 +562,7 @@ export type Command =
   | { type: "pause-all"; paused: boolean }
   | { type: "pause-stage"; stage: "search" | "inbox"; paused: boolean }
   | { type: "stage-off"; stage: SwitchableStage; off: boolean }
-  | { type: "search-interval"; minutes: number }
+  | { type: "search-schedule"; change: SearchScheduleChange }
   | { type: "tailoring-mode"; enabled: boolean }
   | { type: "mark-jobs-seen"; through: number }
   | { type: "weekly-application-goal"; goal: number }

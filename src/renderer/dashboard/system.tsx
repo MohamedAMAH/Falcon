@@ -15,6 +15,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowRight, ChevronDown, RefreshCw, Search } from "lucide-react";
 import { fieldFor } from "../../shared/occupations";
 import { placeLabel } from "../../shared/places";
+import { searchSchedule } from "../../shared/search-schedule";
 import {
   activityTaskPageSize,
   type ActivityTaskGroup,
@@ -45,6 +46,7 @@ const chips = [
 
 export function Sources() {
   const { data, sources } = useDash();
+  const schedule = searchSchedule(data.settings);
   const [show, setShow] = useState<(typeof chips)[number]["id"]>("all");
   const filtered = (id: typeof show) =>
     sources.filter(
@@ -60,8 +62,11 @@ export function Sources() {
         <div>
           <h1>Sources</h1>
           <p>
-            Falcon waits {data.settings.preferences.intervalMinutes} minutes
-            after each search finishes before starting the next one.
+            {schedule.mode === "manual"
+              ? "Falcon searches when you click Search now."
+              : schedule.mode === "custom" && !schedule.custom
+                ? "Set a custom interval in Workflow to schedule searches."
+                : `Falcon waits ${data.settings.preferences.intervalMinutes} minutes after each full search finishes before starting the next one.`}
           </p>
         </div>
         <div className="db-head-actions">

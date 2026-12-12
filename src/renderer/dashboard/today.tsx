@@ -14,6 +14,7 @@ import { cx, useDash } from "./state";
 import { Empty, Panel, PostingSummary } from "./ui";
 import { SubscriptionUse, WeeklyPace } from "./metrics";
 import { JobList } from "./job-list";
+import { searchSchedule } from "../../shared/search-schedule";
 
 const attentionIcon = {
   draft: FileText,
@@ -220,6 +221,7 @@ function WhereNew() {
    names of whatever failed. */
 function SourcesCard() {
   const { go, sources, searching, data } = useDash();
+  const schedule = searchSchedule(data.settings);
   const counts = {
     ok: sources.filter((source) => ["ok", "limited"].includes(source.state))
       .length,
@@ -238,8 +240,12 @@ function SourcesCard() {
           : data.stagesOff?.search
             ? "Search off"
           : data.searchPaused
-            ? "Paused"
-            : `${data.settings.preferences.intervalMinutes} min between searches`
+              ? "Paused"
+              : schedule.mode === "manual"
+                ? "Manual search"
+                : schedule.mode === "custom" && !schedule.custom
+                  ? "No search scheduled"
+                  : `${data.settings.preferences.intervalMinutes} min between searches`
       }
       className="db-sources-card"
       action={

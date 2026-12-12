@@ -3627,58 +3627,9 @@
 .wf-card .db-panel-head {
   margin-bottom: 0;
 }
-.wf-next {
-  @apply flex items-center;
-  gap: 18px;
-}
-.wf-ring {
-  @apply relative grid flex-none;
-  place-items: center;
-}
-.wf-ring svg {
-  rotate: -90deg;
-}
-.wf-ring-track {
-  fill: none;
-  stroke: var(--color-line);
-}
-.wf-ring-fill {
-  fill: none;
-  stroke: var(--color-forest);
-  stroke-linecap: round;
-  transition: stroke-dashoffset 600ms var(--out);
-}
-.wf-ring > span {
-  @apply absolute inset-0 grid;
-  place-items: center;
-}
-.wf-ring strong {
-  font-size: 1.05rem;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-}
-.wf-next-text {
-  @apply grid;
-  gap: 3px;
-}
-.wf-next-text strong {
-  font-size: 1rem;
-  font-weight: 620;
-}
-.wf-next-text small,
-.wf-field small,
 .wf-card-foot {
   @apply text-muted;
   font-size: 0.82rem;
-}
-.wf-field {
-  @apply grid;
-  gap: 10px;
-}
-.wf-field > strong {
-  font-size: 0.9rem;
-  font-weight: 620;
 }
 .wf-capacity {
   @apply list-none m-0 p-0 grid;
@@ -3748,46 +3699,239 @@
   }
 }
 
-/* Search interval: the dashboard's segmented control */
-.wf-interval {
-  @apply grid justify-items-start;
-}
-.wf-every .wf-every-row {
-  @apply flex items-center;
-  gap: 10px;
-  padding-top: 10px;
-  font-size: 0.86rem;
-  @apply text-muted;
-}
-.wf-num {
-  width: 52px;
-  height: 34px;
-  @apply rounded-pill text-center text-ink;
-  background: var(--paper-hi);
-  box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 0.88rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  outline: none;
-  transition: box-shadow 160ms var(--out);
-}
-.wf-num:focus-visible {
-  box-shadow:
-    inset 0 0 0 1px var(--color-forest),
-    0 0 0 3px rgb(212 228 127 / 0.5);
-}
 .wf-capacity .sp-input.sp-input-jobs {
   width: 56px;
-  min-height: 34px;
-  height: 34px;
   padding: 0;
-  @apply rounded-pill;
-  background: var(--paper-hi);
-  font-size: 0.88rem;
+}
+/* Plain fields: the field's own moss line shows focus, no extra ring. */
+.wf-every-num.sp-input:focus-visible,
+.wf-capacity .sp-input:focus-visible {
+  outline: none;
+}
+
+/* Schedule: when the next search is, a timeline of searches and Gmail
+   checks around now, and a stepped slider for the wait between searches. */
+.wf-when {
+  @apply grid;
+  gap: 4px;
+}
+.wf-when strong {
+  font-size: 1.45rem;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.wf-when small {
+  @apply text-muted;
+  font-size: 0.86rem;
+}
+.wf-timeline {
+  @apply relative grid;
+  gap: 6px;
+  padding: 14px 0 0;
+}
+.wf-lane {
+  @apply grid items-center;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 12px;
+}
+.wf-lane-name {
+  @apply inline-flex items-center text-muted;
+  gap: 6px;
+  font-size: 0.8rem;
   font-weight: 600;
 }
-.wf-capacity .sp-input.sp-input-jobs:focus-visible {
+.wf-lane-track {
+  @apply relative;
+  height: 26px;
+  border-radius: 8px;
+  @apply bg-well;
+}
+.wf-lane-track::before {
+  content: "";
+  @apply absolute;
+  left: 8px;
+  right: 8px;
+  top: 50%;
+  height: 1px;
+  @apply bg-line;
+}
+.wf-lane-track > i {
+  @apply absolute;
+  top: 50%;
+  translate: -50% -50%;
+}
+.wf-run {
+  height: 10px;
+  border-radius: 10px;
+  @apply bg-forest;
+  translate: 0 -50% !important;
+}
+.wf-run.is-live {
+  @apply bg-lime;
+  box-shadow: inset 0 0 0 1px var(--tint-line);
+  animation: db-breathe 1.2s ease-in-out infinite;
+}
+.wf-next {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--paper-hi);
+  box-shadow: inset 0 0 0 2px var(--color-forest);
+}
+.wf-next.is-first {
+  width: 14px;
+  height: 14px;
+  @apply bg-lime;
   box-shadow:
-    inset 0 0 0 1px var(--color-forest),
-    0 0 0 3px rgb(212 228 127 / 0.5);
+    inset 0 0 0 2px var(--color-forest),
+    0 0 0 3px rgb(212 228 127 / 0.45);
+}
+.wf-check {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  @apply bg-sage;
+}
+.wf-lane-track em {
+  @apply absolute text-muted not-italic;
+  right: 10px;
+  top: 50%;
+  translate: 0 -50%;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.wf-axis {
+  @apply relative flex justify-between text-muted;
+  margin-left: 76px;
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+.wf-now {
+  @apply absolute font-semibold text-forest;
+  translate: -50% 0;
+}
+.wf-now-line {
+  @apply absolute;
+  top: 8px;
+  bottom: 18px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 2px;
+  @apply bg-forest;
+  opacity: 0.55;
+  pointer-events: none;
+}
+.wf-every {
+  @apply grid;
+  --wf-thumb-size: 18px;
+  gap: 10px;
+}
+.wf-every-head {
+  @apply flex items-baseline justify-between;
+  gap: 12px;
+}
+.wf-every-head strong {
+  font-size: 0.9rem;
+  font-weight: 620;
+}
+.wf-every-head {
+  min-height: 34px;
+  align-items: center;
+}
+.wf-every-edit {
+  @apply inline-flex items-center text-muted;
+  gap: 8px;
+  font-size: 0.86rem;
+  animation: wf-pop 180ms var(--out);
+}
+@keyframes wf-pop {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+}
+.wf-every-num.sp-input {
+  width: 48px;
+  min-height: 28px;
+  height: 28px;
+  border-radius: 8px;
+  padding: 0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.wf-every-edit .db-seg button {
+  height: 26px;
+  padding: 0 11px;
+}
+.wf-every small {
+  @apply text-muted;
+  font-size: 0.8rem;
+}
+.wf-slider {
+  justify-self: center;
+  /* The thumb travels from the center of the first label to the last. */
+  width: calc(100% - 100% / var(--wf-stop-count) + var(--wf-thumb-size));
+  height: 22px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.wf-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    var(--color-forest) var(--fill),
+    var(--color-line) var(--fill)
+  );
+}
+.wf-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--wf-thumb-size);
+  height: var(--wf-thumb-size);
+  margin-top: -6px;
+  border-radius: 50%;
+  @apply bg-lime;
+  box-shadow:
+    inset 0 0 0 2px var(--color-forest),
+    0 1px 3px rgb(29 35 24 / 0.25);
+  transition: transform 160ms var(--spring);
+}
+.wf-slider:active::-webkit-slider-thumb {
+  transform: scale(1.15);
+}
+.wf-slider:focus-visible {
+  outline: none;
+}
+.wf-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    inset 0 0 0 2px var(--color-forest),
+    0 0 0 4px rgb(212 228 127 / 0.6);
+}
+.wf-stops {
+  @apply grid text-muted;
+  grid-template-columns: repeat(var(--wf-stop-count), minmax(0, 1fr));
+  margin-top: -4px;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.wf-stops span {
+  text-align: center;
+  white-space: nowrap;
+}
+.wf-stops span.is-on {
+  @apply text-forest font-semibold;
+}
+.wf-startup {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-line);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-run.is-live,
+  .wf-every-edit {
+    animation: none;
+  }
 }

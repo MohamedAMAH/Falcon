@@ -2849,6 +2849,199 @@ test("search schedules from collection completion and saves the criteria for eac
   store.db.close();
 });
 
+test("manual searches stay off the timer and returning to automatic search starts a fresh wait", async (t) => {
+  const store = new Store(":memory:");
+  const begin = Date.parse("2026-12-12T12:00:00Z");
+  const day = 86_400_000;
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: begin });
+  const settings = store.settings();
+  store.set("settings", {
+    ...settings,
+    step: ONBOARDING_COMPLETE,
+    sources: [settings.sources.find(({ id }) => id === "arbeitnow")],
+  });
+  const id = store.startSearch(settings.preferences, []);
+  store.updateSearch({
+    ...store.search(id),
+    finished: new Date(begin - day).toISOString(),
+  });
+  let requests = 0;
+  const engine = new Engine(store, { tailoring: noop, applying: noop }, {
+    credential: () => null,
+    paid: false,
+    transport: async () => {
+      requests++;
+      return responses({ data: [], links: {} });
+    },
+  });
+  t.after(() => {
+    engine.stop();
+    store.db.close();
+  });
+
+  engine.start();
+  engine.setSearchSchedule({ mode: "custom" });
+  assert.equal(engine.snapshot([]).nextSearchAt, null);
+  engine.setSearchSchedule({ mode: "custom", custom: { count: 4, unit: "days" } });
+  assert.equal(Date.parse(engine.snapshot([]).nextSearchAt), begin + 3 * day);
+  engine.setSearchSchedule({ mode: "manual" });
+  t.mock.timers.tick(1000);
+  assert.equal(engine.snapshot([]).nextSearchAt, null);
+  assert.equal(requests, 0);
+
+  const resumedAt = Date.now();
+  engine.setSearchSchedule({ mode: "preset", minutes: 60 });
+  assert.equal(Date.parse(engine.snapshot([]).nextSearchAt), resumedAt + 3_600_000);
+  engine.setSearchSchedule({ mode: "custom" });
+  assert.equal(Date.parse(engine.snapshot([]).nextSearchAt), resumedAt + 4 * day);
+
+  engine.setSearchSchedule({ mode: "manual" });
+  await engine.search();
+  assert.equal(requests, 1);
+  assert.equal(engine.snapshot([]).nextSearchAt, null);
+  engine.setSearchSchedule({ mode: "preset", minutes: 30 });
+  t.mock.timers.tick(30 * 60_000);
+  assert.equal(requests, 2);
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("search skips disabled sources and leaves postings out of the powered-off sorting queue", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const settings = store.settings();
+  store.set("settings", {
+    ...settings,
+    sources: settings.sources.map((source) => ({ ...source, enabled: source.id === "arbeitnow" })),
+  });
+  store.set("paused", { sorting: true, tailoring: true, applying: true });
+  store.startSearch(settings.preferences, ["arbeitnow", "ba"].map((source) => ({
+    source, state: "pending", count: 0, pages: 0, message: "",
+  })));
+  const requests = [];
+  const engine = new Engine(store, { tailoring: noop, applying: noop }, {
+    credential: () => null,
+    paid: false,
+    transport: async (url) => {
+      requests.push(new URL(url).hostname);
+      return responses({
+        data: [{
+          slug: "sorting-off",
+          url: "https://example.com/sorting-off",
+          title: "Test Posting",
+          description: "Test description",
+          created_at: Math.floor(Date.now() / 1000),
+        }],
+        links: {},
+      });
+    },
+  });
+  engine.setStageOff("sorting", true);
+  await engine.search();
+  assert.deepEqual(requests, ["www.arbeitnow.com"]);
+  const [collected] = store.jobs();
+  assert.equal(store.activeTask("sorting", collected.id), null);
+  engine.setStageOff("sorting", false);
+  assert.equal(store.activeTask("sorting", collected.id).state, "queued");
+});
+
+test("manual source retry checks one page without collecting or enabling a source", async (t) => {
+  const store = new Store(":memory:");
+  const settings = store.settings();
+  const source = settings.sources.find(({ id }) => id === "arbeitnow");
+  store.set("settings", {
+    ...settings,
+    step: ONBOARDING_COMPLETE,
+    sources: settings.sources.map((item) =>
+      item === source ? { ...item, enabled: false } : item,
+    ),
+  });
+  store.set("searchPaused", true);
+  store.set("paused", { sorting: true, tailoring: true, applying: true });
+  const fullId = store.startSearch(settings.preferences, []);
+  store.updateSearch({
+    ...store.search(fullId),
+    finished: new Date().toISOString(),
+  });
+  const abandoned = store.startSearch(
+    settings.preferences,
+    [{ source: source.id, state: "running", count: 0, pages: 0, message: "" }],
+    true,
+  );
+  const requests = [];
+  let success = false;
+  const engine = new Engine(
+    store,
+    { tailoring: async () => {}, applying: async () => {} },
+    {
+      paid: false,
+      credential: () => null,
+      transport: async (url) => {
+        requests.push(String(url));
+        return success
+          ? responses({
+              data: [{
+                slug: "probe-job",
+                url: "https://jobs.example.com/probe",
+                title: "Listing returned by the probe",
+              }],
+              links: { next: "https://www.arbeitnow.com/api/job-board-api?page=2" },
+            })
+          : new Response(null, { status: 503 });
+      },
+    },
+  );
+  t.after(() => {
+    engine.stop();
+    store.db.close();
+  });
+
+  engine.start();
+  assert.ok(store.search(abandoned).finished);
+  assert.equal(store.search(abandoned).results[0].state, "partial");
+  await assert.rejects(engine.search(), /Resume search/);
+  await assert.rejects(engine.retrySource("unknown-source"), /could not be found/);
+  const retry = engine.retrySource(source.id);
+  assert.equal(engine.snapshot([]).sourceChecks[source.id].state, "checking");
+  await engine.retrySource(source.id);
+  await retry;
+  assert.equal(engine.snapshot([]).sourceChecks[source.id].state, "failed");
+  assert.equal(engine.snapshot([]).sourceChecks[source.id].error, "Source returned HTTP 503.");
+  success = true;
+  await engine.retrySource(source.id);
+  assert.equal(engine.snapshot([]).sourceChecks[source.id].state, "ready");
+  assert.deepEqual(store.searches().map(({ id }) => id), [abandoned, fullId]);
+  assert.equal(store.jobs().length, 0);
+  assert.equal(store.queues().length, 0);
+  assert.equal(requests.length, 2);
+  assert.ok(
+    requests.every((url) => new URL(url).hostname === "www.arbeitnow.com"),
+  );
+  assert.equal(
+    store.settings().sources.find(({ id }) => id === source.id).enabled,
+    false,
+  );
+  assert.equal(store.lastFullSearch().id, fullId);
+  const snapshot = engine.snapshot([]);
+  assert.equal(snapshot.searchPaused, true);
+  assert.equal(snapshot.nextSearchAt, null);
+});
+
+test("paid source retry reads the actor without starting an Apify run", async () => {
+  const source = { id: "linkedin", label: "LinkedIn", paid: true, enabled: true, budget: 20 };
+  const store = new Store(":memory:");
+  const { preferences } = store.settings();
+  store.db.close();
+  let requests = 0;
+  await checkSource(source, preferences, async (href, request) => {
+    requests++;
+    assert.equal(href, "https://api.apify.com/v2/acts/curious_coder~linkedin-jobs-scraper");
+    assert.equal(request.method ?? "GET", "GET");
+    assert.equal(new Headers(request.headers).get("Authorization"), "Bearer fixture-token");
+    return responses({ data: { id: "fixture-actor" } });
+  }, "fixture-token");
+  assert.equal(requests, 1);
+});
+
 test("pausing search stops collection and keeps postings already collected", async (t) => {
   const store = new Store(":memory:");
   t.after(() => store.db.close());

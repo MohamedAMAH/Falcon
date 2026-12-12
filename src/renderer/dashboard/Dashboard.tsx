@@ -27,6 +27,7 @@ import {
   type ConnectionTab,
 } from "./state";
 import { easeOut } from "../navigation-motion";
+import { searchSchedule } from "../../shared/search-schedule";
 import { Today } from "./today";
 import { Jobs } from "./jobs";
 import { Applications } from "./applications";
@@ -165,12 +166,15 @@ export function Dashboard({
       (result) => result.state !== "pending" && result.state !== "running",
     ).length ?? 0;
   const interval = data.settings.preferences.intervalMinutes * 60_000;
+  const schedule = searchSchedule(data.settings);
   const searchStatus = searching ? (
     `${completed} of ${latest.results.length} sources complete`
   ) : !stages.search.on ? (
     "Search off"
   ) : stages.search.paused ? (
     "Search paused"
+  ) : schedule.mode === "manual" ? (
+    "Manual search"
   ) : (
     <SearchCountdown at={data.nextSearchAt} />
   );
@@ -322,7 +326,9 @@ export function Dashboard({
                       ? "Off"
                       : stages.search.paused
                         ? "Paused"
-                        : "Live"}
+                    : schedule.mode === "manual"
+                      ? "Manual"
+                      : "Live"}
                 </span>
                 <small>{searchStatus}</small>
               </p>
