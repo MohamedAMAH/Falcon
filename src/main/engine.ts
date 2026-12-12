@@ -117,14 +117,19 @@ export class Engine {
   /* Off takes a step out of the pipeline. Unlike a pause, Resume all does
      not bring it back. */
   setStageOff(stage: SwitchableStage, off: boolean) {
-    this.store.set("stages-off", { ...this.stagesOff(), [stage]: off });
+    const previous = this.stagesOff();
     const name = {
       search: "Search",
       sorting: "Sorting",
       applying: "Applying",
       inbox: "Inbox check",
     }[stage];
-    this.store.event(`${name} switched ${off ? "off" : "on"}.`);
+    this.store.atomic(() => {
+      this.store.set("stages-off", { ...previous, [stage]: off });
+      if (stage === "sorting" && !off && previous.sorting)
+        this.store.enqueueUnsortedPostings();
+      this.store.event(`${name} switched ${off ? "off" : "on"}.`);
+    });
     if (stage === "search" && off) this.searchController?.abort();
     this.tick();
   }
@@ -244,10 +249,15 @@ export class Engine {
       const collections = await Promise.allSettled(
         current.results.map(async (result) => {
           if (!["pending", "running"].includes(result.state)) return;
-          const source = settings.sources.find(
+          const source = sources.find(
             (source) => source.id === result.source,
           );
-          if (!source) return;
+          if (!source) {
+            result.state = "partial";
+            result.message = "Source switched off.";
+            this.store.updateSearch(current);
+            return;
+          }
           const xingCriteria =
             source.id === "xing"
               ? JSON.stringify([
@@ -266,7 +276,8 @@ export class Engine {
                   !job.decision &&
                   (completed ||
                     (job.complete && !job.review) ||
-                    (added && !isEmployer(source.id)))
+                    (added && !isEmployer(source.id))) &&
+                  !this.stagesOff().sorting
                 )
                   this.store.enqueue("sorting", jobId, { runId: current.id });
               });

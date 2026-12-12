@@ -897,6 +897,18 @@ export class Store {
       ).changes,
     );
   }
+  enqueueUnsortedPostings() {
+    this.run(
+      `INSERT OR IGNORE INTO tasks(lane,job_id,state,payload,message,available_at)
+       SELECT 'sorting', job.id, 'queued', '{}', '', ?
+       FROM jobs job
+       WHERE job.decision IS NULL AND (job.review IS NULL OR job.review = '')
+         AND json_extract(job.data, '$.complete') = 1
+         AND length(trim(json_extract(job.data, '$.description'))) > 0
+         AND job.id NOT IN (SELECT job_id FROM tasks WHERE lane = 'sorting')`,
+      now(),
+    );
+  }
   private task(row: Record<string, unknown>): QueueItem {
     return {
       id: Number(row.id),
