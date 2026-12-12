@@ -2132,10 +2132,9 @@ test("postings outside geographic preferences stay eligible and manual decisions
       },
     ],
   };
-  assert.match(
-    sortingPrompt(store.job(id), settings, prefs),
-    /Other locations and work modes stay eligible/,
-  );
+  const prompt = sortingPrompt(store.job(id), settings, prefs);
+  assert.match(prompt, /Other locations and work modes stay eligible/);
+  assert.doesNotMatch(prompt, /Dortmund|Hamburg|hybrid/);
   await sortJob(store, id, settings, prefs, () =>
     model({
       verdict: "Strong match",
