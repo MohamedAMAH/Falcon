@@ -569,7 +569,7 @@ Graduated with distinction.\par
     );
     assert.match(
       openedPdf,
-      /example-systems-newest-data-engineer.*draft-\d+.*cv\.pdf$/,
+      /example-systems-newest-data-engineer.*draft-\d+.*AlexExampleCV\.pdf$/,
     );
     assert.equal(
       (await readFile(openedPdf)).subarray(0, 5).toString(),
@@ -624,6 +624,10 @@ Graduated with distinction.\par
     assert.equal(state.applications[0].state, "entry-point");
     assert.equal(state.applications[0].preparedAnswers.pay, "55000");
     assert.equal(state.drafts.length, 1);
+    assert.deepEqual(state.drafts[0].files, [
+      "AlexExampleCV.pdf",
+      "AlexExampleCoverLetter.pdf",
+    ]);
     assert.ok(state.sessions.some((session) => session.usage.input === 120));
     assert.ok(
       state.sessions.some(

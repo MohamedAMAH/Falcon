@@ -1,4 +1,41 @@
-import type { DocumentRecord } from "./types.js";
+import { fullName } from "./resume.js";
+import type { DocumentRecord, Profile } from "./types.js";
+
+export const legacyApplicationPdfs = {
+  cv: "cv.pdf",
+  coverLetter: "cover-letter.pdf",
+};
+
+const applicationPdfSuffixes = {
+  cv: "CV.pdf",
+  coverLetter: "CoverLetter.pdf",
+};
+
+export type ApplicationPdfNames = typeof applicationPdfSuffixes;
+
+export function applicationPdfNames(profile: Profile): ApplicationPdfNames {
+  const resume =
+    profile.masters[profile.originalLanguage] ??
+    profile.masters.en ??
+    profile.masters.de;
+  const name = resume
+    ? fullName(resume).normalize("NFC").replace(/[^\p{L}\p{M}\p{N}]/gu, "")
+    : "";
+  const stem = Array.from(name).slice(0, 64).join("");
+  if (!stem) return legacyApplicationPdfs;
+  return {
+    cv: stem + applicationPdfSuffixes.cv,
+    coverLetter: stem + applicationPdfSuffixes.coverLetter,
+  };
+}
+
+export function applicationPdfKind(file: string) {
+  return (["cv", "coverLetter"] as const).find(
+    (kind) =>
+      file === legacyApplicationPdfs[kind] ||
+      file.endsWith(applicationPdfSuffixes[kind]),
+  );
+}
 
 /* Every kind of document a person can upload, in the order they are offered. */
 export const DOCUMENT_KINDS = [
@@ -97,10 +134,6 @@ export function documentKindFor(label: string): DocumentKind {
     [/anlagenverzeichnis|list of attachments/i, "attachment_list"],
     [/bewerbungsformular|personalbogen|application form/i, "application_form"],
     [/deckblatt|cover sheet/i, "cover_sheet"],
-    [
-      /vollständige bewerbung|gesamte bewerbung|complete application/i,
-      "application_bundle",
-    ],
     [
       /motivationsschreiben|motivation letter|letter of motivation/i,
       "motivation_letter",

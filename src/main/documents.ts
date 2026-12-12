@@ -1,7 +1,8 @@
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
+import { applicationPdfNames, legacyApplicationPdfs } from "../shared/documents.js";
 import type {
   CvProgress,
   DocumentRecord,
@@ -1323,6 +1324,7 @@ export async function tailor(
       }),
   }));
   const folder = join(root, "tailored", folderName(job), `draft-${task.id}`);
+  const pdfNames = applicationPdfNames(profile);
   let cv;
   if (cvLayout) {
     const source = await readCvLayoutSource(root, cvLayout.id, language);
@@ -1341,6 +1343,11 @@ export async function tailor(
     await mkdir(folder, { recursive: true });
     const buffer = await compileTex(await texCompiler(root), folder, "cv", tex);
     cv = { buffer, pages: (await PDFDocument.load(buffer)).getPageCount() };
+    if (pdfNames.cv !== legacyApplicationPdfs.cv)
+      await rename(
+        join(folder, legacyApplicationPdfs.cv),
+        join(folder, pdfNames.cv),
+      );
   } else {
     cv = await print(resumeHtml(master, sections, response.profile));
     while (cv.pages > sourcePages && condense(sections))
@@ -1376,10 +1383,10 @@ export async function tailor(
     : undefined;
   const letterFits = !letter || letter.pages === 1;
   await mkdir(folder, { recursive: true });
-  const files = letter ? ["cv.pdf", "cover-letter.pdf"] : ["cv.pdf"];
+  const files = letter ? [pdfNames.cv, pdfNames.coverLetter] : [pdfNames.cv];
   await Promise.all([
-    writeFile(join(folder, files[0]), cv.buffer),
-    letter && writeFile(join(folder, "cover-letter.pdf"), letter.buffer),
+    !cvLayout && writeFile(join(folder, pdfNames.cv), cv.buffer),
+    letter && writeFile(join(folder, pdfNames.coverLetter), letter.buffer),
     writeFile(join(folder, "posting.txt"), job.description),
     !cvLayout &&
       writeFile(

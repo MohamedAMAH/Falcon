@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink } from "lucide-react";
 import type { Application, Draft, JobSummary } from "../../shared/types";
+import { applicationPdfKind } from "../../shared/documents";
 import {
   date,
   ErrorMessage,
@@ -76,15 +77,17 @@ export function PdfPreview({
       host?.replaceChildren();
     };
   }, [draft.id, file]);
+  const title =
+    applicationPdfKind(file) === "cv" ? "CV preview" : "Cover letter preview";
   return (
     <section
       className="preview legacy"
       ref={section}
       tabIndex={-1}
-      aria-label={file === "cv.pdf" ? "CV preview" : "Cover letter preview"}
+      aria-label={title}
     >
       <header className="panel-heading">
-        <h3>{file === "cv.pdf" ? "CV preview" : "Cover letter preview"}</h3>
+        <h3>{title}</h3>
         <div className="actions">
           <button onClick={open}>Open original draft PDF</button>
           <button onClick={close}>Close preview</button>

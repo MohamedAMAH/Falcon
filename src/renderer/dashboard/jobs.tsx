@@ -29,6 +29,7 @@ import {
   type Verdict,
 } from "./data";
 import type { Draft, FitBlocker, JobSummary } from "../../shared/types";
+import { applicationPdfKind } from "../../shared/documents";
 import { opportunityLabel, type Opportunity } from "../../shared/opportunities";
 import { uploadedCvLayout } from "../../shared/setup-cv";
 import { Dropdown } from "../dropdown";
@@ -1027,15 +1028,15 @@ function Drafts({ job }: { job: DashboardJob }) {
                   </span>
                   <span className="db-sheet-caption">
                     <strong>
-                      {file === "cv.pdf"
+                      {applicationPdfKind(file) === "cv"
                         ? "CV"
-                        : file === "cover-letter.pdf"
+                        : applicationPdfKind(file) === "coverLetter"
                           ? "Cover letter"
                           : file}
                     </strong>
                     <small>
                       {languageName[draft.language]}
-                      {file === "cv.pdf"
+                      {applicationPdfKind(file) === "cv"
                         ? ` · ${draft.pages} ${draft.pages === 1 ? "page" : "pages"}`
                         : ""}
                     </small>

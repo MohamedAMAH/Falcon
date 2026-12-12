@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { PDFDocument } from "pdf-lib";
 import {
@@ -122,6 +122,7 @@ test("application preparation asks for required answers and keeps selected attac
   const job = posting({
     description: "Build Python data pipelines. Please upload a single PDF.",
   });
+  store.set("settings", { ...store.settings(), profile: sampleProfile() });
   const id = store.ingest(job).jobId;
   const document = await PDFDocument.create();
   document.addPage();
@@ -160,14 +161,14 @@ test("application preparation asks for required answers and keeps selected attac
     folderName(store.job(id)),
     `draft-${draft.id}`,
   );
-  const combined = await PDFDocument.load(
-    await readFile(join(folder, "application.pdf")),
-  );
-  assert.equal(combined.getPageCount(), 1);
-  assert.ok(
-    await readFile(
-      join(folder, `attachment-${store.documents()[0].id.slice(0, 8)}.pdf`),
-    ),
+  const attachment = `attachment-${store.documents()[0].id.slice(0, 8)}.pdf`;
+  assert.deepEqual((await readdir(folder)).sort(), [
+    attachment,
+    "transcript.pdf",
+  ]);
+  assert.deepEqual(
+    await readFile(join(folder, attachment)),
+    await readFile(filepath),
   );
 });
 
@@ -577,6 +578,8 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
       store.set("settings", settings);
       const id = store.ingest(posting()).jobId;
       const disconnected = mode === "lost confirmation";
+      const coverLetter =
+        mode === "confirmed" ? Buffer.from("pinned cover letter") : null;
       let cv = Buffer.from("pinned CV");
       let originalCvId;
       let approvedCv;
@@ -620,13 +623,15 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
           createdAt: "",
           profileUpdatedAt: "",
           language: "en",
-          files: ["cv.pdf"],
+          files: coverLetter ? ["cv.pdf", "cover-letter.pdf"] : ["cv.pdf"],
           folder: root,
           status: "ready",
           pages: 1,
           notes: "",
         }).id;
         await writeFile(join(root, "cv.pdf"), cv);
+        if (coverLetter)
+          await writeFile(join(root, "cover-letter.pdf"), coverLetter);
         queueApplication(store, id, draftId, true);
       }
       const tab = { page: 42 };
@@ -639,6 +644,12 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
         [
           { key: "email", label: "Email", type: "email" },
           { key: "cv", label: "CV", type: "file" },
+          ...(coverLetter
+            ? [
+                { key: "letter", label: "Cover letter", type: "file" },
+                { key: "bundle", label: "Complete application (single PDF)", type: "file" },
+              ]
+            : []),
           {
             key: "right",
             label: "Are you authorized to work in Germany?",
@@ -664,9 +675,9 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
           assert.equal(selected.page, tab.page);
           const fields = stepFields[page].map((field) => ({
             ...field,
-            required: true,
+            required: field.key !== "bundle",
             filled: answers.has(field.key),
-            invalid: !answers.has(field.key),
+            invalid: field.key !== "bundle" && !answers.has(field.key),
             autocomplete: "",
             options:
               field.type === "select-one" ? [{ value: "ja", label: "Ja" }] : [],
@@ -694,8 +705,12 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
           };
         },
         async upload(_tab, ref, file) {
-          assert.equal(ref, "cv");
-          assert.deepEqual(await readFile(file), cv);
+          assert.ok(ref === "cv" || (ref === "letter" && coverLetter));
+          assert.equal(
+            basename(file),
+            ref === "cv" ? "AlexExampleCV.pdf" : "AlexExampleCoverLetter.pdf",
+          );
+          assert.deepEqual(await readFile(file), ref === "cv" ? cv : coverLetter);
           uploads++;
           answers.set(ref, true);
         },
@@ -738,7 +753,7 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
       await runApplication(store, root, second, settings, options);
       await runApplication(store, root, second, settings, options);
       assert.equal(opens, 1);
-      assert.equal(uploads, 1);
+      assert.equal(uploads, coverLetter ? 2 : 1);
       assert.equal(submits, 1);
       assert.equal(answers.get("email"), settings.profile.masters.en.email);
       assert.equal(answers.get("right"), "ja");
@@ -767,7 +782,12 @@ test("applying carries the chosen CV through the form, resumes missing answers, 
         assert.equal(record.draftId, draftId);
         assert.equal(record.originalCvId, originalCvId);
         assert.deepEqual(record.approvedCv, approvedCv);
-        assert.deepEqual(record.uploadedFiles, ["cv.pdf"]);
+        assert.deepEqual(
+          record.uploadedFiles,
+          coverLetter
+            ? ["AlexExampleCV.pdf", "AlexExampleCoverLetter.pdf"]
+            : ["AlexExampleCV.pdf"],
+        );
         assert.equal(record.actualAnswers["Why this role?"], "Relevant work");
       }
       store.db.close();

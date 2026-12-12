@@ -1,7 +1,10 @@
-import { mkdir, readFile, writeFile, copyFile } from "node:fs/promises";
+import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { join } from "node:path";
-import { PDFDocument } from "pdf-lib";
-import { currentDocuments } from "../shared/documents.js";
+import {
+  applicationPdfKind,
+  applicationPdfNames,
+  currentDocuments,
+} from "../shared/documents.js";
 import type {
   Answers,
   Application,
@@ -338,10 +341,11 @@ export async function prepareApplication(
   )
     return block("Another job already uses this application route.");
   const folder = join(root, "applications", folderName(job));
-  const selection = { ...app, draftId: draft?.id ?? null };
+  const pdfNames = applicationPdfNames(settings.profile);
+  const selection = { ...app, draftId: draft?.id ?? null, pdfNames };
   const version = join(folder, applicationVersion(selection)!);
   await mkdir(version, { recursive: true });
-  const packetFiles: string[] = [];
+  let hasCoverLetter = false;
   const approved = app.approvedCv;
   const sourcePath = approved
     ? cvLayoutPdfPath(root, approved.layoutId, approved.language)
@@ -350,10 +354,7 @@ export async function prepareApplication(
       : null;
   if (sourcePath) {
     try {
-      await copyFile(
-        sourcePath,
-        join(version, "cv.pdf"),
-      );
+      await copyFile(sourcePath, join(version, pdfNames.cv));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       return block(
@@ -374,34 +375,18 @@ export async function prepareApplication(
         return block(
           "Falcon could not fit the cover letter on one page. Retry the application.",
         );
-      await writeFile(join(version, "cover-letter.pdf"), letter.buffer);
-      packetFiles.push("cv.pdf", "cover-letter.pdf");
+      await writeFile(join(version, pdfNames.coverLetter), letter.buffer);
+      hasCoverLetter = true;
     }
   } else if (draft) {
-    const files = draft.files.filter(
-      (file) =>
-        file !== "cover-letter.pdf" || settings.profile.coverLetter !== false,
-    );
-    await Promise.all(
-      files.map((file) =>
-        copyFile(join(draft.folder, file), join(version, file)),
-      ),
-    );
-    packetFiles.push(...files);
-  }
-  if (
-    packetFiles.length > 0 &&
-    /combined pdf|single pdf|ein(?:e[rm]?)? pdf|einer datei/i.test(
-      job.description,
-    )
-  ) {
-    const combined = await PDFDocument.create();
-    for (const file of packetFiles) {
-      const pdf = await PDFDocument.load(await readFile(join(version, file)));
-      for (const page of await combined.copyPages(pdf, pdf.getPageIndices()))
-        combined.addPage(page);
+    for (const file of draft.files) {
+      const kind = applicationPdfKind(file);
+      if (kind === "coverLetter" && settings.profile.coverLetter === false)
+        continue;
+      const filename = kind ? pdfNames[kind] : file;
+      await copyFile(join(draft.folder, file), join(version, filename));
+      hasCoverLetter ||= kind === "coverLetter";
     }
-    await writeFile(join(version, "application.pdf"), await combined.save());
   }
   let questions = live.questions;
   let attachments = live.attachments;
@@ -438,7 +423,7 @@ export async function prepareApplication(
     attachments.filter(
       ({ kind }) =>
         !(kind === "cv" && directCv) &&
-        !(kind === "cover_letter" && packetFiles.includes("cover-letter.pdf")),
+        !(kind === "cover_letter" && hasCoverLetter),
     ),
     documents,
   );
@@ -458,9 +443,13 @@ export async function prepareApplication(
   for (const attachment of selectedAttachments) {
     if (!attachment.id) continue;
     const original = documents.find((item) => item.id === attachment.id)!;
+    const filename =
+      attachment.kind === "cover_letter"
+        ? pdfNames.coverLetter
+        : `attachment-${original.id.slice(0, 8)}.pdf`;
     await copyFile(
       join(root, "originals", original.id, original.filename),
-      join(version, `attachment-${original.id.slice(0, 8)}.pdf`),
+      join(version, filename),
     );
   }
   const unmatched: ApplicationQuestion[] = [];

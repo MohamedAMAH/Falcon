@@ -1,4 +1,4 @@
-import type { DocumentKind } from "./documents.js";
+import type { ApplicationPdfNames, DocumentKind } from "./documents.js";
 import type {
   ApiModelCatalog,
   ApiProvider,
@@ -339,6 +339,7 @@ export interface Application {
   lastMailAt?: string;
   questions?: ApplicationQuestion[];
   preparedAnswers?: Record<string, string>;
+  pdfNames?: ApplicationPdfNames;
   autoSubmit?: boolean;
 }
 

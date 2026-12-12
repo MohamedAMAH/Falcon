@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { app } from "electron";
 import { Store } from "../dist/desktop/main/store.js";
+import { applicationPdfNames } from "../dist/desktop/shared/documents.js";
 import {
   readPdf,
   renderPdf,
@@ -34,6 +35,7 @@ async function run() {
   await mkdir(out, { recursive: true });
   const store = new Store(":memory:");
   const profile = sampleProfile();
+  const pdfNames = applicationPdfNames(profile);
   const settings = {
     ...store.settings(),
     tailoringModels: {
@@ -77,8 +79,8 @@ async function run() {
             join(draft.folder, file),
             join(out, version + "-" + file),
           );
-        const cv = await readPdf(join(draft.folder, "cv.pdf"));
-        const letter = await readPdf(join(draft.folder, "cover-letter.pdf"));
+        const cv = await readPdf(join(draft.folder, pdfNames.cv));
+        const letter = await readPdf(join(draft.folder, pdfNames.coverLetter));
         const source = JSON.parse(
           await readFile(join(draft.folder, "content.json"), "utf8"),
         );

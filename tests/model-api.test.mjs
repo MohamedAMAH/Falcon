@@ -450,6 +450,7 @@ test("CV translation, tailoring, and application answers use their selected API 
   });
   assert.equal(store.draftForTask(task.id).status, "ready");
   assert.equal(store.draftForTask(task.id).pages, 2);
+  assert.deepEqual(store.draftForTask(task.id).files, ["AlexExampleCV.pdf"]);
   assert.deepEqual(
     await matchApplicationAnswers(
       store,

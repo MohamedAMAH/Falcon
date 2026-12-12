@@ -1,7 +1,12 @@
-import { access, copyFile, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { PDFDocument } from "pdf-lib";
-import { documentKindFor } from "../shared/documents.js";
+import { access, copyFile, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
+import {
+  applicationPdfKind,
+  applicationPdfNames,
+  documentKindFor,
+  legacyApplicationPdfs,
+  type ApplicationPdfNames,
+} from "../shared/documents.js";
 import type {
   Application,
   ApplicationQuestion,
@@ -185,46 +190,17 @@ async function attachment(
   label: string,
   originalCv: boolean,
   coverLetterAllowed: boolean,
+  pdfNames: ApplicationPdfNames,
 ) {
-  const cvRequested = /resume|résumé|lebenslauf|\bcv\b/i.test(label);
-  if (
-    /single pdf|combined pdf|zusammengefasst|einer datei|complete application|vollständige bewerbung/i.test(
-      label,
-    )
-  ) {
-    const letter = coverLetterAllowed
-      ? await fileAt(join(version, "cover-letter.pdf"))
-      : null;
-    if (!letter) {
-      return cvRequested &&
-        !/cover letter|anschreiben|certificat|zeugnis|complete application|vollständige bewerbung/i.test(
-          label,
-        )
-        ? fileAt(join(version, "cv.pdf"))
-        : null;
-    }
-    const path = join(version, "application.pdf");
-    if (!(await fileAt(path))) {
-      const combined = await PDFDocument.create();
-      const cv = await fileAt(join(version, "cv.pdf"));
-      if (!cv) return null;
-      for (const source of [cv, letter]) {
-        const pdf = await PDFDocument.load(await readFile(source));
-        for (const page of await combined.copyPages(pdf, pdf.getPageIndices()))
-          combined.addPage(page);
-      }
-      await writeFile(path, await combined.save());
-    }
-    return path;
-  }
-  if (cvRequested) return fileAt(join(version, "cv.pdf"));
+  if (/resume|résumé|lebenslauf|\bcv\b/i.test(label))
+    return fileAt(join(version, pdfNames.cv));
   if (
     /cover letter|anschreiben|motivation letter|motivationsschreiben/i.test(
       label,
     )
   ) {
     if (!coverLetterAllowed) return null;
-    const coverLetter = await fileAt(join(version, "cover-letter.pdf"));
+    const coverLetter = await fileAt(join(version, pdfNames.coverLetter));
     if (coverLetter || !originalCv) return coverLetter;
   }
   const kind = documentKindFor(label);
@@ -237,7 +213,11 @@ async function attachment(
   const original =
     selected.id && documents.find(({ id }) => id === selected.id);
   if (!original) return null;
-  const path = join(version, `attachment-${original.id.slice(0, 8)}.pdf`);
+  const filename =
+    kind === "cover_letter"
+      ? pdfNames.coverLetter
+      : `attachment-${original.id.slice(0, 8)}.pdf`;
+  const path = join(version, filename);
   await copyFile(join(root, "originals", original.id, original.filename), path);
   return path;
 }
@@ -542,6 +522,8 @@ async function fillAndSubmit(
   const job = store.job(item.jobId);
   const folder = join(root, "applications", folderName(job));
   const version = join(folder, applicationVersion(item)!);
+  const pdfNames = item.pdfNames ?? legacyApplicationPdfs;
+  const uploadNames = item.pdfNames ?? applicationPdfNames(settings.profile);
   const browserKey = `application-browser:${item.jobId}`;
   const route = new URL(item.route);
   const origin = route.origin;
@@ -916,9 +898,15 @@ async function fillAndSubmit(
           upload.label,
           !!(item.originalCvId || item.approvedCv),
           settings.profile.coverLetter !== false,
+          pdfNames,
         );
         if (file) {
-          await browser.upload(tab, upload.ref, file);
+          const kind = item.pdfNames
+            ? undefined
+            : applicationPdfKind(basename(file));
+          const uploadPath = kind ? join(version, uploadNames[kind]) : file;
+          if (file !== uploadPath) await copyFile(file, uploadPath);
+          await browser.upload(tab, upload.ref, uploadPath);
           const updated = await browser.snapshot(tab);
           if (
             controls(updated).some(
@@ -926,7 +914,7 @@ async function fillAndSubmit(
                 field.questionKey === upload.questionKey && field.filled,
             )
           ) {
-            progress.uploads.push(file.slice(version.length + 1));
+            progress.uploads.push(basename(uploadPath));
             store.set(browserKey, progress);
           }
           snapshot = updated;
