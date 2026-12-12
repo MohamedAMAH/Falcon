@@ -25,6 +25,7 @@ const outputLimits: Record<ApiTask, number> = {
   tailoring: 16_384,
   cv: 16_384,
 };
+const openAiCacheKeys = 4;
 const endpoints = {
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
@@ -135,6 +136,7 @@ export class ModelApi {
     estimate: UsageEstimate;
   }>();
   private savedCatalog: ApiModelCatalog;
+  private readonly cacheTurns = new Map<ApiTask, number>();
 
   constructor(
     private readonly store: Store,
@@ -316,6 +318,12 @@ export class ModelApi {
 
     const format = { type: "json_schema", schema };
     const openai = provider === "openai";
+    // OpenAI reuses a shared prompt opening only for requests routed under the same
+    // key, and spills a key past about 15 requests a minute, so each task rotates
+    // through a few keys.
+    const turn = this.cacheTurns.get(task) ?? 0;
+    this.cacheTurns.set(task, turn + 1);
+    const promptCacheKey = `falcon-${task}-${turn % openAiCacheKeys}`;
     const vision = images.map((image) => ({
       mediaType:
         image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png",
@@ -339,6 +347,7 @@ export class ModelApi {
               ]
             : prompt,
           store: false,
+          prompt_cache_key: promptCacheKey,
           max_output_tokens: maxOutput,
           ...(selectedEffort && { reasoning: { effort: selectedEffort } }),
           text: {

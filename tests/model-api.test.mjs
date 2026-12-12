@@ -142,6 +142,7 @@ test("the public catalog supplies models, prices, and advertised effort levels w
     const request = JSON.parse(init.body);
     assert.equal(request.model, model);
     assert.equal(request.max_output_tokens, 2048);
+    assert.match(request.prompt_cache_key, /^falcon-\w+-[0-3]$/);
     assert.equal(request.reasoning.effort, "deep");
     return openAiResponse({});
   };
