@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { m, useReducedMotion } from "framer-motion";
 import { Eye, EyeOff, Plus, Trash2 } from "lucide-react";
 import {
@@ -11,11 +11,17 @@ import {
   supportsApiTask,
 } from "../../shared/model-api";
 import type { Settings } from "../../shared/types";
-import { queueLimits, subscriptionModelChoices } from "../model-choices";
+import { subscriptionModelChoices } from "../model-choices";
 import { AiRoutes } from "../setup-engine";
 import { authState, BrowserStatusView } from "../setup-connections";
 import { LiveInbox } from "../setup/live-forms";
-import { CredentialInput, Section, Stepper, Switch } from "../setup/steps";
+import {
+  CredentialInput,
+  KeyWithTest,
+  Section,
+  Stepper,
+  Switch,
+} from "../setup/steps";
 import { SaveButton, SaveReveal } from "../ui";
 import { cx, useDash, type ConnectionTab } from "./state";
 import { AiAccounts, modelApiChanged } from "./model-api";
@@ -256,8 +262,7 @@ function hasAiChanges(saved: Settings, draft: Settings) {
   return (
     saved.provider !== draft.provider ||
     saved.contextChars !== draft.contextChars ||
-    modelApiChanged(saved.modelApi, draft.modelApi) ||
-    queueLimits.some(({ field }) => saved[field] !== draft[field])
+    modelApiChanged(saved.modelApi, draft.modelApi)
   );
 }
 
@@ -293,9 +298,6 @@ function AiSettings({
         event.preventDefault();
         void onSave({
           provider: form.provider,
-          concurrency: form.concurrency,
-          tailoringConcurrency: form.tailoringConcurrency,
-          applyingConcurrency: form.applyingConcurrency,
           contextChars: form.contextChars,
           ...(modelApiChanged(data.settings.modelApi, form.modelApi) && {
             modelApi: form.modelApi ?? {},
@@ -329,12 +331,6 @@ function AiSettings({
           detections={data.providers}
           subscriptions={subscriptions}
           defaultProvider={form.provider}
-          limits={{
-            concurrency: form.concurrency,
-            tailoringConcurrency: form.tailoringConcurrency,
-            applyingConcurrency: form.applyingConcurrency,
-          }}
-          onLimit={(field, value) => change({ ...form, [field]: value })}
         />
       </Section>
       <Section
@@ -397,11 +393,15 @@ function BrowserSettings() {
 function SavedToken({
   id,
   label,
-  trailing,
+  busy,
+  animateRemove,
+  onRemove,
 }: {
   id: string;
   label: string;
-  trailing?: ReactNode;
+  busy: boolean;
+  animateRemove: boolean;
+  onRemove: () => Promise<void>;
 }) {
   const [token, setToken] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
@@ -449,114 +449,102 @@ function SavedToken({
             )}
           </button>
         </div>
-        {trailing}
+        <m.button
+          type="button"
+          className="db-saved-token-remove"
+          disabled={busy}
+          onClick={onRemove}
+          initial={animateRemove ? { opacity: 0, scale: 0.96 } : false}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.2, ease: easeOut }}
+        >
+          <Trash2 size={15} aria-hidden="true" />
+          Remove
+        </m.button>
       </div>
-      <small>
-        {failed
-          ? "The token could not be read from the system’s secret store."
-          : "Saved in your system’s secret store."}
-      </small>
+      {failed && (
+        <small role="alert">
+          The credential could not be read from the system’s secret store.
+        </small>
+      )}
     </div>
   );
 }
 
-/* A token or key that is not saved yet: the same layout as SavedToken. */
-function TokenEntry({
-  label,
-  value,
-  onChange,
+function ConnectionCredential({
+  kind,
   busy,
+  setBusy,
 }: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
+  kind: "apify" | "typesafe";
   busy: boolean;
+  setBusy: (busy: boolean) => void;
 }) {
+  const { data, run } = useDash();
+  const reduced = useReducedMotion();
+  const [value, setValue] = useState("");
+  const [phase, setPhase] = useState<"ready" | "testing" | "passed" | "saved">(
+    "ready",
+  );
+  const connection = data.connections.find((item) => item.kind === kind);
+  const label = kind === "apify" ? "Apify token" : "Jev API key";
+
+  useEffect(() => {
+    if (phase !== "passed") return;
+    const timer = window.setTimeout(() => {
+      setValue("");
+      setPhase("saved");
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+
   return (
-    <div className="sp-field db-saved-token">
-      <span className="sp-field-label">{label}</span>
-      <div className="db-saved-token-row">
-        <CredentialInput
+    <div className="db-connection-credential">
+      {connection && phase !== "testing" && phase !== "passed" ? (
+        <SavedToken
+          id={connection.id}
+          label={label}
+          busy={busy}
+          animateRemove={phase === "saved" && !reduced}
+          onRemove={async () => {
+            setBusy(true);
+            try {
+              await run({ type: "disconnect", id: connection.id });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      ) : (
+        <KeyWithTest
           label={label}
           placeholder={`Paste your ${label}`}
           value={value}
-          onChange={onChange}
+          onChange={setValue}
+          testPassed={phase === "passed"}
+          onTest={async (secret) => {
+            setPhase("testing");
+            const accepted = await run(
+              kind === "apify"
+                ? { type: "test-apify-token", secret }
+                : { type: "connection", kind, label: "Jev", secret },
+            );
+            setPhase(accepted ? "passed" : "ready");
+            return accepted;
+          }}
         />
-        <SaveButton
-          type="submit"
-          className="sp-primary sp-small"
-          disabled={busy || !value.trim()}
-          saving={busy}
-        >
-          Save
-        </SaveButton>
-      </div>
-      <small>Falcon keeps it in your system’s secret store.</small>
+      )}
     </div>
   );
 }
 
 function ApifySettings() {
-  const { data, go, run } = useDash();
-  const [token, setToken] = useState("");
+  const { go } = useDash();
   const [busy, setBusy] = useState(false);
-  const connection = data.connections.find(({ kind }) => kind === "apify");
   return (
     <div className="sp-stack">
       <Section title="API token">
-        {connection ? (
-          <SavedToken
-            id={connection.id}
-            label="Apify token"
-            trailing={
-              <button
-                type="button"
-                className="sp-ghost sp-compact-action"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await run({ type: "disconnect", id: connection.id });
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Remove token
-              </button>
-            }
-          />
-        ) : (
-          <form
-            className="sp-stack"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              const secret = token.trim();
-              if (!secret || busy) return;
-              setBusy(true);
-              try {
-                if (
-                  await run({
-                    type: "connection",
-                    kind: "apify",
-                    label: "Apify",
-                    secret,
-                  })
-                )
-                  setToken("");
-              } finally {
-                setBusy(false);
-              }
-            }}
-          >
-            <TokenEntry
-              label="Apify token"
-              value={token}
-              onChange={setToken}
-              busy={busy}
-            />
-          </form>
-        )}
+        <ConnectionCredential kind="apify" busy={busy} setBusy={setBusy} />
       </Section>
       <div className="sp-actions sp-actions-start">
         <button
@@ -574,92 +562,37 @@ function ApifySettings() {
 /* Jev */
 function JevSettings() {
   const { data, run } = useDash();
-  const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const connected = data.connections.some(({ kind }) => kind === "typesafe");
   const enabled = data.settings.jev ?? { sorting: false, inbox: false };
-  const subscription =
-    data.settings.provider === "claude" ? "Claude Code" : "Codex";
   return (
     <div className="sp-stack">
       <Section
         title="API key"
         note="Sorting sends posting and CV details to Jev. Inbox matching sends excerpts from new messages to check for application replies."
       >
-        {connected ? (
-          <SavedToken
-            id="typesafe"
-            label="Jev API key"
-            trailing={
-              <button
-                type="button"
-                className="sp-ghost sp-compact-action"
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await run({ type: "disconnect", id: "typesafe" });
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-              >
-                Remove key
-              </button>
-            }
-          />
-        ) : (
-          <form
-            className="sp-stack"
-            onSubmit={async (event) => {
-              event.preventDefault();
-              const secret = key.trim();
-              if (!secret || busy) return;
-              setBusy(true);
-              if (
-                await run({
-                  type: "connection",
-                  kind: "typesafe",
-                  label: "Jev",
-                  secret,
-                })
-              )
-                setKey("");
-              setBusy(false);
-            }}
-          >
-            <TokenEntry
-              label="Jev API key"
-              value={key}
-              onChange={setKey}
-              busy={busy}
-            />
-          </form>
-        )}
+        <ConnectionCredential kind="typesafe" busy={busy} setBusy={setBusy} />
       </Section>
-      <Section
-        title="Use Jev instead of your subscription"
-        note={`Each switch moves one task from your ${subscription} subscription to Jev. Turn it off to hand the task back.`}
-      >
+      <Section title="Tasks">
         <ul className="sp-list">
           {(
             [
               [
                 "sorting",
                 "Sorting jobs",
-                `Jev decides how well each posting fits, instead of ${subscription}. Postings and your CV details go to Jev.`,
+                "Jev accepts clear strong matches. Your sorting model checks all other jobs, including explicit German and experience requirements.",
               ],
               [
                 "inbox",
                 "Matching emails",
-                `Jev links replies to the right application, instead of ${subscription}. Emails that look like replies go to Jev.`,
+                "Jev links replies to the right application. Your inbox model checks uncertain replies.",
               ],
             ] as const
           ).map(([task, label, hint]) => (
             <li key={task}>
               <span>
                 <strong>{label}</strong>
-                <small>{connected ? hint : "Save an API key first."}</small>
+                <small>{connected ? hint : "Test your Jev API key first."}</small>
               </span>
               <Switch
                 on={connected && enabled[task]}

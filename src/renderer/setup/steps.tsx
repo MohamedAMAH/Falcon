@@ -267,6 +267,7 @@ export function KeyWithTest({
   onChange,
   onTest,
   verified = false,
+  testPassed = false,
 }: {
   label: string;
   placeholder?: string;
@@ -274,6 +275,7 @@ export function KeyWithTest({
   onChange: (value: string) => void;
   onTest: (key: string) => Promise<boolean>;
   verified?: boolean;
+  testPassed?: boolean;
 }) {
   const id = useId();
   const [testing, setTesting] = useState(false);
@@ -289,12 +291,12 @@ export function KeyWithTest({
           value={value}
           onChange={onChange}
           preventEnter
-          readOnly={testing}
+          readOnly={testing || testPassed}
         />
         <button
           type="button"
-          className="sp-primary sp-token-test"
-          disabled={!value.trim() || testing || verified}
+          className={cx("sp-primary sp-token-test", testPassed && "is-passed")}
+          disabled={!value.trim() || testing || verified || testPassed}
           onClick={async () => {
             setTesting(true);
             try {
@@ -304,12 +306,16 @@ export function KeyWithTest({
             }
           }}
         >
-          {testing ? (
+          {testPassed ? (
+            <Check size={15} className="sp-token-check" aria-hidden="true" />
+          ) : testing ? (
             <RefreshCw size={14} className="sp-spin" aria-hidden="true" />
           ) : (
             <PlugZap size={15} aria-hidden="true" />
           )}
-          {testing ? "Testing…" : "Test"}
+          <span aria-live="polite">
+            {testPassed ? "Passed" : testing ? "Testing…" : "Test"}
+          </span>
         </button>
       </div>
       {verified && (

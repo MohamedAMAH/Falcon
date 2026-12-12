@@ -357,11 +357,6 @@ button.sp-upload-filename:hover {
     animation: sp-slide-under 900ms var(--out);
   }
 }
-.sp-applying-note {
-  margin: var(--sp-attached-gap) 0 0;
-  @apply text-muted;
-  font-size: 0.8rem;
-}
 @keyframes sp-reveal-row {
   from {
     grid-template-rows: 0fr;
@@ -413,13 +408,6 @@ button.sp-upload-filename:hover {
   line-height: 1.45;
 }
 
-.sp-route-jev {
-  padding: 1px 8px;
-  @apply rounded-pill bg-lime-soft text-forest;
-  font-size: 0.72rem;
-  font-style: normal;
-  font-weight: 600;
-}
 /* A block that slides open and closed in place, like the reveal rows */
 .sp-collapse {
   @apply grid;

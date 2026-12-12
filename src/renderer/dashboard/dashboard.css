@@ -2577,6 +2577,15 @@
 .db-account-key .sp-credential-input {
   @apply flex-1 min-w-0;
 }
+.db-ai-routes {
+  @apply grid;
+  gap: 22px;
+}
+.db-ai-route-fields {
+  @apply grid items-start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 12px;
+}
 .db-ai .sp-collapse-body > .db-ai-context {
   max-width: 280px;
   padding-top: 2px;
@@ -2797,8 +2806,15 @@
 }
 
 /* Saved token: the input and its action share one line */
+.db-connection-credential .sp-token-line {
+  gap: 10px;
+}
+.db-connection-credential :is(.sp-token-test, .db-saved-token-remove) {
+  min-width: 7rem;
+  @apply justify-center;
+}
 .db-saved-token-row {
-  @apply flex items-center;
+  @apply flex items-stretch;
   gap: 10px;
 }
 .db-saved-token-row > .sp-credential-input {
@@ -2898,9 +2914,12 @@
   @apply justify-center;
 }
 .db-login-remove {
+  height: 34px;
+}
+.db-login-remove,
+.db-saved-token-remove {
   @apply inline-flex items-center;
   gap: 6px;
-  height: 34px;
   padding: 0 14px;
   @apply rounded-pill;
   background: var(--rust-soft, #f4e1d9);
@@ -2911,10 +2930,12 @@
     background 160ms var(--out),
     color 160ms var(--out);
 }
-.db-login-remove:hover:not(:disabled) {
+.db-login-remove:hover:not(:disabled),
+.db-saved-token-remove:hover:not(:disabled) {
   background: #efd0c3;
 }
-.db-login-remove:disabled {
+.db-login-remove:disabled,
+.db-saved-token-remove:disabled {
   opacity: 0.6;
 }
 .db-logins-foot {
