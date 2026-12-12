@@ -2114,17 +2114,6 @@
   margin-right: -10px;
   padding-right: 6px;
 }
-.db-scroll::-webkit-scrollbar {
-  width: 8px;
-}
-.db-scroll::-webkit-scrollbar-thumb {
-  border: 2px solid var(--card);
-  border-radius: 8px;
-  @apply bg-rule;
-}
-.db-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
 .db-fit .db-jobrows.is-fit,
 .db-fit .db-mini-log,
 .db-fit .db-runs {

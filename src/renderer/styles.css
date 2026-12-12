@@ -41,7 +41,60 @@ body {
 ::-webkit-scrollbar-thumb {
   border: 2px solid var(--page);
   border-radius: 10px;
-  @apply bg-sage;
+}
+/* Scrollbars inside cards match the dropdown menus: a thin pill thumb that
+   stops short of the card's rounded top and bottom edges. */
+:is(
+  .db-scroll,
+  .db-jobrows.is-fit,
+  .db-facets,
+  .db-list,
+  .db-reader-wrap,
+  .db-settings-content,
+  .pdf-pages,
+  .sp-cv-pdf-pages
+) {
+  overscroll-behavior: contain;
+}
+:is(
+  .db-scroll,
+  .db-jobrows.is-fit,
+  .db-facets,
+  .db-list,
+  .db-reader-wrap,
+  .db-settings-content,
+  .pdf-pages,
+  .sp-cv-pdf-pages
+)::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+:is(
+  .db-scroll,
+  .db-jobrows.is-fit,
+  .db-facets,
+  .db-list,
+  .db-reader-wrap,
+  .db-settings-content,
+  .pdf-pages,
+  .sp-cv-pdf-pages
+)::-webkit-scrollbar-track {
+  margin-block: 6px;
+  background: transparent;
+}
+:is(
+  .db-scroll,
+  .db-jobrows.is-fit,
+  .db-facets,
+  .db-list,
+  .db-reader-wrap,
+  .db-settings-content,
+  .pdf-pages,
+  .sp-cv-pdf-pages
+)::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  @apply rounded-pill;
+  background-clip: padding-box;
 }
 :focus-visible {
   outline: 2px solid var(--moss);
