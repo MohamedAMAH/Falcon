@@ -29,6 +29,7 @@ import {
   type Verdict,
 } from "./data";
 import type { Draft, FitBlocker, JobSummary } from "../../shared/types";
+import { opportunityLabel, type Opportunity } from "../../shared/opportunities";
 import { uploadedCvLayout } from "../../shared/setup-cv";
 import { Dropdown } from "../dropdown";
 import { JobList } from "./job-list";
@@ -58,6 +59,27 @@ const blockers = Object.entries(blockerLabels) as [FitBlocker, string][];
 type FitFilter = Verdict | FitBlocker;
 const sourceLabel = (name: string) =>
   name === "Bundesagentur für Arbeit" ? "Arbeitsagentur" : name;
+const kindColors = new Map(
+  ([
+    ["Werkstudent", "#c99a2e"],
+    ["Abschlussarbeit", "#8f6448"],
+    ["Vollzeit", "#6b7563"],
+    ["Teilzeit", "#98a08a"],
+    ["Minijob", "#879049"],
+    ["Midijob", "#4c6987"],
+    ["Aushilfe", "#57846f"],
+    ["Saisonarbeit", "#a46c3e"],
+    ["Praktikum", "#4c7887"],
+    ["Ausbildung", "#7b5675"],
+    ["Duales Studium", "#7b7daa"],
+    ["Traineeprogramm", "#a0573a"],
+    ["Promotionsstelle", "#556696"],
+    ["Freiwilligendienst", "#5d8a3a"],
+  ] satisfies [Opportunity, string][]).map(([kind, color]) => [
+    opportunityLabel(kind),
+    color,
+  ]),
+);
 
 function byBest(a: DashboardJob, b: DashboardJob) {
   return (
@@ -420,7 +442,7 @@ export function Jobs() {
                 key={place.name}
                 checked={placeFilter.includes(index)}
                 onClick={() => setPlaceFilter(toggle(placeFilter, index))}
-                dot={<b className={cx("db-rank", place.tone)}>{index + 1}</b>}
+                dot={<i className={cx("db-fdot is-place", place.tone)} aria-hidden />}
                 label={place.name}
                 count={counts.places.get(index) ?? 0}
               />
@@ -436,7 +458,13 @@ export function Jobs() {
                   key={kind}
                   checked={kindFilter.includes(kind)}
                   onClick={() => setKindFilter(toggle(kindFilter, kind))}
-                  dot={<i className="db-fdot is-source" />}
+                  dot={
+                    <i
+                      className="db-fdot"
+                      style={{ backgroundColor: kindColors.get(kind) }}
+                      aria-hidden
+                    />
+                  }
                   label={kind}
                   count={kindCounts.get(kind) ?? 0}
                 />

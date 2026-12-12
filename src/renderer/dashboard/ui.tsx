@@ -20,7 +20,7 @@ export function PlaceTag({ job }: { job: DashboardJob }) {
       className={cx("db-place", place.tone)}
       title={`${place.name} · ${place.hint}`}
     >
-      <b>{job.place + 1}</b>
+      <i className="db-fdot is-place" aria-hidden />
       {place.tone === "p-other" ? "Other" : place.name}
     </span>
   );

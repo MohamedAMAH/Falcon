@@ -530,27 +530,25 @@
   color: #fbfcf4;
   font-size: 0.66rem;
   font-weight: 700;
-  background: var(--p1);
+  background: var(--place-tone, var(--p1));
 }
-.db-place.p2 b {
-  background: var(--p2);
+:is(.db-place, .db-fdot.is-place).p2 {
+  --place-tone: var(--p2);
 }
-.db-place.p3 b {
-  background: var(--p3);
+:is(.db-place, .db-fdot.is-place).p3 {
+  --place-tone: var(--p3);
 }
-.db-place.p4 b {
-  background: var(--p4);
+:is(.db-place, .db-fdot.is-place):is(.p4, .p-favorite) {
+  --place-tone: var(--p4);
 }
-.db-place.p5 b {
-  background: var(--p5);
+:is(.db-place, .db-fdot.is-place).p5 {
+  --place-tone: var(--p5);
 }
-.db-place.p-favorite b,
-.db-rank.p-favorite {
-  background: var(--p4);
+.db-place.p-favorite b {
   color: var(--paper-hi);
 }
-.db-place.p-other b {
-  background: var(--p6);
+:is(.db-place, .db-fdot.is-place).p-other {
+  --place-tone: var(--p6);
 }
 
 /* Today */
@@ -1525,43 +1523,8 @@
 .db-fdot.is-german {
   background: var(--p4);
 }
-.db-fdot.is-werk {
-  background: #c28a2c;
-}
-.db-fdot.is-thesis {
-  background: #a0573a;
-}
-.db-fdot.is-full {
-  @apply bg-forest;
-}
-.db-fdot.is-part {
-  @apply bg-sage;
-}
-.db-rank {
-  @apply inline-grid;
-  place-items: center;
-  width: 17px;
-  height: 17px;
-  border-radius: 50%;
-  color: #fbfcf4;
-  font-size: 0.66rem;
-  font-weight: 700;
-  background: var(--p1);
-}
-.db-rank.p2 {
-  background: var(--p2);
-}
-.db-rank.p3 {
-  background: var(--p3);
-}
-.db-rank.p4 {
-  background: var(--p4);
-}
-.db-rank.p5 {
-  background: var(--p5);
-}
-.db-rank.p-other {
-  background: var(--p6);
+.db-fdot.is-place {
+  background: var(--place-tone, var(--p1));
 }
 
 /* Source cards */
