@@ -367,24 +367,40 @@ export async function sortJob(
             ? !experienceYears.test(quote) || optionalRequirement.test(quote)
             : !clearGermanRequirement(quote, candidateGerman))
         )
-          throw new ModelResponseError(
-            "The cited posting passage does not support a sorting blocker",
-            "Use only passages with the required numeric experience or the explicit German CEFR level above the candidate’s documented level. Drop unsupported blockers and reconsider the verdict.",
-          );
+          continue;
         blockers.push({ kind, quote });
       }
+      const droppedBlocker = blockers.length < claims.length;
+      if (
+        droppedBlocker &&
+        !blockers.length &&
+        decision.verdict === "Filtered out"
+      )
+        return null;
       return {
         verdict: blockers.length ? ("Filtered out" as const) : decision.verdict,
-        reason: decision.reason,
-        evidence: ids.map((id) => passages[id - 1]),
+        reason: droppedBlocker
+          ? blockers.length
+            ? "A requirement in the posting exceeds the qualifications documented in your CV."
+            : "Falcon kept the match after reviewing the cited requirements."
+          : decision.reason,
+        evidence: droppedBlocker
+          ? blockers.map(({ quote }) => quote)
+          : ids.map((id) => passages[id - 1]),
         ...(blockers.length && { blockers }),
         method: "subscription" as const,
       };
     },
     runner,
-    (decision) => decision.verdict,
+    (decision) => decision?.verdict,
     { task: "sorting", api },
   );
   if (store.job(id).decision?.method === "user") return;
-  store.decide(id, result);
+  store.decide(
+    id,
+    result,
+    result
+      ? null
+      : "The cited requirement needs verification. Review the posting to choose a verdict.",
+  );
 }

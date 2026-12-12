@@ -682,7 +682,7 @@ export async function requestModel<T>(
   schema: Json,
   validate: (value: unknown) => T,
   runner: SessionRunner = subscription,
-  acceptedVerdict?: (value: T) => Verdict,
+  acceptedVerdict?: (value: T) => Verdict | undefined,
   routing?: { task: ApiTask; api?: ModelApi; images?: readonly Buffer[] },
 ): Promise<T> {
   const route = routing && modelRoute(settings.modelApi, routing.task);
@@ -782,7 +782,7 @@ async function runValidatedModel<T>(
   schema: Json,
   validate: (value: unknown) => T,
   runner: SessionRunner,
-  acceptedVerdict?: (value: T) => Verdict,
+  acceptedVerdict?: (value: T) => Verdict | undefined,
   apiModel?: ApiModel,
 ): Promise<T> {
   if (prompt.length > settings.contextChars)

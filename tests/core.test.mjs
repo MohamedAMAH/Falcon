@@ -2281,6 +2281,24 @@ test("sorting keeps explicit experience and German requirements with their posti
     { kind: "german", quote: german },
     { kind: "seniority", quote: seniority },
   ]);
+  let mixedAttempts = 0;
+  await sortJob(store, job, settings, settings.preferences, async () => {
+    mixedAttempts++;
+    return model({
+      verdict: "Filtered out",
+      reason: "Both requirements exceed the candidate’s qualifications.",
+      passages: [1, 2],
+      blockers: [
+        { kind: "german", passage: 1 },
+        { kind: "seniority", passage: 1 },
+      ],
+    });
+  });
+  assert.equal(mixedAttempts, 1);
+  assert.equal(store.job(job).decision.verdict, "Filtered out");
+  assert.deepEqual(store.job(job).decision.blockers, [
+    { kind: "german", quote: german },
+  ]);
   for (const [index, [description, kind]] of [
     ["Sehr gute Deutschkenntnisse in Wort und Schrift.", "german"],
     ["Deutschkenntnisse auf Niveau B2 oder C1.", "german"],
@@ -2295,17 +2313,18 @@ test("sorting keeps explicit experience and German requirements with their posti
     });
     let attempts = 0;
     await sortJob(store, id, settings, settings.preferences, () => {
-      const blockers = ++attempts === 1 ? [{ kind, passage: 1 }] : [];
+      attempts++;
       return model({
-        verdict: blockers.length ? "Filtered out" : "Possible match",
+        verdict: "Filtered out",
         reason: "Check the requirement.",
         passages: [1],
-        blockers,
+        blockers: [{ kind, passage: 1 }],
       });
     });
-    assert.equal(attempts, 2);
-    assert.equal(store.job(id).decision.verdict, "Possible match");
-    assert.equal(store.job(id).decision.blockers, undefined);
+    assert.equal(attempts, 1);
+    assert.equal(store.job(id).decision, null);
+    assert.match(store.job(id).review, /cited requirement needs verification/);
+    assert.equal(store.sessions()[0].verdict, undefined);
   }
 });
 
@@ -2348,23 +2367,23 @@ test("sorting binds CEFR levels to the language named in the posting", async (t)
       settings.preferences,
       (_settings, prompt) => {
         assert.ok(prompt.includes(`[2] ${requirement}`), requirement);
-        const firstAttempt = ++attempts === 1;
+        attempts++;
         return model({
-          verdict: firstAttempt ? "Filtered out" : "Possible match",
+          verdict: "Filtered out",
           reason: "Check the language requirement in the posting.",
           passages: [2],
-          blockers: firstAttempt ? [{ kind: "german", passage: 2 }] : [],
+          blockers: [{ kind: "german", passage: 2 }],
         });
       },
     );
-    assert.equal(attempts, blocked ? 1 : 2, requirement);
+    assert.equal(attempts, 1, requirement);
     assert.equal(
-      store.job(id).decision.verdict,
-      blocked ? "Filtered out" : "Possible match",
+      store.job(id).decision?.verdict,
+      blocked ? "Filtered out" : undefined,
       requirement,
     );
     assert.deepEqual(
-      store.job(id).decision.blockers,
+      store.job(id).decision?.blockers,
       blocked ? [{ kind: "german", quote: requirement }] : undefined,
       requirement,
     );
