@@ -81,20 +81,15 @@ export function SearchScreen() {
     <div className="db-page">
       <PageHead
         title="Search"
-        note="Choose the fields, job types and places Falcon searches, and how long it waits between searches."
+        note="Choose the fields, job types and places Falcon searches."
       />
       <UserForm form={LiveSearch} />
     </div>
   );
 }
 
-export function TailoringSettings() {
-  const { data } = useDash();
-  const title =
-    data.settings.profile.cvMode === "original-pdf"
-      ? "Application documents"
-      : "Tailoring";
-  return <UserForm form={TailoringForm} title={title} collapseSave />;
+export function ProfilePreferences() {
+  return <UserForm form={TailoringForm} title="Preferences" collapseSave />;
 }
 
 function TailoringForm({ data, onSave, onDirtyChange }: UserFormProps) {

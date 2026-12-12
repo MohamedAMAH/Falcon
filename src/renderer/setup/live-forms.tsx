@@ -438,8 +438,14 @@ export function LiveSearch({
   );
   const [tried, setTried] = useState(false);
   const fields = normalizeFields(prefs.occupations);
+  const preferences = {
+    ...data.settings.preferences,
+    occupations: fields,
+    opportunities: prefs.opportunities,
+    places: prefs.places,
+  };
   const dirty =
-    JSON.stringify(prefs) !== JSON.stringify(data.settings.preferences);
+    JSON.stringify(preferences) !== JSON.stringify(data.settings.preferences);
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   const patch = (change: Partial<Preferences>) =>
     update((current) => ({
@@ -455,7 +461,7 @@ export function LiveSearch({
         event.preventDefault();
         setTried(true);
         if (!fields.length) return;
-        void onSave({ preferences: { ...prefs, occupations: fields } });
+        void onSave({ preferences });
       }}
     >
       {tried && !fields.length && (
@@ -495,17 +501,6 @@ export function LiveSearch({
         onChange={(places) => patch({ places })}
       />
 
-      {!inSetup && (
-        <Question
-          title="How often should Falcon search?"
-          hint="The wait starts when a search finishes. Paid sources spend their results on every search."
-        >
-          <IntervalChoices
-            value={prefs.intervalMinutes}
-            onChange={(intervalMinutes) => patch({ intervalMinutes })}
-          />
-        </Question>
-      )}
     </form>
   );
 }

@@ -14,7 +14,7 @@ import { date, languageName, SaveActions, SaveButton } from "../ui";
 import { CvPreview } from "./cv-preview";
 import { cx, useDash } from "./state";
 import { Panel, SegPill } from "./ui";
-import { TailoringSettings } from "./you";
+import { ProfilePreferences } from "./you";
 
 type AttachmentKind = Exclude<DocumentRecord["kind"], "cv">;
 
@@ -293,7 +293,7 @@ export function ProfileScreen() {
               )}
           </Panel>
           <Attachments />
-          <TailoringSettings />
+          <ProfilePreferences />
         </div>
 
         <Panel
