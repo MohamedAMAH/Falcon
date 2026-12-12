@@ -3335,6 +3335,39 @@ test("fixture inbox catches up independently, saves a delayed receipt, and clear
   );
 });
 
+test("quoted verification mail does not override the newest application reply", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const id = seed(store);
+  const job = store.job(id);
+  const candidates = [{
+    job,
+    application: { ...newApplication(id, job.url, null), reference: "TEST-1002" },
+  }];
+  const newest = "We have decided not to proceed with your application TEST-1002.";
+  for (const history of [
+    "----- Earlier email -----\nPlease verify your email.",
+    "On Wednesday,\nRecruiting wrote:\nPlease verify your email.",
+    "Am Mittwoch schrieb Recruiting:\nBitte geben Sie den Verifizierungscode ein.",
+    "> Please verify your email.",
+  ]) {
+    const result = await matchMail(store, {
+      id: "mail",
+      thread: "thread",
+      date: "2026-11-10T12:00:00Z",
+      from: "hiring@example.com",
+      subject: "Re: Verification code",
+      body: `${newest}\n\n${history}`,
+    }, candidates, async (_settings, prompt) => {
+      const request = JSON.parse(prompt.split("\n").at(-1));
+      assert.equal(request.text, newest);
+      assert.equal(request.jobs[0].referenceMatch, true);
+      return model({ kind: "rejection", jobId: id });
+    });
+    assert.deepEqual(result, { kind: "rejection", jobId: id });
+  }
+});
+
 test("inbox matching reviews messages with and without local hints", async () => {
   const store = new Store(":memory:");
   const settings = store.settings();
