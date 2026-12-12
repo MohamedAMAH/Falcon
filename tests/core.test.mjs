@@ -21,6 +21,10 @@ import {
   SETUP_STEP,
 } from "../dist/desktop/shared/types.js";
 import { xingSearchPlan } from "../dist/desktop/main/xing.js";
+import {
+  plainCompany,
+  plainTitle,
+} from "../dist/desktop/main/job-identity.js";
 import { agencyQueries } from "../dist/desktop/main/agency.js";
 import {
   fields,
@@ -801,6 +805,97 @@ async function until(check) {
   }
   assert.fail("Condition was never reached");
 }
+
+test("duplicate titles match across gender tag styles but keep real bracket words", () => {
+  const store = new Store(":memory:");
+  const id = seed(store, { title: "Backend Developer (m/w/d)" });
+  for (const [index, title] of [
+    "Backend Developer (w/m/d)",
+    "Backend Developer (d/m/w)",
+    "Backend Developer (gn*)",
+    "Backend Developer (all genders)",
+    "Backend Developer m/w/d",
+  ].entries())
+    assert.equal(
+      store.ingest(
+        posting({ title, externalId: "g" + index, url: "https://b.example/" + index }),
+      ).jobId,
+      id,
+      title,
+    );
+  const german = seed(store, { title: "Softwareentwickler (m/w/d)", externalId: "de" });
+  assert.equal(
+    store.ingest(
+      posting({ title: "Softwareentwickler*in", externalId: "de2", url: "https://b.example/de" }),
+    ).jobId,
+    german,
+  );
+  for (const title of ["Backend Developer (Mobile)", "Backend Developer (München)"])
+    assert.notEqual(
+      store.ingest(posting({ title, externalId: title, url: "https://b.example/" + title })).jobId,
+      id,
+      title,
+    );
+  assert.equal(plainTitle("LinkedIn Ads Manager"), "LinkedIn Ads Manager");
+  store.db.close();
+});
+
+test("duplicate companies match without legal forms", () => {
+  const store = new Store(":memory:");
+  const id = seed(store, { company: "Acme GmbH & Co. KG" });
+  for (const company of ["Acme", "ACME GmbH", "Acme Deutschland GmbH", "Acme Ltd."])
+    assert.equal(
+      store.ingest(
+        posting({ company, externalId: company, url: "https://c.example/" + company }),
+      ).jobId,
+      id,
+      company,
+    );
+  assert.equal(plainCompany("Verein für Daten e.V."), "verein-fur-daten");
+  assert.notEqual(
+    store.ingest(posting({ company: "Acme Labs", externalId: "labs", url: "https://c.example/labs" })).jobId,
+    id,
+  );
+  store.db.close();
+});
+
+test("duplicate places match when they overlap", () => {
+  const store = new Store(":memory:");
+  const id = seed(store, { places: ["Dortmund"] });
+  const add = (places, key) =>
+    store.ingest(
+      posting({ places, source: "board-" + key, externalId: key, url: "https://p.example/" + key }),
+    ).jobId;
+  assert.equal(add(["Dortmund", "Remote"], "a"), id);
+  assert.equal(add(["44137 Dortmund", "Germany"], "b"), id);
+  assert.equal(add(["Berlin", "Dortmund"], "c"), id);
+  assert.equal(add(["Deutschland"], "d"), id);
+  const berlin = add(["Berlin"], "e");
+  assert.notEqual(berlin, id);
+  const unknown = add([], "f");
+  assert.ok(![id, berlin].includes(unknown));
+  assert.equal(add(["Remote"], "g"), unknown);
+  store.db.close();
+});
+
+test("saved job keys are recomputed without places", async () => {
+  const root = await mkdtemp(join(tmpdir(), "falcon-job-keys-"));
+  const file = join(root, "store.sqlite");
+  const old = new Store(file);
+  const id = old.ingest(posting({ title: "Data Engineer (w/m/d)" })).jobId;
+  old.run("UPDATE jobs SET fingerprint='example-systems|data-engineer-w-m-d|dortmund'");
+  old.db.exec("PRAGMA user_version=27");
+  old.db.close();
+  const store = new Store(file);
+  assert.equal(
+    store.ingest(
+      posting({ title: "Data Engineer (m/w/d)", externalId: "new", url: "https://k.example/" }),
+    ).jobId,
+    id,
+  );
+  store.db.close();
+  await rm(root, { recursive: true, force: true });
+});
 
 test("overlapping job routes preserve full postings and newest comes first", () => {
   const store = new Store(":memory:");

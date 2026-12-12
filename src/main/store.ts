@@ -26,6 +26,7 @@ import { employerSources, isEmployer } from "../shared/employers.js";
 import { normalizeResume, normalizeSections } from "../shared/resume.js";
 import { preferredOpportunityTypes } from "../shared/opportunities.js";
 import { normalizeFields } from "../shared/occupations.js";
+import { jobKey, sameJob } from "./job-identity.js";
 
 const encode = JSON.stringify;
 const decode = <T>(value: unknown): T => JSON.parse(String(value)) as T;
@@ -563,6 +564,20 @@ export class Store {
         this.db.exec("PRAGMA user_version=27");
       });
     }
+    if (this.row("PRAGMA user_version")?.user_version === 27) {
+      this.atomic(() => {
+        // Job keys no longer include places, gender tags or legal forms.
+        for (const row of this.rows(
+          "SELECT id,json_extract(data,'$.company') AS company,json_extract(data,'$.title') AS title FROM jobs",
+        ))
+          this.run(
+            "UPDATE jobs SET fingerprint=? WHERE id=?",
+            jobKey(String(row.company ?? ""), String(row.title ?? "")),
+            Number(row.id),
+          );
+        this.db.exec("PRAGMA user_version=28");
+      });
+    }
     // This connection owns the live feed. SQLite rolls its journal back with the write.
     this.db.exec(`
       CREATE TEMP TABLE live_changes (version INTEGER PRIMARY KEY, job_id INTEGER, task_id INTEGER);
@@ -735,27 +750,33 @@ export class Store {
   ingest(posting: Posting) {
     const route = posting.route ? canonicalRoute(posting.route) : null;
     const url = canonicalRoute(posting.url);
-    const fingerprint =
-      posting.company && posting.title
-        ? [
-            posting.company,
-            posting.title.replace(/\((?:m[^)]{1,12}|all genders)\)/gi, ""),
-            ...[...posting.places].sort(),
-          ]
-            .map(slug)
-            .join("|")
-        : "";
+    const fingerprint = jobKey(posting.company ?? "", posting.title ?? "");
     const origin = this.row(
       "SELECT job_id FROM origins WHERE source=? AND external_id=?",
       posting.source,
       posting.externalId,
     );
-    const duplicate = this.row(
-      "SELECT id FROM jobs WHERE route=? OR (fingerprint=? AND fingerprint<>'') ORDER BY id LIMIT 1",
+    const sameRoute = this.row(
+      "SELECT id FROM jobs WHERE route=? ORDER BY id LIMIT 1",
       route ?? url,
-      fingerprint,
-    );
-    const id = Number(origin?.job_id ?? duplicate?.id ?? 0);
+    )?.id;
+    const sameKey = fingerprint
+      ? sameJob(
+          posting.places,
+          this.rows(
+            "SELECT id,json_extract(data,'$.places') AS places FROM jobs WHERE fingerprint=? ORDER BY id",
+            fingerprint,
+          ).map((row) => ({
+            id: Number(row.id),
+            places: row.places ? decode<string[]>(row.places) : [],
+          })),
+        )
+      : undefined;
+    const duplicate = [sameRoute, sameKey]
+      .map(Number)
+      .filter(Boolean)
+      .sort((a, b) => a - b)[0];
+    const id = Number(origin?.job_id ?? duplicate ?? 0);
     let jobId = id;
     const normalized = { ...posting, route, url };
     let completed = posting.complete && !id;
