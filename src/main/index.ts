@@ -125,6 +125,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const project = resolve(here, "../../..");
 const assets = join(project, "assets");
 const testRoot = process.env.FALCON_TEST_ROOT;
+const startupArgs = ["--start-in-tray"];
 app.setName(appInfo.productName);
 if (testRoot) {
   app.setPath("userData", resolve(testRoot));
@@ -1033,7 +1034,8 @@ async function run(command: Command) {
     case "launch-at-login":
       if (process.platform !== "win32" || !app.isPackaged)
         throw new Error("Start with Windows is available in installed Falcon.");
-      app.setLoginItemSettings({ openAtLogin: command.enabled });
+      app.setLoginItemSettings({ openAtLogin: command.enabled, args: startupArgs });
+      store.notifySnapshotChanged();
       return;
     case "decision": {
       const job = store.reviewableJob(command.id);
@@ -1742,7 +1744,11 @@ async function initialize() {
         inboxChecking,
         nextInboxAt: nextMail ? new Date(nextMail).toISOString() : null,
         ...(process.platform === "win32" && app.isPackaged
-          ? { launchAtLogin: app.getLoginItemSettings().openAtLogin }
+          ? {
+              launchAtLogin: app.getLoginItemSettings({
+                args: startupArgs,
+              }).executableWillLaunchAtLogin,
+            }
           : {}),
       };
       const incremental =
@@ -1928,6 +1934,11 @@ async function initialize() {
   window.on("maximize", sendWindowState);
   window.on("unmaximize", sendWindowState);
   window.once("ready-to-show", () => {
+    if (
+      tray &&
+      process.argv.includes(startupArgs[0]) &&
+      store.settings().step >= ONBOARDING_COMPLETE
+    ) return;
     window?.maximize();
     present();
   });
