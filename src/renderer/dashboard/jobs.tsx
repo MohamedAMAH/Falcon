@@ -165,7 +165,6 @@ export function Jobs() {
     jobs: catalog,
     preferredKinds,
     data,
-    run,
     rankedPlaces: places,
     sources,
     selected,
@@ -335,14 +334,6 @@ export function Jobs() {
               : `${visible.length} shown · sorted by ${sort === "best" ? "fit, then your place order" : "posting date"}`}
           </p>
         </div>
-        <button
-          type="button"
-          className="db-link"
-          disabled={!jobs.length}
-          onClick={() => void run({ type: "recheck" })}
-        >
-          <RefreshCw size={13} /> Recheck existing postings
-        </button>
       </header>
 
       <div className="db-toolbar">

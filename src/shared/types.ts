@@ -550,7 +550,6 @@ export type Command =
       id: string;
       patch: Partial<Pick<SourceConfig, "enabled" | "budget">>;
     }
-  | { type: "recheck" }
   | { type: "pause"; lane: Lane; paused: boolean }
   | { type: "pause-all"; paused: boolean }
   | { type: "pause-stage"; stage: "search" | "inbox"; paused: boolean }

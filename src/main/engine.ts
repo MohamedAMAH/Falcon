@@ -351,17 +351,6 @@ export class Engine {
     }
   }
 
-  recheck() {
-    const jobs = this.store
-      .jobs()
-      .filter((job) => job.decision?.method !== "user");
-    for (const job of jobs) this.store.enqueue("sorting", job.id);
-    this.store.event(
-      `Queued ${jobs.length} ${jobs.length === 1 ? "posting" : "postings"} for sorting.`,
-    );
-    this.tick();
-  }
-
   tick() {
     const settings = this.store.settings();
     const off = this.stagesOff();

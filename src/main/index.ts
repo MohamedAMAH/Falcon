@@ -942,8 +942,6 @@ async function run(command: Command) {
           store.event("The search failed. See Sources for details.", true),
         );
       return;
-    case "recheck":
-      return engine.recheck();
     case "source-config": {
       const { id, patch } = command;
       const { sources } = store.settings();
