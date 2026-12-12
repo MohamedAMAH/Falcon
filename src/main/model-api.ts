@@ -19,7 +19,7 @@ import type { Store } from "./store.js";
 
 type Json = Record<string, unknown>;
 const outputLimits: Record<ApiTask, number> = {
-  sorting: 1024,
+  sorting: 2048,
   inbox: 1024,
   applying: 4096,
   tailoring: 16_384,
