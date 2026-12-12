@@ -883,10 +883,7 @@ export function WorkflowScreen() {
       <header className="db-head">
         <div>
           <h1>Workflow</h1>
-          <p>
-            Follow each job from search to inbox. Click a step to switch it on
-            or off, and pause one when you need a break.
-          </p>
+          <p>Control each step from search to inbox.</p>
         </div>
       </header>
 
