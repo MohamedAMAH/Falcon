@@ -1,0 +1,153 @@
+// Rules for recognizing the same job when two postings have different links.
+
+const slug = (value: string) =>
+  value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "");
+
+const genderWords = new Set([
+  "m",
+  "w",
+  "f",
+  "d",
+  "x",
+  "i",
+  "a",
+  "div",
+  "divers",
+  "diverse",
+  "gn",
+  "mwd",
+  "wmd",
+  "mfd",
+  "mfx",
+  "fmd",
+  "dmw",
+  "mwx",
+  "all",
+  "alle",
+  "gender",
+  "genders",
+  "geschlechter",
+]);
+const isGenderTag = (inner: string) => {
+  const words = inner
+    .toLowerCase()
+    .split(/[\s/|,*.:-]+|\bund\b|\band\b/)
+    .filter(Boolean);
+  return words.length > 0 && words.every((word) => genderWords.has(word));
+};
+
+/** The title without gender tags such as (m/w/d), (w/m/d), (gn*) or Entwickler*in. */
+export function plainTitle(title: string) {
+  return title
+    .replace(/[([]([^)\]]{1,30})[)\]]/g, (tag, inner: string) =>
+      isGenderTag(inner) ? " " : tag,
+    )
+    .replace(
+      /(^|[\s,–-])[mwfdx]\s*\/\s*[mwfdx](?:\s*\/\s*[mwfdxi])*\*?(?=$|[\s,])/gi,
+      "$1",
+    )
+    .replace(/(\p{Ll})[*:_/]in(?:nen)?(?=$|[^\p{L}])/gu, "$1");
+}
+
+const legalForms = new Set([
+  "gmbh",
+  "mbh",
+  "ag",
+  "se",
+  "kg",
+  "kgaa",
+  "ug",
+  "haftungsbeschrankt",
+  "ev",
+  "eg",
+  "ohg",
+  "gbr",
+  "co",
+  "inc",
+  "incorporated",
+  "llc",
+  "ltd",
+  "limited",
+  "plc",
+  "corp",
+  "corporation",
+  "bv",
+  "nv",
+  "sa",
+  "sas",
+  "sarl",
+  "spa",
+  "ab",
+  "oy",
+  "pty",
+  "lp",
+  "llp",
+  "deutschland",
+  "germany",
+]);
+
+/** The company name without legal forms and a trailing country, such as GmbH & Co. KG. */
+export function plainCompany(company: string) {
+  const words = slug(
+    company.replace(/\b(\p{L})\.\s?(\p{L})\.?(?=\s|$|,)/gu, "$1$2"),
+  ).split("-");
+  while (words.length > 1 && legalForms.has(words.at(-1)!)) words.pop();
+  return words.join("-");
+}
+
+/** Company and title, the part of a job's identity that must match exactly. */
+export function jobKey(company: string, title: string) {
+  if (!company.trim() || !title.trim()) return "";
+  const key = [plainCompany(company), slug(plainTitle(title))];
+  return key.every(Boolean) ? key.join("|") : "";
+}
+
+const nowhere =
+  /^(?:remote|hybrid|home-?office|mobil(?:es-arbeiten)?|deutschland|germany|bundesweit|deutschlandweit|de|europe|europa|eu)$/;
+
+/** City names only: no postal codes, regions after a comma, countries or remote markers. */
+export function jobPlaces(places: string[]) {
+  return new Set(
+    places
+      .map((place) =>
+        slug(
+          place
+            .split(",")[0]
+            .replace(/\b\d{4,5}\b/g, "")
+            .replace(/\((?:remote|hybrid|home.?office)[^)]*\)/gi, ""),
+        ),
+      )
+      .filter((place) => place && !nowhere.test(place)),
+  );
+}
+
+/**
+ * Picks the job a posting belongs to among jobs with the same key, oldest first.
+ * Places that overlap decide it. A posting or job without a city only joins when
+ * that choice is unambiguous.
+ */
+export function sameJob(
+  places: string[],
+  candidates: { id: number; places: string[] }[],
+) {
+  const wanted = jobPlaces(places);
+  const known = candidates.map((candidate) => ({
+    id: candidate.id,
+    places: jobPlaces(candidate.places),
+  }));
+  const overlap = known.find((candidate) =>
+    [...candidate.places].some((place) => wanted.has(place)),
+  );
+  if (overlap) return overlap.id;
+  if (!wanted.size)
+    return known.length === 1
+      ? known[0].id
+      : known.find((candidate) => !candidate.places.size)?.id;
+  if (known.length === 1 && !known[0].places.size) return known[0].id;
+  return undefined;
+}
