@@ -7,21 +7,17 @@ import {
   ClipboardList,
   ListChecks,
   FileUser,
-  Pause,
-  Play,
+  Gauge,
   Plug,
   Rss,
   RefreshCw,
   Search,
   Sun,
-  MapPinned,
-  Workflow,
   Route,
-  FileSearch,
 } from "lucide-react";
 import logo from "../../../assets/falcon.svg";
 import { ErrorMessage, stamp, type ScreenProps } from "../ui";
-import { fromSnapshot, laneLabels, workflowStages } from "./live";
+import { fromSnapshot, workflowStages } from "./live";
 import {
   cx,
   createDashboardNavigation,
@@ -32,7 +28,6 @@ import {
 } from "./state";
 import { easeOut } from "../navigation-motion";
 import { Today } from "./today";
-import { AutomationPreview, ProfilePreview, SearchPreview } from "./previews";
 import { Jobs } from "./jobs";
 import { Applications } from "./applications";
 import { Activity, Sources } from "./system";
@@ -40,6 +35,7 @@ import { ConnectionsScreen } from "./connections";
 import { ProfileScreen } from "./profile";
 import { AnswersScreen, SearchScreen } from "./you";
 import { WorkflowScreen } from "./workflow";
+import { UsagePreview } from "./usage-preview";
 
 const nav = [
   { id: "today", label: "Today", icon: Sun, group: "WORK" },
@@ -57,24 +53,7 @@ const nav = [
   { id: "connections", label: "Connections", icon: Plug, group: "SYSTEM" },
   { id: "sources", label: "Sources", icon: Rss, group: "SYSTEM" },
   { id: "activity", label: "Activity", icon: ActivityIcon, group: "SYSTEM" },
-  {
-    id: "profile-preview",
-    label: "Profile preview",
-    icon: FileSearch,
-    group: "PREVIEW",
-  },
-  {
-    id: "search-preview",
-    label: "Search preview",
-    icon: MapPinned,
-    group: "PREVIEW",
-  },
-  {
-    id: "automation-preview",
-    label: "Automation preview",
-    icon: Workflow,
-    group: "PREVIEW",
-  },
+  { id: "usage-preview", label: "Usage preview", icon: Gauge, group: "PREVIEW" },
 ] as const;
 
 const order = (screen: Screen) => nav.findIndex((item) => item.id === screen);
@@ -180,14 +159,7 @@ export function Dashboard({
   const latest = data.searches[0];
   const searching = latest?.finished === null;
   const stages = workflowStages(data);
-  const enabledStages = Object.values(stages).filter((stage) => stage.on);
-  const paused =
-    enabledStages.length > 0 && enabledStages.every((stage) => stage.paused);
-  const active = sources.filter((source) => source.state !== "off");
-  const healthy = active.filter(
-    (source) => source.state === "ok" || source.state === "limited",
-  ).length;
-  const failed = active.filter((source) => source.state === "failed").length;
+  const failed = sources.filter((source) => source.state === "failed").length;
   const completed =
     latest?.results.filter(
       (result) => result.state !== "pending" && result.state !== "running",
@@ -406,54 +378,12 @@ export function Dashboard({
           {screen === "sources" && <Sources />}
           {screen === "connections" && <ConnectionsScreen />}
           {screen === "activity" && <Activity />}
-          {screen === "profile-preview" && <ProfilePreview />}
-          {screen === "search-preview" && <SearchPreview />}
-          {screen === "automation-preview" && <AutomationPreview />}
           {screen === "profile" && <ProfileScreen />}
           {screen === "search" && <SearchScreen />}
           {screen === "answers" && <AnswersScreen />}
           {screen === "workflow" && <WorkflowScreen />}
+          {screen === "usage-preview" && <UsagePreview />}
         </m.main>
-        <footer className="db-statusbar">
-          <span className="db-status-item">
-            <i
-              className={cx(
-                "db-live",
-                searching ? "is-running" : paused && "is-paused",
-              )}
-            />
-            {paused && !searching ? "Background work paused" : searchStatus}
-          </span>
-          <span className={cx("db-status-item", failed > 0 && "is-alert")}>
-            {failed
-              ? `${failed} of ${active.length} sources failed`
-              : latest
-                ? `${healthy} of ${active.length} sources working`
-                : `${active.length} sources enabled`}
-          </span>
-          <span className="db-status-item">
-            {Object.entries(laneLabels)
-              .map(
-                ([lane, label]) =>
-                  `${label} ${data.queues.filter((task) => task.lane === lane && task.state === "running").length}`,
-              )
-              .join(" · ")}
-          </span>
-          <button
-            type="button"
-            className="db-status-button"
-            disabled={!enabledStages.length}
-            onClick={() => void run({ type: "pause-all", paused: !paused })}
-          >
-            {paused ? <Play size={13} /> : <Pause size={13} />}
-            {paused ? "Resume all" : "Pause all"}
-          </button>
-          {data.providerPause && (
-            <span className="db-status-item db-status-end is-alert">
-              Subscription paused until {stamp(data.providerPause)}
-            </span>
-          )}
-        </footer>
       </div>
     </DashContext.Provider>
   );
