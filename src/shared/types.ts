@@ -434,6 +434,12 @@ export interface SourceResult {
   message: string;
 }
 
+export interface SourceCheck {
+  afterRun: number;
+  state: "checking" | "ready" | "failed";
+  error?: string;
+}
+
 export interface SearchRun {
   id: number;
   started: string;
@@ -508,6 +514,7 @@ export interface Snapshot {
   activity: { message: string; at: string; error: boolean }[];
   sessions: SessionLog[];
   searches: SearchRun[];
+  sourceChecks?: Record<string, SourceCheck>;
   reminders: number[];
   jobsSeenThrough?: number;
   jobsSeenByType?: Partial<Record<Opportunity, number>>;

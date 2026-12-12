@@ -51,6 +51,7 @@ export function Sources() {
       (source) =>
         id === "all" ||
         source.state === id ||
+        (id === "failed" && source.retrying && source.state !== "off") ||
         (id === "ok" && source.state === "limited"),
     );
   return (
@@ -253,11 +254,13 @@ function SearchHistory() {
 }
 
 function SourceCard({ source }: { source: Source }) {
-  const { data, searching, browseSource, run } = useDash();
+  const { searching, browseSource, run } = useDash();
   const [budget, setBudget] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [retryPending, setRetryPending] = useState(false);
   const on = source.state !== "off";
   const current = source.state;
+  const retrying = retryPending || source.retrying;
   return (
     <article className={cx("db-source-card", `is-${current}`)}>
       <header>
@@ -265,9 +268,16 @@ function SourceCard({ source }: { source: Source }) {
           <h2>{source.name}</h2>
           <small>{source.kind}</small>
         </div>
-        <span className={cx("db-health", `is-${current}`)}>
-          <i className={cx("db-health-dot", `is-${current}`)} />
-          {healthWord[current]}
+        <span
+          className={cx("db-health", retrying ? "is-running" : `is-${current}`)}
+        >
+          <i
+            className={cx(
+              "db-health-dot",
+              retrying ? "is-running" : `is-${current}`,
+            )}
+          />
+          {retrying ? "Checking" : healthWord[current]}
         </span>
       </header>
       <div className="db-source-figures">
@@ -282,24 +292,48 @@ function SourceCard({ source }: { source: Source }) {
       </div>
       {source.lastRun && (
         <p className="db-source-note">
-          Last search {source.lastRun}
+          {source.lastRunWasRetry ? "Last retry" : "Last search"}{" "}
+          {source.lastRun}
           {source.note && ` · ${source.note}`}
         </p>
       )}
-      {current === "failed" ? (
-        <div className="db-source-error">
-          {source.error && <p>{source.error}</p>}
+      {source.retryable || retrying ? (
+        <div className={retrying ? "db-source-retry" : "db-source-error"}>
+          {!retrying && source.error && <p>{source.error}</p>}
           <button
             type="button"
             className="db-button db-button-small"
-            disabled={searching || !!data.searchPaused || !!data.stagesOff?.search}
-            onClick={() => void run({ type: "retry-source", id: source.id })}
+            disabled={searching || retrying || busy}
+            onClick={async () => {
+              setRetryPending(true);
+              try {
+                await run({ type: "retry-source", id: source.id });
+              } finally {
+                setRetryPending(false);
+              }
+            }}
           >
-            <RefreshCw size={13} /> Retry
+            <RefreshCw size={13} className={retrying ? "db-spin" : undefined} />
+            {retrying ? "Checking…" : "Retry"}
           </button>
+          {!retrying && source.retryFailed && (
+            <small className="db-source-retry-hint">
+              {on
+                ? "Turn this source off and try again tomorrow."
+                : "Try again tomorrow."}
+            </small>
+          )}
         </div>
       ) : (
         source.error && <p className="db-source-note">{source.error}</p>
+      )}
+      {!retrying && source.retrySucceeded && (
+        <p className="db-source-note" role="status">
+          {source.paid ? "Apify actor is reachable." : "Check passed."}{" "}
+          {on
+            ? "Included in the next search."
+            : "Turn this source on to include it in the next search."}
+        </p>
       )}
       {source.paid && (
         <form

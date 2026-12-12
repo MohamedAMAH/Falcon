@@ -33,6 +33,7 @@ import {
   rememberPortalLogin,
 } from "../dist/desktop/main/portal-logins.js";
 import {
+  checkSource,
   collectSource,
   inspectHtml,
   parseApify,
@@ -1782,6 +1783,7 @@ test("XING reuses verified saved details across restarts and refreshes changed a
     const settings = store.settings();
     store.set("settings", {
       ...settings,
+      sources: settings.sources.filter(({ id }) => id === "xing"),
       preferences: {
         ...settings.preferences,
         occupations: ["Kotlin"],
@@ -1795,7 +1797,7 @@ test("XING reuses verified saved details across restarts and refreshes changed a
       { tailoring: noop, applying: noop },
       options,
     );
-    await engine.search("xing");
+    await engine.search();
     const [result] = store.searches()[0].results;
     assert.equal(result.state, "complete");
     return result.count;
@@ -1895,7 +1897,11 @@ test("XING prioritizes exact searches and rotates wider scopes and follow-ups ac
       { name: "Deutschland", kind: "region", modes: ["remote"] },
     ],
   };
-  store.set("settings", { ...settings, preferences });
+  store.set("settings", {
+    ...settings,
+    preferences,
+    sources: settings.sources.filter(({ id }) => id === "xing"),
+  });
   const searches = [];
   const options = {
     credential: () => null,
@@ -1935,7 +1941,7 @@ test("XING prioritizes exact searches and rotates wider scopes and follow-ups ac
       { tailoring: noop, applying: noop },
       options,
     );
-    await engine.search("xing");
+    await engine.search();
     const [result] = store.searches()[0].results;
     assert.deepEqual([result.state, result.pages], ["complete", 30]);
     return searches.splice(0);
@@ -2810,16 +2816,15 @@ test("search schedules from collection completion and saves the criteria for eac
     ...store.settings(),
     sources: [retry, { ...settings.sources[1], enabled: true }],
   });
-  const retryRun = engine.search(retry.id);
-  assert.equal(engine.snapshot([]).nextSearchAt, null);
-  await retryRun;
-  const latest = store.searches()[0];
-  assert.equal(latest.retry, true);
-  assert.deepEqual(
-    latest.results.map((result) => result.source),
-    [retry.id],
-  );
+  const legacyRetry = store.startSearch(settings.preferences, [], true);
+  store.updateSearch({
+    ...store.search(legacyRetry),
+    finished: new Date().toISOString(),
+  });
+  await engine.retrySource(retry.id);
   assert.equal(store.lastFullSearch().id, original.id);
+  assert.equal(store.searches()[0].id, legacyRetry);
+  assert.equal(engine.snapshot([]).sourceChecks[retry.id].state, "ready");
   assert.equal(engine.snapshot([]).nextSearchAt, scheduled);
   store.db.close();
 });

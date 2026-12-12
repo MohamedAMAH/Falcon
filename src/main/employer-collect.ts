@@ -22,6 +22,28 @@ const feeds = {
 } satisfies Record<Employer, EmployerFeed>;
 const day = 86_400_000;
 
+function employerReader(
+  searchStart: number,
+  text: EmployerReader["text"],
+): EmployerReader {
+  return {
+    searchStart,
+    text,
+    json: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("Accept", "application/json");
+      return record(parseJson(await text(url, { ...init, headers })));
+    },
+  };
+}
+
+export async function checkEmployer(
+  employer: Employer,
+  request: EmployerReader["text"],
+) {
+  await feeds[employer].list(employerReader(Date.now(), request), 0);
+}
+
 export async function collectEmployer(
   employer: Employer,
   options: {
@@ -42,15 +64,7 @@ export async function collectEmployer(
     options.signal?.throwIfAborted();
     return options.request(url, init);
   }
-  const reader: EmployerReader = {
-    searchStart: options.searchStart,
-    text,
-    json: async (url, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set("Accept", "application/json");
-      return record(parseJson(await text(url, { ...init, headers })));
-    },
-  };
+  const reader = employerReader(options.searchStart, text);
   const last = Date.parse(options.previousSuccessfulAt ?? "");
   const since = Math.max(
     options.searchStart - 30 * day,

@@ -24,7 +24,7 @@ import {
 } from "../shared/opportunities.js";
 import { isGermanCity } from "../shared/places.js";
 import { isEmployer } from "../shared/employers.js";
-import { collectEmployer } from "./employer-collect.js";
+import { checkEmployer, collectEmployer } from "./employer-collect.js";
 import {
   agencyLocationKey,
   agencyLocations,
@@ -774,6 +774,133 @@ export async function recheckPosting(
   return { href, ...detail };
 }
 
+async function requireSourceResponse(response: Response) {
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new SourceHttpError(response.status);
+  }
+  return response;
+}
+
+function unexpectedSourcePage(): never {
+  throw new Error("The source returned an unexpected page format.");
+}
+
+function arbeitnowPage(payload: unknown) {
+  const page = object(payload);
+  if (!Array.isArray(page.data)) unexpectedSourcePage();
+  return { items: page.data, next: text(object(page.links).next) };
+}
+
+function agencyPage(payload: unknown) {
+  const data = object(payload);
+  if (!Array.isArray(data.ergebnisliste) && data.maxErgebnisse !== 0)
+    unexpectedSourcePage();
+  return { items: list(data.ergebnisliste), total: Number(data.maxErgebnisse) };
+}
+
+function employerRequest(transport: Transport, signal?: AbortSignal) {
+  return async (href: string, init?: RequestInit) => {
+    let response: Response;
+    if (init?.method === "POST") {
+      if (transport === fetch) await publicAddress(href);
+      else canonicalRoute(href);
+      response = await transport(new URL(href).href, {
+        ...init,
+        redirect: "error",
+        signal: sourceTimeout(20_000, signal),
+      });
+    } else {
+      ({ response } = await publicGet(href, transport, init?.headers, true, signal));
+    }
+    return (await requireSourceResponse(response)).text();
+  };
+}
+
+/** Read the entry point of the adapter without collecting or hydrating jobs. */
+export async function checkSource(
+  source: SourceConfig,
+  criteria: Preferences,
+  transport: Transport = fetch,
+  apify?: string | null,
+) {
+  const signal = AbortSignal.timeout(10_000);
+  async function get(href: string, headers?: HeadersInit) {
+    signal.throwIfAborted();
+    return requireSourceResponse(
+      await transport(href, { headers, signal, redirect: "error" }),
+    );
+  }
+
+  if (source.id === "arbeitnow") {
+    arbeitnowPage(await (await get(board)).json());
+  } else if (source.id === "ba") {
+    const [query] = agencyQueries(criteria.occupations);
+    const [scope] = agencyLocations(criteria.places);
+    const params = new URLSearchParams({
+      size: "1",
+      page: "1",
+      veroeffentlichtseit: "1",
+    });
+    if (query) params.set(query[0], query[1]);
+    if (scope?.location) params.set("wo", scope.location);
+    if (scope?.radius) params.set("umkreis", String(scope.radius));
+    agencyPage(await (await get(`${agency}/pc/v6/jobs?${params}`, agencyHeaders)).json());
+  } else if (source.id === "xing") {
+    const { direct, primary } = xingSearchPlan(
+      criteria.occupations,
+      criteria.places,
+    );
+    const query = direct[0] ?? primary[0];
+    if (!query) throw new Error("The source has no search for the selected places.");
+    const { response } = await publicGet(
+      xingSearchUrl(query, 1), transport, xingHeaders, false, signal,
+    );
+    readXingSearch(await (await requireSourceResponse(response)).text(), 1);
+  } else if (source.id === "stellenwerk") {
+    const { response } = await publicGet(
+      stellenwerkDirectory, transport, undefined, false, signal,
+    );
+    const portals = stellenwerkPortals(
+      await (await requireSourceResponse(response)).text(),
+      criteria.places,
+    );
+    if (!portals.length)
+      throw new Error("The source has no job board for the selected places.");
+    for (const portal of portals.slice(0, 3)) {
+      const response = await transport(
+        stellenwerkPage(portal.slug, 0, portal.remoteOnly),
+        { signal, redirect: "error" },
+      );
+      if (response.status === 404) {
+        await response.body?.cancel();
+        continue;
+      }
+      readStellenwerkPage(
+        await (await requireSourceResponse(response)).json(),
+        portal.slug,
+        0,
+      );
+      return;
+    }
+    throw new Error("The source did not return a listings feed for the places checked.");
+  } else if (isEmployer(source.id)) {
+    await checkEmployer(source.id, employerRequest(transport, signal));
+  } else if (Object.hasOwn(actorIds, source.id)) {
+    if (!apify) throw new Error("Connect Apify before checking this source.");
+    if (source.budget < 1)
+      throw new Error("Set a positive results-per-run limit before checking this source.");
+    const actor = actorIds[source.id as keyof typeof actorIds];
+    const response = await get(`https://api.apify.com/v2/acts/${actor}`, {
+      Authorization: `Bearer ${apify}`,
+    });
+    if (!text(object(object(await response.json()).data).id))
+      unexpectedSourcePage();
+  } else {
+    throw new Error("No adapter is available for this source.");
+  }
+}
+
 export async function collectSource(
   source: SourceConfig,
   criteria: Preferences,
@@ -898,11 +1025,9 @@ export async function collectSource(
           break;
         }
         visited.add(next);
-        const page = object(await get(next));
-        if (!Array.isArray(page.data))
-          throw new Error("The source returned an unexpected page format.");
-        let allOlder = Boolean(page.data.length);
-        for (const item of page.data) {
+        const { items, next: link } = arbeitnowPage(await get(next));
+        let allOlder = Boolean(items.length);
+        for (const item of items) {
           const published = Date.parse(iso(object(item).created_at) ?? "");
           if (published < since) continue;
           allOlder = false;
@@ -910,8 +1035,7 @@ export async function collectSource(
         }
         result.pages++;
         emit();
-        const link = text(object(page.links).next);
-        if (!link || allOlder || !page.data.length) break;
+        if (!link || allOlder || !items.length) break;
         if (result.pages >= 12) {
           capped(
             "Arbeitnow reached the page limit before covering the search window.",
@@ -951,14 +1075,11 @@ export async function collectSource(
           });
           if (location) params.set("wo", location);
           if (radius) params.set("umkreis", String(radius));
-          const data = object(
+          const { items, total } = agencyPage(
             await get(`${agency}/pc/v6/jobs?${params}`, {
               headers: agencyHeaders,
             }),
           );
-          if (!Array.isArray(data.ergebnisliste) && data.maxErgebnisse !== 0)
-            throw new Error("The source returned an unexpected page format.");
-          const items = list(data.ergebnisliste);
           const signature = items
             .map((item) => text(object(item).referenznummer))
             .join("|");
@@ -979,7 +1100,6 @@ export async function collectSource(
           }
           result.pages++;
           emit();
-          const total = Number(data.maxErgebnisse);
           if (items.length !== size || (total > 0 && page * size >= total)) {
             if (total > (page - 1) * size + items.length || total >= 10_000) {
               return "The agency reports a result cap or returned fewer rows than advertised.";
@@ -1275,23 +1395,7 @@ export async function collectSource(
         previousSuccessfulAt: options.previousSuccessfulSearchAt,
         pace: transport === fetch,
         signal,
-        request: async (href, init) => {
-          let response: Response;
-          if (init?.method === "POST") {
-            if (transport === fetch) await publicAddress(href);
-            else canonicalRoute(href);
-            response = await transport(new URL(href).href, {
-                ...init, redirect: "error", signal: sourceTimeout(20_000, signal),
-            });
-          } else {
-            ({ response } = await publicGet(href, transport, init?.headers, true, signal));
-          }
-          if (!response.ok) {
-            await response.body?.cancel();
-            throw new SourceHttpError(response.status);
-          }
-          return response.text();
-        },
+        request: employerRequest(transport, signal),
         onPage: () => { result.pages++; emit(); },
         save: async (item) => {
           const sourceText = item.description || "";

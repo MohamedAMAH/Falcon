@@ -317,12 +317,15 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
 
   const results = new Map<
     string,
-    { result: Snapshot["searches"][number]["results"][number]; started: string }
+    {
+      result: Snapshot["searches"][number]["results"][number];
+      run: Snapshot["searches"][number];
+    }
   >();
   for (const run of data.searches)
     for (const result of run.results)
       if (!results.has(result.source))
-        results.set(result.source, { result, started: run.started });
+        results.set(result.source, { result, run });
   const sourceCounts = new Map<string, { found: number; fresh: number }>();
   for (const job of jobs) {
     for (const source of job.sourceIds) {
@@ -335,34 +338,58 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   const sources: Source[] = data.settings.sources.map((source) => {
     const last = results.get(source.id);
     const result = last?.result;
+    const lastRunWasRetry = last?.run.retry === true;
+    const savedCheck = data.sourceChecks?.[source.id];
+    const check = savedCheck && savedCheck.afterRun >= (last?.run.id ?? 0)
+      ? savedCheck
+      : undefined;
+    const inProgress =
+      result?.state === "pending" || result?.state === "running";
+    const failed =
+      result?.state === "failed" ||
+      (result?.state === "partial" &&
+        result.message !== "Stopped by request." &&
+        result.message !== "Interrupted by restart.");
     const state = !source.enabled
       ? "off"
-      : !result
-        ? "waiting"
-        : result.state === "pending" || result.state === "running"
-          ? "running"
-          : result.state === "failed"
+      : inProgress
+        ? "running"
+        : check?.state === "ready"
+          ? "ok"
+          : check?.state === "failed" || result?.state === "failed"
             ? "failed"
-            : result.state === "capped" ||
-                result.state === "budget" ||
-                result.state === "partial"
-              ? "limited"
-              : "ok";
-    const { found, fresh } = sourceCounts.get(source.id) ?? { found: 0, fresh: 0 };
+            : !result
+              ? "waiting"
+              : ["capped", "budget", "partial"].includes(result.state)
+                ? "limited"
+                : "ok";
+    const { found, fresh } = sourceCounts.get(source.id) ?? {
+      found: 0,
+      fresh: 0,
+    };
     return {
       id: source.id,
       name: source.label,
-      kind: isEmployer(source.id) ? "Company careers" : source.paid ? "Apify" : "Free job board",
+      kind: isEmployer(source.id)
+        ? "Company careers"
+        : source.paid
+          ? "Apify"
+          : "Free job board",
       paid: source.paid,
       budget: source.budget,
       state,
       found,
       fresh,
-      lastRun: last ? stamp(last.started) : null,
+      lastRun: last ? stamp(last.run.started) : null,
+      lastRunWasRetry,
+      retrying: check?.state === "checking",
+      retryable: check?.state === "failed" || (check?.state !== "ready" && failed),
+      retryFailed: check?.state === "failed",
+      retrySucceeded: check?.state === "ready",
       note: result
         ? `${result.count} ${result.count === 1 ? "result" : "results"} · ${result.pages} ${result.pages === 1 ? "page" : "pages"}`
         : "",
-      error: result?.message || undefined,
+      error: check?.state === "ready" ? undefined : check?.error ?? (result?.message || undefined),
     };
   });
 

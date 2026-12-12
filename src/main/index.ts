@@ -925,23 +925,19 @@ async function run(command: Command) {
     }
     case "browser-download":
       return shell.openExternal(BROWSEROS_DOWNLOAD_URL);
-    case "search":
     case "retry-source":
+      if (typeof command.id !== "string" || !command.id)
+        throw new Error("Choose a source to retry.");
+      return engine.retrySource(command.id);
+    case "search":
       if (engine.stagesOff().search)
         throw new Error("Turn search on to start one.");
       if (store.get("searchPaused", false))
         throw new Error("Resume search to start one.");
       if (!store.settings().sources.some((source) => source.enabled))
         throw new Error("Enable at least one source first.");
-      if (
-        command.type === "retry-source" &&
-        !store
-          .settings()
-          .sources.some((source) => source.enabled && source.id === command.id)
-      )
-        throw new Error("Enable this source before retrying it.");
       void engine
-        .search(command.type === "retry-source" ? command.id : undefined)
+        .search()
         .catch(() =>
           store.event("The search failed. See Sources for details.", true),
         );

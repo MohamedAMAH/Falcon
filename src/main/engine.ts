@@ -5,6 +5,7 @@ import type {
   SearchRun,
   Snapshot,
   SnapshotUpdate,
+  SourceCheck,
   SwitchableStage,
 } from "../shared/types.js";
 import { lanes, now, type Store } from "./store.js";
@@ -17,7 +18,7 @@ import {
 import { ModelApiUnavailable, type ModelApi } from "./model-api.js";
 import { sortJob } from "./decisions.js";
 import type { Jev } from "./jev.js";
-import { collectSource, type Transport } from "./sources.js";
+import { checkSource, collectSource, type Transport } from "./sources.js";
 import type { XingSearchPosition } from "./xing.js";
 import { isEmployer } from "../shared/employers.js";
 
@@ -28,6 +29,7 @@ export class Engine {
   private timer: ReturnType<typeof setInterval> | undefined;
   private searchRunning = false;
   private searchController?: AbortController;
+  private readonly checkingSources = new Map<string, SourceCheck>();
   private readonly modelRetry = new Map<Lane, number>();
   constructor(
     readonly store: Store,
@@ -164,27 +166,61 @@ export class Engine {
     this.tick();
   }
 
-  async search(onlySource?: string) {
-    if (this.searchRunning) {
-      if (onlySource)
-        throw new Error(
-          "Wait for the current search to finish before retrying a source.",
-        );
-      return;
+  async retrySource(id: string) {
+    const { sources, preferences } = this.store.settings();
+    const source = sources.find((item) => item.id === id);
+    if (!source) throw new Error("This source could not be found.");
+    if (this.checkingSources.has(id)) return;
+    if (this.searchRunning || this.store.isCollecting())
+      throw new Error("Wait for the current search to finish before checking a source.");
+
+    const afterRun = this.store.searches()[0]?.id ?? 0;
+    this.checkingSources.set(id, { afterRun, state: "checking" });
+    this.store.notifySnapshotChanged();
+    let result: SourceCheck = { afterRun, state: "ready" };
+    try {
+      await checkSource(
+        source,
+        preferences,
+        this.options.transport,
+        source.paid ? this.options.credential() : null,
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error && error.name === "TimeoutError"
+          ? "The source check timed out."
+          : error instanceof Error &&
+              /^(?:Source returned HTTP \d{3}\.$|The source (?:returned an unexpected page format\.|has no |did not return a listings feed)|Connect Apify |Set a positive results-per-run limit )/.test(error.message)
+            ? error.message
+            : "Falcon could not reach or read the source.";
+      result = { afterRun, state: "failed", error: message };
     }
+
+    this.checkingSources.delete(id);
+    this.store.atomic(() => {
+      this.store.set("source-checks", { ...this.sourceChecks(), [id]: result });
+      this.store.event(
+        result.error
+          ? `Source check failed for ${source.label}. ${result.error}`
+          : `Source check passed for ${source.label}.`,
+        result.state === "failed",
+      );
+    });
+  }
+
+  private sourceChecks() {
+    return this.store.get<Record<string, SourceCheck>>("source-checks", {});
+  }
+
+  async search() {
+    if (this.searchRunning) return;
     if (this.stagesOff().search)
       throw new Error("Turn search on to start one.");
     if (this.store.get("searchPaused", false))
       throw new Error("Resume search to start one.");
     const settings = this.store.settings();
-    const sources = settings.sources.filter(
-      (source) => source.enabled && (!onlySource || source.id === onlySource),
-    );
+    const sources = settings.sources.filter((source) => source.enabled);
     const last = this.store.searches()[0];
-    if (onlySource && (!sources.length || (last && !last.finished)))
-      throw new Error(
-        "Enable this source and wait for the current search to finish before retrying it.",
-      );
     if ((!last || last.finished) && !sources.length)
       throw new Error("Enable at least one source first.");
     this.searchRunning = true;
@@ -201,7 +237,6 @@ export class Engine {
             pages: 0,
             message: "",
           })),
-          onlySource ? true : undefined,
         );
       const current = this.store.searches()[0];
       if (!current) throw new Error("The search could not be created.");
@@ -301,9 +336,14 @@ export class Engine {
         (sum, source) => sum + source.count,
         0,
       );
-      this.store.event(current.results.some(({ message }) => message === "Stopped by request.")
-        ? "The search was stopped. Collected postings were saved."
-        : `The search finished. Falcon collected ${count} ${count === 1 ? "result" : "results"}.`);
+      const stopped = current.results.some(
+        ({ message }) => message === "Stopped by request.",
+      );
+      this.store.event(
+        stopped
+          ? "The search was stopped. Collected postings were saved."
+          : `The search finished. Falcon collected ${count} ${count === 1 ? "result" : "results"}.`,
+      );
     } finally {
       this.searchRunning = false;
       this.searchController = undefined;
@@ -452,6 +492,10 @@ export class Engine {
       activity: this.store.activity(),
       sessions: this.store.sessions(250),
       searches,
+      sourceChecks: {
+        ...this.sourceChecks(),
+        ...Object.fromEntries(this.checkingSources),
+      },
       reminders,
       jobsSeenThrough: this.store.get("jobs-seen-through", 0),
       jobsSeenByType: this.store.get("jobs-seen-by-type", {}),

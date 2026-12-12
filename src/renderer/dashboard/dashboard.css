@@ -1645,15 +1645,21 @@
   @apply text-muted;
   font-size: 0.76rem;
 }
-.db-source-error {
+.db-source-error,
+.db-source-retry {
   @apply flex flex-wrap items-center;
   gap: 6px 8px;
   padding: 6px 8px;
   border-radius: 8px;
+  line-height: 1.4;
+}
+.db-source-error {
   background: var(--rust-soft);
   @apply text-rust;
   font-size: 0.76rem;
-  line-height: 1.4;
+}
+.db-source-retry {
+  @apply bg-well justify-end;
 }
 .db-source-error > p {
   flex: 1 1 120px;
@@ -1661,6 +1667,10 @@
 }
 .db-source-error > button {
   margin-left: auto;
+}
+.db-source-retry-hint {
+  flex-basis: 100%;
+  font-size: inherit;
 }
 .db-source-note {
   @apply text-muted;

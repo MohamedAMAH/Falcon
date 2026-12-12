@@ -55,6 +55,11 @@ export interface Source {
   found: number;
   fresh: number;
   lastRun: string | null;
+  lastRunWasRetry: boolean;
+  retrying: boolean;
+  retryable: boolean;
+  retryFailed: boolean;
+  retrySucceeded: boolean;
   note: string;
   error?: string;
   budget: number;
