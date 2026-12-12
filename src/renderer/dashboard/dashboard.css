@@ -799,8 +799,8 @@
 
 .db-split {
   @apply grid;
-  grid-template-columns: 200px minmax(300px, 380px) minmax(0, 1fr);
-  gap: var(--gap);
+  grid-template-columns: 200px clamp(390px, 38%, 430px) minmax(0, 1fr);
+  column-gap: 10px;
   @apply min-h-0;
 }
 .db-facets {
