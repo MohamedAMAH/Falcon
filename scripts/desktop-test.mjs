@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { _electron, expect } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
@@ -15,7 +16,10 @@ const out = resolve(
   process.platform + (packaged ? "-package" : "-desktop"),
 );
 await mkdir(out, { recursive: true });
-const sandbox = await mkdtemp(join(out, "run-"));
+await using testWorkspace = await mkdtempDisposable(
+  join(tmpdir(), "falcon-desktop-test-"),
+);
+const sandbox = testWorkspace.path;
 const data = join(sandbox, "data");
 await mkdir(join(data, "workspace"), { recursive: true });
 const filename = join(data, "workspace", "falcon.sqlite");
