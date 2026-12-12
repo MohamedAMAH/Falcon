@@ -210,13 +210,15 @@ test("place coverage respects rank, geographic boundaries, and work modes", () =
   assert.equal(coveringPreference(lichtenau, [nrw]), undefined);
 });
 
-test("optional Jev sorting filters confident skips and rechecks passes or failures", async () => {
+test("Jev accepts confident strong matches and sends other results to the sorting model", async () => {
   const store = new Store(":memory:");
   try {
     const settings = store.settings();
-    const id = seed(store, { description: "Build Python services." });
+    const id = seed(store, {
+      description: "Build Python services. The company was founded 30 years ago.",
+    });
     const reply = {
-      verdict: "Strong match",
+      verdict: "Possible match",
       reason: "The work matches.",
       passages: [1],
     };
@@ -225,11 +227,8 @@ test("optional Jev sorting filters confident skips and rechecks passes or failur
       modelCalls++;
       return model(reply);
     };
-    const scores = (field) => ({
-      eligibility: { noul: 0.1 },
-      language: { noul: 0.1 },
-      qualifications: { noul: 0.1 },
-      field: { noul: field },
+    const scores = (choice, confidence) => ({
+      verdict: { choice, probabilities: { [choice]: confidence } },
     });
     await sortJob(store, id, settings, settings.preferences, fallback, () =>
       assert.fail("Jev is off by default"),
@@ -241,9 +240,12 @@ test("optional Jev sorting filters confident skips and rechecks passes or failur
       assert.equal(init.headers.Authorization, "Bearer fixture");
       const request = JSON.parse(init.body);
       assert.equal(request.model, "jev-latest");
-      assert.equal(request.questions.field.type, "noul");
-      assert.equal(request.state.posting.description, "Build Python services.");
-      return Response.json({ answers: scores(0.7) });
+      assert.equal(request.questions.verdict.type, "choice");
+      assert.match(
+        request.state.candidateSearchAndPosting,
+        /\[1\] Build Python services\./,
+      );
+      return Response.json({ answers: scores("strong", 0.7) });
     };
     await sortJob(
       store,
@@ -254,22 +256,63 @@ test("optional Jev sorting filters confident skips and rechecks passes or failur
       jevClient("fixture", transport),
     );
     assert.equal(store.job(id).decision.method, "jev");
-    assert.equal(store.job(id).decision.verdict, "Filtered out");
+    assert.equal(store.job(id).decision.verdict, "Strong match");
     assert.equal(modelCalls, 1);
-    await sortJob(store, id, enabled, enabled.preferences, fallback, async () =>
-      scores(0.69),
-    );
-    assert.equal(store.job(id).decision.method, "subscription");
+    for (const result of [
+      scores("strong", 0.69),
+      scores("possible", 0.99),
+      scores("filtered", 0.99),
+      { verdict: { choice: "strong" } },
+      { verdict: { choice: "strong", probabilities: { strong: 1.01 } } },
+    ]) {
+      await sortJob(
+        store,
+        id,
+        enabled,
+        enabled.preferences,
+        fallback,
+        async () => result,
+      );
+      assert.equal(store.job(id).decision.method, "subscription");
+      assert.equal(store.job(id).decision.verdict, "Possible match");
+    }
     await sortJob(
       store,
       id,
       enabled,
       enabled.preferences,
       fallback,
-      async () => ({ field: { noul: 0.99 } }),
+      async () => {
+        throw new Error("Jev is unavailable.");
+      },
     );
     assert.equal(store.job(id).decision.method, "subscription");
-    assert.equal(modelCalls, 3);
+    assert.equal(modelCalls, 7);
+
+    for (const [index, description] of [
+      "German at level C1 is required.",
+      "At least 5 years of software development experience are required.",
+    ].entries()) {
+      const needsReview = seed(store, {
+        description,
+        externalId: `jev-review-${index}`,
+        title: `Jev manual review ${index}`,
+        url: `https://jobs.example.com/jev-review-${index}`,
+      });
+      await sortJob(
+        store,
+        needsReview,
+        enabled,
+        enabled.preferences,
+        fallback,
+        () =>
+          assert.fail(
+            "Postings with explicit requirements go directly to the sorting model.",
+          ),
+      );
+      assert.equal(store.job(needsReview).decision.method, "subscription");
+    }
+    assert.equal(modelCalls, 9);
   } finally {
     store.db.close();
   }
@@ -2207,12 +2250,7 @@ test("sorting keeps explicit experience and German requirements with their posti
         ],
       });
     },
-    async () => ({
-      eligibility: { noul: 0.1 },
-      language: { noul: 0.99 },
-      qualifications: { noul: 0.1 },
-      field: { noul: 0.9 },
-    }),
+    () => assert.fail("The sorting model must review the explicit requirements."),
   );
   assert.deepEqual(store.job(job).decision.blockers, [
     { kind: "german", quote: german },
@@ -2243,6 +2281,68 @@ test("sorting keeps explicit experience and German requirements with their posti
     assert.equal(attempts, 2);
     assert.equal(store.job(id).decision.verdict, "Possible match");
     assert.equal(store.job(id).decision.blockers, undefined);
+  }
+});
+
+test("sorting binds CEFR levels to the language named in the posting", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const profile = sampleProfile();
+  profile.corrections = ["German B2 · English C1"];
+  const settings = { ...store.settings(), profile };
+  const cases = [
+    ["Very good German (C1) and good English (B2) skills are expected.", true],
+    ["Sehr gute Deutschkenntnisse (C1) und gute Englischkenntnisse (B2)", true],
+    [
+      "Deutschkenntnisse mind. C1-Niveau; Englischkenntnisse wünschenswert",
+      true,
+    ],
+    ["Kommunikationsfähigkeiten in Deutsch (mind. C1) und Englisch.", true],
+    ["Fluency (C1) in English and German is mandatory.", true],
+    ["C1 German and B2 English are required.", true],
+    ["German (B2) and English (C1) are required.", false],
+    ["Good German and English (C1) are required.", false],
+    ["German (C1) or English (B2) is accepted.", false],
+    ["B2 or C1 German is accepted.", false],
+    ["German (C1) and English (B2) are preferred.", false],
+    ["German C1 is not required.", false],
+  ];
+
+  for (const [index, [requirement, blocked]] of cases.entries()) {
+    const id = seed(store, {
+      description: `Build software. ${requirement}`,
+      externalId: `cefr-${index}`,
+      url: `https://jobs.example.com/cefr-${index}`,
+      title: `CEFR test ${index}`,
+    });
+    let attempts = 0;
+    await sortJob(
+      store,
+      id,
+      settings,
+      settings.preferences,
+      (_settings, prompt) => {
+        assert.ok(prompt.includes(`[2] ${requirement}`), requirement);
+        const firstAttempt = ++attempts === 1;
+        return model({
+          verdict: firstAttempt ? "Filtered out" : "Possible match",
+          reason: "Check the language requirement in the posting.",
+          passages: [2],
+          blockers: firstAttempt ? [{ kind: "german", passage: 2 }] : [],
+        });
+      },
+    );
+    assert.equal(attempts, blocked ? 1 : 2, requirement);
+    assert.equal(
+      store.job(id).decision.verdict,
+      blocked ? "Filtered out" : "Possible match",
+      requirement,
+    );
+    assert.deepEqual(
+      store.job(id).decision.blockers,
+      blocked ? [{ kind: "german", quote: requirement }] : undefined,
+      requirement,
+    );
   }
 });
 
