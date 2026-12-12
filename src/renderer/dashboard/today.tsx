@@ -141,7 +141,7 @@ function FitRow({ job }: { job: DashboardJob }) {
   const { openJob } = useDash();
   return (
     <button type="button" className="db-fitrow" onClick={() => openJob(job.id)}>
-      <PostingSummary job={job} />
+      <PostingSummary job={job} showNewDot={false} />
     </button>
   );
 }

@@ -26,14 +26,20 @@ export function PlaceTag({ job }: { job: DashboardJob }) {
   );
 }
 
-export function PostingSummary({ job }: { job: DashboardJob }) {
+export function PostingSummary({
+  job,
+  showNewDot = true,
+}: {
+  job: DashboardJob;
+  showNewDot?: boolean;
+}) {
   const employerAndLocation = [job.company, job.city]
     .filter(Boolean)
     .join(" · ");
   return (
     <>
       <span className="db-posting-title">
-        {job.isNew && <i className="db-dot" aria-label="New" />}
+        {showNewDot && job.isNew && <i className="db-dot" aria-label="New" />}
         <strong title={job.title}>{job.title}</strong>
       </span>
       {employerAndLocation && (
