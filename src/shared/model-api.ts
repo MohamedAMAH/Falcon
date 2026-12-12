@@ -42,6 +42,7 @@ export type ApiModelInfo = {
   // Standard prices in billionths of a US dollar per token.
   input: number;
   output: number;
+  cacheRead?: number;
   supportsImages: boolean;
   maxOutput?: number;
   efforts?: readonly ReasoningEffort[];
@@ -202,6 +203,8 @@ export interface ModelApiUsage {
   month: string;
   input: number;
   output: number;
+  estimatedCostNanos?: number;
+  unpricedTokens?: number;
   blocked?: { message: string; until: string };
 }
 

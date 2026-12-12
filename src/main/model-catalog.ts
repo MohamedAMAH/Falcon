@@ -57,7 +57,8 @@ export function parseApiModelCatalog(
     )
       continue;
     const pricing = object(object(model.cost).text);
-    const inputPrice = price(object(pricing.input).price);
+    const inputPricing = object(pricing.input);
+    const inputPrice = price(inputPricing.price);
     const outputPrice = price(object(pricing.output).price);
     if (inputPrice === undefined || outputPrice === undefined) continue;
     const output = object(model.limit).output;
@@ -86,6 +87,7 @@ export function parseApiModelCatalog(
       efforts: modelEffortLevels(object(object(model.capabilities).reasoning).effort),
       input: inputPrice,
       output: outputPrice,
+      cacheRead: price(object(inputPricing.cache).read),
     });
   }
   const labels = new Map<string, number>();

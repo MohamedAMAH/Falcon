@@ -6,6 +6,7 @@ import {
   supportsApiTask,
   type ApiModel,
   type ApiModelCatalog,
+  type ApiModelInfo,
   type ApiProvider,
   type ApiTask,
   type ModelApiUsage,
@@ -39,6 +40,25 @@ const tokens = (value: unknown) =>
     ? value
     : 0;
 const monthOf = (time: number) => new Date(time).toISOString().slice(0, 7);
+type UsageEstimate = Pick<
+  ModelApiUsage,
+  "estimatedCostNanos" | "unpricedTokens"
+>;
+
+function estimateCost(
+  model: ApiModelInfo,
+  input: number,
+  output: number,
+  cached: number,
+) {
+  const cacheRead = Math.min(input, cached);
+  return Math.round(
+    (input - cacheRead) * model.input +
+      cacheRead * (model.cacheRead ?? model.input) +
+      output * model.output,
+  );
+}
+
 export class ModelApiUnavailable extends Error {
   constructor(
     message: string,
@@ -109,6 +129,11 @@ function nextRetry(response: Response, time: number) {
 export class ModelApi {
   private readonly catalogRequests = new Map<ApiProvider, Promise<void>>();
   private readonly lastCatalogAttempt = new Map<ApiProvider, number>();
+  private readonly earlierEstimates = new Map<ApiProvider, {
+    month: string;
+    catalog: NonNullable<ApiModelCatalog[ApiProvider]>;
+    estimate: UsageEstimate;
+  }>();
   private savedCatalog: ApiModelCatalog;
 
   constructor(
@@ -185,9 +210,64 @@ export class ModelApi {
     this.store.set(`model-api-limit:${provider}`, null);
   }
 
+  private estimateUsage(
+    provider: ApiProvider,
+    usage: ModelApiUsage,
+  ): UsageEstimate {
+    if (usage.estimatedCostNanos !== undefined) {
+      return {
+        estimatedCostNanos: usage.estimatedCostNanos,
+        unpricedTokens: usage.unpricedTokens,
+      };
+    }
+    const total = usage.input + usage.output;
+    if (!total) return {};
+    const catalog = this.savedCatalog[provider];
+    if (!catalog) return { unpricedTokens: total };
+    const cached = this.earlierEstimates.get(provider);
+    if (cached?.month === usage.month && cached.catalog === catalog)
+      return cached.estimate;
+
+    // Older builds stored token totals without prices. Price the logged
+    // requests by model once and carry the estimate forward on the next request.
+    const rows = this.store.rows(
+      `SELECT json_extract(data,'$.model') AS model,
+              SUM(json_extract(data,'$.usage.input')) AS input,
+              SUM(json_extract(data,'$.usage.output')) AS output,
+              SUM(json_extract(data,'$.usage.cached')) AS cached
+       FROM sessions
+       WHERE json_extract(data,'$.provider') = ?
+         AND json_extract(data,'$.at') LIKE ?
+       GROUP BY model`,
+      provider,
+      usage.month + "-%",
+    );
+    const models = new Map(catalog.models.map((model) => [model.id, model]));
+    let pricedTokens = 0;
+    let cost = 0;
+    for (const row of rows) {
+      const model = models.get(String(row.model));
+      if (!model) continue;
+      const input = tokens(row.input);
+      const output = tokens(row.output);
+      pricedTokens += input + output;
+      cost += estimateCost(model, input, output, tokens(row.cached));
+    }
+    const estimate = {
+      estimatedCostNanos: pricedTokens > 0 ? cost : undefined,
+      unpricedTokens: Math.max(0, total - pricedTokens),
+    };
+    this.earlierEstimates.set(provider, { month: usage.month, catalog, estimate });
+    return estimate;
+  }
+
   usage(provider: ApiProvider): ModelApiUsage {
     const usage = this.readUsage(provider, monthOf(this.clock()));
-    return { ...usage, blocked: this.coolDown(provider) };
+    return {
+      ...usage,
+      ...this.estimateUsage(provider, usage),
+      blocked: this.coolDown(provider),
+    };
   }
 
   async run(
@@ -320,10 +400,15 @@ export class ModelApi {
     const data = object(await response.json());
     const { input, output, cached, text } = readResponse(provider, data);
     const previous = this.readUsage(provider, month);
+    const estimate = this.estimateUsage(provider, previous);
     this.store.set(usageKey, {
       month,
       input: previous.input + input,
       output: previous.output + output,
+      estimatedCostNanos:
+        (estimate.estimatedCostNanos ?? 0) +
+        estimateCost(modelInfo, input, output, cached),
+      unpricedTokens: estimate.unpricedTokens ?? 0,
     });
     return {
       id:

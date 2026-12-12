@@ -587,7 +587,32 @@ test("API sorting and inbox matching use independent routes and record token usa
     ],
   );
   assert.equal(api.usage("openai").input, 1100);
+  assert.equal(api.usage("openai").estimatedCostNanos, 135_000);
   assert.equal(api.usage("anthropic").input, 1300);
+  assert.equal(api.usage("anthropic").estimatedCostNanos, 155_000);
+});
+
+test("Falcon estimates earlier API spend by model and preserves missing pricing across new requests", async (t) => {
+  const store = workspace(t);
+  const catalog = store.get("model-api-catalog-v2");
+  catalog.openai.models[0].cacheRead = 10;
+  store.set("model-api-catalog-v2", catalog);
+  store.set("model-api-usage:openai:2026-12", { month: "2026-12", input: 1000, output: 50 });
+  const add = (model, usage, at) =>
+    store.addSession({ provider: "openai", model, usage, at });
+  add("gpt-6-luna", { input: 800, output: 50, cached: 200 }, "2026-12-01T10:00:00Z");
+  add("unlisted", { input: 200, output: 0 }, "2026-12-01T10:00:00Z");
+  add("gpt-6-luna", { input: 1000, output: 0 }, "2026-11-30T10:00:00Z");
+
+  const makeApi = () => new ModelApi(store, () => "fixture", async () => openAiResponse({}), clock);
+  const api = makeApi();
+  assert.equal(api.usage("openai").estimatedCostNanos, 87_000);
+  assert.equal(api.usage("openai").unpricedTokens, 200);
+  await api.run("gpt-6-luna", "Sort this posting.", {});
+  const usage = makeApi().usage("openai");
+  assert.equal(usage.estimatedCostNanos, 213_000);
+  assert.equal(usage.unpricedTokens, 200);
+  assert.equal(usage.input, 2100);
 });
 
 test("credential verification uses read-only provider endpoints", async () => {
