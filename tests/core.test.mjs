@@ -2375,8 +2375,8 @@ test("sorting binds CEFR levels to the language named in the posting", async (t)
 test("unresolved jobs unlock manual application only after sorting settles and require draft approval", async (t) => {
   const store = new Store(":memory:");
   t.after(() => store.db.close());
-  const settings = store.settings();
-  settings.profile.cvMode = "latex";
+  const defaults = store.settings();
+  const settings = { ...defaults, profile: { ...defaults.profile, cvMode: "latex" } };
   store.set("settings", settings);
   const id = seed(store);
   store.enqueue("sorting", id);
