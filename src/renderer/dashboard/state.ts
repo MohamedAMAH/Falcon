@@ -9,6 +9,7 @@ export type Screen =
   | "applications"
   | "profile"
   | "search"
+  | "answers"
   | "workflow"
   | "sources"
   | "connections"

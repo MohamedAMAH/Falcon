@@ -5,6 +5,7 @@ import {
   Activity as ActivityIcon,
   Briefcase,
   ClipboardList,
+  ListChecks,
   FileUser,
   Pause,
   Play,
@@ -37,7 +38,7 @@ import { Applications } from "./applications";
 import { Activity, Sources } from "./system";
 import { ConnectionsScreen } from "./connections";
 import { ProfileScreen } from "./profile";
-import { SearchScreen } from "./you";
+import { AnswersScreen, SearchScreen } from "./you";
 import { WorkflowScreen } from "./workflow";
 
 const nav = [
@@ -51,6 +52,7 @@ const nav = [
   },
   { id: "profile", label: "Profile", icon: FileUser, group: "YOU" },
   { id: "search", label: "Search", icon: Search, group: "YOU" },
+  { id: "answers", label: "Answers", icon: ListChecks, group: "YOU" },
   { id: "workflow", label: "Workflow", icon: Route, group: "SYSTEM" },
   { id: "connections", label: "Connections", icon: Plug, group: "SYSTEM" },
   { id: "sources", label: "Sources", icon: Rss, group: "SYSTEM" },
@@ -409,6 +411,7 @@ export function Dashboard({
           {screen === "automation-preview" && <AutomationPreview />}
           {screen === "profile" && <ProfileScreen />}
           {screen === "search" && <SearchScreen />}
+          {screen === "answers" && <AnswersScreen />}
           {screen === "workflow" && <WorkflowScreen />}
         </m.main>
         <footer className="db-statusbar">

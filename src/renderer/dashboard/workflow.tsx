@@ -24,7 +24,6 @@ import { matchingCvPageCounts, uploadedCvLayout } from "../../shared/setup-cv";
 import { Panel, SegPill } from "./ui";
 import { isActive, workflowStages } from "./live";
 import { cx, useDash } from "./state";
-import { ApplicationAnswers } from "./you";
 
 type Status = "running" | "idle" | "paused" | "off" | "blocked";
 type StationId = "search" | Lane | "inbox";
@@ -823,7 +822,6 @@ export function WorkflowScreen() {
         <ScheduleCard now={now} />
         <CapacityCard />
       </div>
-      <ApplicationAnswers />
     </div>
   );
 }

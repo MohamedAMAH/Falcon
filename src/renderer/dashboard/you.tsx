@@ -179,6 +179,14 @@ function TailoringForm({ data, onSave, onDirtyChange }: UserFormProps) {
   );
 }
 
-export function ApplicationAnswers() {
-  return <UserForm form={LiveAnswers} title="Application answers" />;
+export function AnswersScreen() {
+  return (
+    <div className="db-page">
+      <PageHead
+        title="Application answers"
+        note="Save the answers Falcon uses on employer forms."
+      />
+      <UserForm form={LiveAnswers} />
+    </div>
+  );
 }
