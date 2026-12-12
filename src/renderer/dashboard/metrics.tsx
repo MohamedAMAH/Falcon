@@ -1,23 +1,26 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ArrowRight, Gauge } from "lucide-react";
 import { SaveActions, SaveButton, stamp } from "../ui";
 import { cx, useDash } from "./state";
 import { Panel } from "./ui";
 import { displayQuotaLabel } from "../../shared/quota";
 import {
+  apiModelIdentity,
   apiProviderNames,
   apiProviders,
+  apiTasks,
+  modelRoute,
   routedSubscriptions,
   subscriptionLabels,
+  subscriptionProviders,
 } from "../../shared/model-api";
 
 const usd = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
 });
-const count = new Intl.NumberFormat("en-GB");
 
-function Meter({
+export function Meter({
   label,
   value,
   used,
@@ -43,122 +46,203 @@ function Meter({
   );
 }
 
+export function ProviderUsage({
+  name,
+  children,
+}: {
+  name: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="db-usage-group">
+      <h3 className="db-usage-label">{name}</h3>
+      {children}
+    </div>
+  );
+}
+
+export function SpendingLimit({
+  used,
+  limit,
+  currency = "USD",
+  cycleNote,
+}: {
+  used: number;
+  limit: number;
+  currency?: string;
+  cycleNote?: string;
+}) {
+  const format = currency === "USD"
+    ? usd
+    : new Intl.NumberFormat(undefined, { style: "currency", currency });
+  const remaining = limit - used;
+  const note = remaining > 0
+    ? `${format.format(remaining)} remaining`
+    : "Spending limit reached";
+  return (
+    <ul className="db-meters">
+      <Meter
+        label="Spending limit"
+        value={`${format.format(used)} of ${format.format(limit)}`}
+        used={limit > 0 ? used / limit : Number(used > 0)}
+        note={cycleNote ? `${note} · ${cycleNote}` : note}
+      />
+    </ul>
+  );
+}
+
+/* What Falcon's own requests to an API cost this month, worked out from
+   the provider's prices. Shown as an estimate, without token counts. */
+export function FalconSpend({
+  amount,
+  partial = false,
+}: {
+  amount: number;
+  partial?: boolean;
+}) {
+  const month = new Intl.DateTimeFormat("en-GB", { month: "long" }).format(
+    new Date(),
+  );
+  return (
+    <div className="db-spend">
+      <span className="db-meter-head">
+        <strong>Estimated for {month}</strong>
+        <b>≈ {amount > 0 && amount < 0.01 ? "<$0.01" : usd.format(amount)}</b>
+      </span>
+      {partial && <small>Partial: some models have no known price.</small>}
+    </div>
+  );
+}
+
+function UsageNote({ children }: { children: ReactNode }) {
+  return (
+    <p className="db-metric-note">
+      <Gauge size={14} aria-hidden="true" />
+      {children}
+    </p>
+  );
+}
+
 export function SubscriptionUse() {
   const { go, data } = useDash();
-  const subscriptions = [...routedSubscriptions(data.settings.modelApi, data.settings.provider)];
-  const connectedApis = apiProviders.filter((provider) =>
-    data.connections.some(({ kind }) => kind === provider),
-  );
-  const quota =
-    data.providers.codex?.signIn === "subscription"
-      ? data.quota
-      : null;
-  const apifyConnected = data.connections.some(({ kind }) => kind === "apify");
-  const jevEnabled = data.settings.jev?.sorting || data.settings.jev?.inbox;
+  const { modelApi, provider, jev, sources } = data.settings;
+  const routed = routedSubscriptions(modelApi, provider);
+  const subscriptions = subscriptionProviders.filter((provider) => routed.has(provider));
+  const apiTargets = apiTasks.flatMap(({ task }) => {
+    const { primary, fallback } = modelRoute(modelApi, task);
+    return [apiModelIdentity(primary)?.provider, apiModelIdentity(fallback)?.provider];
+  });
+  const selectedApis = apiProviders.filter((provider) => apiTargets.includes(provider));
+  const apifyVisible = sources.some(({ paid, enabled }) => paid && enabled);
+  const jevConnected = data.connections.some(({ kind }) => kind === "typesafe");
   const apify = data.apifyUsage;
   const jevTokens = data.jevInputTokens ?? 0;
+  const jevVisible = jev?.sorting || jev?.inbox;
+  const hasAi = subscriptions.length > 0 || selectedApis.length > 0;
+  const manage = !hasAi && apifyVisible
+    ? "apify"
+    : !hasAi && jevVisible
+      ? "jev"
+      : "ai";
   return (
     <Panel
       title="Usage"
       className="db-usage-card"
-      note={[
-        ...subscriptions.map((provider) => subscriptionLabels[provider]),
-        ...connectedApis.map((api) => apiProviderNames[api]),
-        apifyConnected && "Apify",
-        jevEnabled && "Jev",
-      ]
-        .filter(Boolean)
-        .join(" · ")}
       action={
         <button
           type="button"
           className="db-link"
-          onClick={() => go("connections", "ai")}
+          onClick={() => go("connections", manage)}
         >
           Manage <ArrowRight size={14} />
         </button>
       }
     >
       <div className="db-usage-body db-scroll">
-        {subscriptions.map((provider) => (
-          <div className="db-usage-group" key={provider}>
-            <h3 className="db-usage-label">{subscriptionLabels[provider]} subscription</h3>
-            {provider === "codex" && quota?.length ? (
-              <ul className="db-meters">
-                {quota.map((limit) => (
-                  <Meter
-                    key={limit.label}
-                    label={displayQuotaLabel(limit.label)}
-                    value={`${Math.round(limit.usedPercent)}% used`}
-                    used={limit.usedPercent / 100}
-                    note={
-                      limit.resetsAt
-                        ? `Resets ${stamp(limit.resetsAt)}`
-                        : undefined
-                    }
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="db-metric-note">
-                <Gauge size={14} />
-                {provider === "codex"
-                  ? "Usage limits unavailable."
-                  : "Check plan limits with /usage in Claude Code."}
-              </p>
-            )}
-          </div>
-        ))}
-        {apiProviders.map((provider) => {
-          const usage = data.modelApiUsage?.[provider];
-          const connected = data.connections.some(
-            ({ kind }) => kind === provider,
-          );
-          if (!usage) return null;
-          const tokens = usage.input + usage.output;
-          if (!connected && !tokens) return null;
+        {subscriptions.map((provider) => {
+          const signedIn = data.providers[provider]?.signIn === "subscription";
+          const windows = signedIn
+            ? provider === "codex" ? data.quota : data.claudeUsage?.windows
+            : null;
+          const credits = signedIn && provider === "claude" ? data.claudeUsage?.credits : undefined;
           return (
-            <div className="db-usage-group" key={provider}>
-              <h3 className="db-usage-label">{apiProviderNames[provider]}</h3>
-              <p className="db-metric-note">
-                {count.format(tokens)} tokens used by Falcon this month.
-              </p>
-              {usage.blocked && (
-                <p className="db-metric-note">{usage.blocked.message}</p>
+            <ProviderUsage name={`${subscriptionLabels[provider]} subscription`} key={provider}>
+              {windows?.length ? (
+                <ul className="db-meters">
+                  {windows.map((limit, index) => (
+                    <Meter
+                      key={`${limit.label}/${index}`}
+                      label={displayQuotaLabel(limit.label)}
+                      value={`${Math.round(limit.usedPercent)}% used`}
+                      used={limit.usedPercent / 100}
+                      note={limit.resetsAt ? `Resets ${stamp(limit.resetsAt)}` : undefined}
+                    />
+                  ))}
+                </ul>
+              ) : (
+                <UsageNote>{signedIn ? "Plan limits are currently unavailable." : "Sign in to see plan limits."}</UsageNote>
               )}
-            </div>
+              {credits && (
+                <div className="db-usage-credits">
+                  <h4>Usage credits</h4>
+                  {credits.limit === null ? (
+                    <small>{new Intl.NumberFormat(undefined, { style: "currency", currency: credits.currency }).format(credits.used)} spent this billing period</small>
+                  ) : (
+                    <SpendingLimit used={credits.used} limit={credits.limit} currency={credits.currency} />
+                  )}
+                </div>
+              )}
+            </ProviderUsage>
           );
         })}
-        {apifyConnected && (
-          <div className="db-usage-group">
-            <h3 className="db-usage-label">Apify</h3>
-            {apify && apify.limitUsd !== null ? (
-              <ul className="db-meters">
-                <Meter
-                  label="Monthly spend"
-                  value={`${usd.format(apify.usedUsd)} of ${usd.format(apify.limitUsd)}`}
-                  used={apify.usedUsd / Math.max(apify.limitUsd, 0.01)}
-                  note={`${usd.format(Math.max(0, apify.limitUsd - apify.usedUsd))} until the spending cap${apify.cycleEndsAt ? ` · Cycle ends ${stamp(apify.cycleEndsAt)}` : ""}`}
+        {selectedApis.map((provider) => {
+          const usage = data.modelApiUsage?.[provider];
+          const tokens = (usage?.input ?? 0) + (usage?.output ?? 0);
+          const connected = data.connections.some(({ kind }) => kind === provider);
+          return (
+            <ProviderUsage name={apiProviderNames[provider]} key={provider}>
+              {!connected ? (
+                <UsageNote>Connect an API key to see usage.</UsageNote>
+              ) : tokens === 0 ? (
+                <FalconSpend amount={0} />
+              ) : usage?.estimatedCostNanos === undefined ? (
+                <UsageNote>Falcon has no price for this model, so it cannot estimate the cost.</UsageNote>
+              ) : (
+                <FalconSpend
+                  amount={usage.estimatedCostNanos / 1_000_000_000}
+                  partial={Boolean(usage.unpricedTokens)}
                 />
-              </ul>
+              )}
+              {usage?.blocked && <p className="db-metric-note db-spend-blocked">{usage.blocked.message}</p>}
+            </ProviderUsage>
+          );
+        })}
+        {apifyVisible && (
+          <ProviderUsage name="Apify">
+            {apify && apify.limitUsd !== null ? (
+              <SpendingLimit
+                used={apify.usedUsd}
+                limit={apify.limitUsd}
+                cycleNote={apify.cycleEndsAt ? `Cycle ends ${stamp(apify.cycleEndsAt)}` : undefined}
+              />
+            ) : apify ? (
+              <p className="db-metric-note">{usd.format(apify.usedUsd)} spent this billing cycle.</p>
             ) : (
-              <p className="db-metric-note">
-                {apify
-                  ? `${usd.format(apify.usedUsd)} spent this cycle.`
-                  : "Monthly usage unavailable."}
-              </p>
+              <UsageNote>Billing-cycle usage is currently unavailable.</UsageNote>
             )}
-          </div>
+          </ProviderUsage>
         )}
-        {jevEnabled && (
-          <div className="db-usage-group">
-            <h3 className="db-usage-label">Jev</h3>
-            <p className="db-metric-note">
-              {jevTokens
-                ? `${count.format(jevTokens)} billable tokens used by Falcon this month.`
-                : "No usage recorded by Falcon this month."}
-            </p>
-          </div>
+        {jevVisible && (
+          <ProviderUsage name="Jev">
+            {!jevConnected ? (
+              <UsageNote>Connect Jev to see usage.</UsageNote>
+            ) : (
+              <FalconSpend amount={jevTokens * 0.042 / 1_000_000} />
+            )}
+          </ProviderUsage>
+        )}
+        {!hasAi && !apifyVisible && !jevVisible && (
+          <UsageNote>Connect a provider to see usage.</UsageNote>
         )}
       </div>
     </Panel>

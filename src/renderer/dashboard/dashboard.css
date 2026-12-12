@@ -1706,6 +1706,19 @@
 }
 
 /* Today metrics. */
+.db-meter {
+  height: 8px;
+  border-radius: 8px;
+  @apply bg-well;
+  box-shadow: inset 0 0 0 1px var(--line);
+  @apply overflow-hidden;
+}
+.db-meter span {
+  @apply block h-full;
+  border-radius: inherit;
+  @apply bg-moss;
+  transform-origin: left;
+}
 .db-meters {
   @apply list-none m-0 p-0 grid;
   gap: 14px;
@@ -1725,19 +1738,6 @@
   font-size: 1.05rem;
   font-weight: 600;
   letter-spacing: -0.01em;
-}
-.db-meter {
-  height: 8px;
-  border-radius: 8px;
-  @apply bg-well;
-  box-shadow: inset 0 0 0 1px var(--line);
-  @apply overflow-hidden;
-}
-.db-meter span {
-  @apply block h-full;
-  border-radius: inherit;
-  @apply bg-moss;
-  transform-origin: left;
 }
 .db-meters li.is-high .db-meter span {
   background: var(--amber);
@@ -2959,6 +2959,45 @@
   margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
+}
+.db-usage-group > .db-metric-note:first-of-type {
+  margin-top: 0;
+}
+.db-usage-credits {
+  margin-top: 12px;
+}
+.db-usage-credits h4 {
+  margin: 0 0 6px;
+  @apply text-muted font-semibold;
+  font-size: 0.78rem;
+}
+.db-usage-credits > small {
+  @apply text-muted;
+  font-size: 0.78rem;
+}
+/* API spend: Falcon's estimate for this month, one line like a meter. */
+.db-spend {
+  @apply grid;
+  gap: 4px;
+}
+.db-spend small {
+  @apply text-muted;
+  font-size: 0.78rem;
+}
+.db-spend-blocked {
+  @apply text-rust;
+}
+.db-usage-preview {
+  max-width: 1160px;
+}
+.db-usage-preview-grid {
+  @apply grid grid-cols-2;
+  gap: var(--gap);
+}
+@media (max-width: 980px) {
+  .db-usage-preview-grid {
+    @apply grid-cols-1;
+  }
 }
 
 /* Today, middle column: Applications and Sources keep their size, the place

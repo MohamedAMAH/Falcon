@@ -28,6 +28,7 @@ import type {
   ActivityTaskGroupKey,
   ApifyUsage,
   BrowserStatus,
+  ClaudeUsage,
   Command,
   Connection,
   CvProgress,
@@ -55,6 +56,7 @@ import {
   isApiProvider,
   readSubscriptionTarget,
   routeEffortLevels,
+  routedSubscriptions,
   subscriptionLabels,
   supportsApiTask,
   type ApiProvider,
@@ -66,7 +68,7 @@ import { modelDefaults } from "./defaults.js";
 import { engineRoot, localFiles } from "./paths.js";
 import { Store, folderName, lanes, now } from "./store.js";
 import { Engine } from "./engine.js";
-import { codexQuota, detectProvider } from "./subscription.js";
+import { claudeUsage, codexQuota, detectProvider } from "./subscription.js";
 import { detectBrowser, openApplicationInNeo } from "./browser.js";
 import { resumeApplication, runApplication } from "./portal.js";
 import { loginsForPortal } from "./portal-logins.js";
@@ -289,6 +291,25 @@ async function checkBrowser() {
 }
 
 let providerCheck: Promise<void[]> | undefined;
+const quotaChecks: Partial<Record<Provider, Promise<void>>> = {};
+
+function refreshSubscriptionUsage(provider: Provider) {
+  if (quotaChecks[provider]) return quotaChecks[provider];
+  const detected = store.get<Partial<Record<Provider, Detection>>>("providers", {});
+  if (detected[provider]?.signIn !== "subscription") return;
+  const settings = store.settings();
+  if (!routedSubscriptions(settings.modelApi, settings.provider).has(provider)) return;
+  const request = provider === "codex" ? codexQuota() : claudeUsage();
+  quotaChecks[provider] = request
+    .catch(() => null)
+    .then((usage) => {
+      if (!quitting) store.set(provider === "codex" ? "quota" : "claude-usage", usage);
+    })
+    .finally(() => {
+      delete quotaChecks[provider];
+    });
+}
+
 function detectConnections() {
   return (providerCheck ??= Promise.all(
     (["codex", "claude"] as const).map(async (provider) => {
@@ -298,8 +319,7 @@ function detectConnections() {
         {},
       );
       store.set("providers", { ...providers, [provider]: checked });
-      if (provider === "codex" && checked.signIn === "subscription")
-        void codexQuota().then((windows) => store.set("quota", windows));
+      void refreshSubscriptionUsage(provider);
     }),
   ).finally(() => {
     providerCheck = undefined;
@@ -416,11 +436,8 @@ async function maintain() {
     }
     if (Date.now() >= nextQuota) {
       nextQuota = Date.now() + 5 * 60_000;
-      if (
-        store.get<Record<string, { signIn: string }>>("providers", {}).codex
-          ?.signIn === "subscription"
-      )
-        store.set("quota", await codexQuota());
+      void refreshSubscriptionUsage("codex");
+      void refreshSubscriptionUsage("claude");
     }
   } finally {
     if (inboxChecking) {
@@ -856,6 +873,10 @@ async function run(command: Command) {
       if (command.patch.modelApi !== undefined) {
         engine.resumeModelApiWork();
         nextMail = 0;
+        if (!testRoot && store.settings().step === ONBOARDING_COMPLETE) {
+          void refreshSubscriptionUsage("codex");
+          void refreshSubscriptionUsage("claude");
+        }
       } else engine.tick();
       return;
     case "setup-draft": {
@@ -1736,6 +1757,7 @@ async function initialize() {
           ]),
         ),
         modelApiCatalog: modelApi.catalog(),
+        claudeUsage: store.get<ClaudeUsage | null>("claude-usage", null),
         reminders: dueReminders(snapshot.applications).map(
           (item) => item.jobId,
         ),

@@ -418,6 +418,11 @@ export interface ApifyUsage {
   cycleEndsAt: string | null;
 }
 
+export interface ClaudeUsage {
+  windows: QuotaWindow[];
+  credits?: { used: number; limit: number | null; currency: string };
+}
+
 export interface SourceResult {
   source: string;
   state:
@@ -507,6 +512,7 @@ export interface Snapshot {
   providers: Partial<Record<Provider, Detection>>;
   browser: BrowserStatus | null;
   quota: QuotaWindow[] | null;
+  claudeUsage?: ClaudeUsage | null;
   apifyUsage?: ApifyUsage | null;
   modelApiUsage?: Partial<Record<ApiProvider, ModelApiUsage>>;
   modelApiCatalog?: ApiModelCatalog;

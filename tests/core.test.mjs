@@ -39,7 +39,7 @@ import {
   parseApify,
 } from "../dist/desktop/main/sources.js";
 import { sortJob, sortingPrompt } from "../dist/desktop/main/decisions.js";
-import { parseCodexQuota } from "../dist/desktop/main/subscription.js";
+import { parseClaudeUsage, parseCodexQuota } from "../dist/desktop/main/subscription.js";
 import { displayQuotaLabel } from "../dist/desktop/shared/quota.js";
 import { jevClient } from "../dist/desktop/main/jev.js";
 import {
@@ -109,6 +109,26 @@ test("Codex usage displays each reported period once, including weekly-only acco
   assert.equal(displayQuotaLabel("codex · 10080 minutes"), "Weekly limit");
   assert.equal(displayQuotaLabel("codex · 300 minutes"), "5-hour limit");
   assert.equal(parseCodexQuota({}), null);
+});
+
+test("Claude usage reads subscription windows and converts extra credits from minor currency units", () => {
+  const report = parseClaudeUsage({
+    rate_limits: {
+      limits: [
+        { group: "session", percent: 37, resets_at: "2026-12-13T04:30:00+00:00" },
+        { group: "weekly", percent: 68, scope: { model: { display_name: "Sonnet" } } },
+      ],
+      extra_usage: { is_enabled: true, used_credits: 200, monthly_limit: 500, currency: "usd" },
+    },
+  });
+  assert.deepEqual(report, {
+    windows: [
+      { label: "5-hour limit", usedPercent: 37, resetsAt: "2026-12-13T04:30:00.000Z" },
+      { label: "Sonnet · Weekly limit", usedPercent: 68, resetsAt: null },
+    ],
+    credits: { used: 2, limit: 5, currency: "USD" },
+  });
+  assert.equal(parseClaudeUsage({ rate_limits: null }), null);
 });
 
 const model = (output, id = "session") => ({

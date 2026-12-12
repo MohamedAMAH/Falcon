@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type {
+  ClaudeUsage,
   Detection,
   Provider,
   QuotaWindow,
@@ -218,6 +219,80 @@ function codexRequest(method: string, params?: Json): Promise<Json | null> {
 
 export async function codexQuota(): Promise<QuotaWindow[] | null> {
   return parseCodexQuota(await codexRequest("account/rateLimits/read"));
+}
+
+export async function claudeUsage(): Promise<ClaudeUsage | null> {
+  try {
+    const result = await cli("claude", [
+      "-p", "/usage",
+      "--output-format", "stream-json",
+      "--verbose",
+      "--no-session-persistence",
+      "--setting-sources", "",
+      "--tools", "",
+      "--strict-mcp-config",
+      "--mcp-config", '{"mcpServers":{}}',
+      "--max-turns", "0",
+    ], { cwd: tmpdir(), timeout: 12_000 });
+    if (result.code !== 0) return null;
+    for (const line of result.stdout.split(/\r?\n/)) {
+      try {
+        const event = object(JSON.parse(line));
+        if (event.type === "assistant" && event.usage_report)
+          return parseClaudeUsage(event.usage_report);
+      } catch {
+        /* Ignore other CLI output. */
+      }
+    }
+  } catch {
+    /* Earlier versions of Claude Code may not expose a usage report. */
+  }
+  return null;
+}
+
+export function parseClaudeUsage(report: unknown): ClaudeUsage | null {
+  const limits = object(object(report).rate_limits);
+  const windows: QuotaWindow[] = [];
+  if (Array.isArray(limits.limits)) {
+    for (const raw of limits.limits) {
+      const { group, percent, resets_at, scope } = object(raw);
+      if (typeof percent !== "number" || !Number.isFinite(percent) || percent < 0)
+        continue;
+      const { model, surface } = object(scope);
+      const scoped = [
+        string(object(model).display_name),
+        string(object(surface).display_name),
+      ].filter(Boolean).join(" · ");
+      const period = group === "session" ? "5-hour limit" :
+        group === "weekly" ? "Weekly limit" : "Usage limit";
+      const reset = typeof resets_at === "string" ? Date.parse(resets_at) : NaN;
+      windows.push({
+        label: quotaLabel(scoped, period),
+        usedPercent: percent,
+        resetsAt: Number.isFinite(reset) ? new Date(reset).toISOString() : null,
+      });
+    }
+  }
+  const extra = object(limits.extra_usage);
+  const currency = string(extra.currency)?.toUpperCase();
+  const used = number(extra.used_credits);
+  let credits: ClaudeUsage["credits"];
+  if (
+    currency && /^[A-Z]{3}$/.test(currency) &&
+    used !== null && Number.isFinite(used) && used >= 0 &&
+    (extra.is_enabled === true || used > 0)
+  ) {
+    const limit = number(extra.monthly_limit);
+    const digits = new Intl.NumberFormat("en", { style: "currency", currency })
+      .resolvedOptions().maximumFractionDigits ?? 2;
+    const units = 10 ** digits;
+    credits = {
+      used: used / units,
+      limit: limit !== null && Number.isFinite(limit) && limit >= 0 ? limit / units : null,
+      currency,
+    };
+  }
+  return windows.length || credits ? { windows, credits } : null;
 }
 
 export function parseCodexQuota(result: Json | null): QuotaWindow[] | null {
