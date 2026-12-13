@@ -13,6 +13,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { Store, canonicalRoute } from "../dist/desktop/main/store.js";
+import { cvReviewModels } from "../dist/desktop/main/defaults.js";
 import { Engine } from "../dist/desktop/main/engine.js";
 import { pruneEmptyApplicationFolders } from "../dist/desktop/main/application-folders.js";
 import { mergeLiveUpdate } from "../dist/desktop/shared/live-update.js";
@@ -709,6 +710,9 @@ test("legacy single-model settings get an independent applying model", async () 
     const old = new Store(filename);
     const legacy = { ...old.settings() };
     delete legacy.applyingModels;
+    delete legacy.cvModels;
+    delete legacy.tailoringModels;
+    delete legacy.inboxModels;
     old.set("settings", {
       ...legacy,
       step,
@@ -728,7 +732,7 @@ test("legacy single-model settings get an independent applying model", async () 
       current.settings().models,
     );
     assert.deepEqual(current.settings().inboxModels, current.settings().models);
-    assert.equal("cvModels" in current.settings(), false);
+    assert.deepEqual(current.settings().cvModels, cvReviewModels);
     current.db.close();
   }
 });
@@ -748,7 +752,8 @@ test("removing the CV review model choice preserves other saved choices", async 
   old.db.close();
 
   const current = new Store(filename);
-  assert.equal("cvModels" in current.settings(), false);
+  assert.equal("cvModels" in current.get("settings", {}), false);
+  assert.deepEqual(current.settings().cvModels, cvReviewModels);
   assert.equal(current.settings().step, SETUP_STEP.answers);
   assert.equal(current.settings().tailoringModels.codex, "custom-tailoring");
   current.db.close();
