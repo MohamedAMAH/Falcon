@@ -756,27 +756,39 @@ export class Store {
       posting.source,
       posting.externalId,
     );
-    const sameRoute = this.row(
-      "SELECT id FROM jobs WHERE route=? ORDER BY id LIMIT 1",
-      route ?? url,
-    )?.id;
-    const sameKey = fingerprint
+    const sameRoute = origin
+      ? undefined
+      : this.row(
+          "SELECT id FROM jobs WHERE route=? ORDER BY id LIMIT 1",
+          route ?? url,
+        )?.id;
+    const sameKey =
+      !origin && sameRoute === undefined && fingerprint &&
+      posting.complete && posting.description.trim()
       ? sameJob(
           posting.places,
+          posting.description,
           this.rows(
-            "SELECT id,json_extract(data,'$.places') AS places FROM jobs WHERE fingerprint=? ORDER BY id",
+            `SELECT job.id,json_extract(job.data,'$.places') AS places,
+                    json_extract(job.data,'$.description') AS description
+             FROM jobs AS job
+             WHERE job.fingerprint=? AND json_extract(job.data,'$.complete')=1
+               AND (? IS NULL OR json_extract(job.data,'$.route') IS NULL)
+               AND NOT EXISTS (
+                 SELECT 1 FROM origins
+                 WHERE job_id=job.id AND source=?
+               )`,
             fingerprint,
+            route,
+            posting.source,
           ).map((row) => ({
             id: Number(row.id),
             places: row.places ? decode<string[]>(row.places) : [],
+            description: String(row.description ?? ""),
           })),
         )
       : undefined;
-    const duplicate = [sameRoute, sameKey]
-      .map(Number)
-      .filter(Boolean)
-      .sort((a, b) => a - b)[0];
-    const id = Number(origin?.job_id ?? duplicate ?? 0);
+    const id = Number(origin?.job_id ?? sameRoute ?? sameKey ?? 0);
     let jobId = id;
     const normalized = { ...posting, route, url };
     let completed = posting.complete && !id;
@@ -806,9 +818,10 @@ export class Store {
         )
           this.textVersions.set(id, (this.textVersions.get(id) ?? 0) + 1);
         this.run(
-          "UPDATE jobs SET posted=COALESCE(?,posted),route=?,data=? WHERE id=?",
+          "UPDATE jobs SET posted=COALESCE(?,posted),route=?,fingerprint=?,data=? WHERE id=?",
           posting.postedAt,
           route ?? current.route ?? url,
+          fingerprint,
           encode({ ...normalized, route: route ?? current.route }),
           id,
         );

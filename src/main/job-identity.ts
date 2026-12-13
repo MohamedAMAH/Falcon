@@ -126,28 +126,25 @@ export function jobPlaces(places: string[]) {
   );
 }
 
-/**
- * Picks the job a posting belongs to among jobs with the same key, oldest first.
- * Places that overlap decide it. A posting or job without a city only joins when
- * that choice is unambiguous.
- */
+const comparableDescription = (description: string) =>
+  description.normalize("NFC").toLowerCase().replace(/\s+/gu, " ").trim();
+
+/** Match copies with the same description and compatible locations. */
 export function sameJob(
   places: string[],
-  candidates: { id: number; places: string[] }[],
+  description: string,
+  candidates: { id: number; places: string[]; description: string }[],
 ) {
+  const text = comparableDescription(description);
+  if (!text) return undefined;
   const wanted = jobPlaces(places);
-  const known = candidates.map((candidate) => ({
-    id: candidate.id,
-    places: jobPlaces(candidate.places),
-  }));
-  const overlap = known.find((candidate) =>
-    [...candidate.places].some((place) => wanted.has(place)),
+  const matchingText = candidates
+    .filter((candidate) => comparableDescription(candidate.description) === text)
+    .map(({ id, places }) => ({ id, places: jobPlaces(places) }));
+  const overlapping = matchingText.filter(({ places }) =>
+    [...places].some((place) => wanted.has(place)),
   );
-  if (overlap) return overlap.id;
-  if (!wanted.size)
-    return known.length === 1
-      ? known[0].id
-      : known.find((candidate) => !candidate.places.size)?.id;
-  if (known.length === 1 && !known[0].places.size) return known[0].id;
-  return undefined;
+  if (overlapping.length === 1) return overlapping[0].id;
+  if (matchingText.length === 1 && (!wanted.size || !matchingText[0].places.size))
+    return matchingText[0].id;
 }

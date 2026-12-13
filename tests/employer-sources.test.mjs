@@ -229,6 +229,8 @@ test("direct employer search covers Germany and queues a collected posting for n
       title: "Software Engineer",
       company: "Amazon Web Services",
       places: ["München"],
+      description: "Build and maintain data pipelines.",
+      sourceText: "Build and maintain data pipelines.",
     }),
   ).jobId;
   const engine = new Engine(

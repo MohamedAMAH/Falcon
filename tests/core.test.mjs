@@ -823,7 +823,7 @@ test("duplicate titles match across gender tag styles but keep real bracket word
   ].entries())
     assert.equal(
       store.ingest(
-        posting({ title, externalId: "g" + index, url: "https://b.example/" + index }),
+        posting({ title, source: `board-${index}`, externalId: "g" + index, url: "https://b.example/" + index }),
       ).jobId,
       id,
       title,
@@ -831,13 +831,13 @@ test("duplicate titles match across gender tag styles but keep real bracket word
   const german = seed(store, { title: "Softwareentwickler (m/w/d)", externalId: "de" });
   assert.equal(
     store.ingest(
-      posting({ title: "Softwareentwickler*in", externalId: "de2", url: "https://b.example/de" }),
+      posting({ title: "Softwareentwickler*in", source: "other-board", externalId: "de2", url: "https://b.example/de" }),
     ).jobId,
     german,
   );
   for (const title of ["Backend Developer (Mobile)", "Backend Developer (München)"])
     assert.notEqual(
-      store.ingest(posting({ title, externalId: title, url: "https://b.example/" + title })).jobId,
+      store.ingest(posting({ title, source: "other-board", externalId: title, url: "https://b.example/" + title })).jobId,
       id,
       title,
     );
@@ -851,14 +851,14 @@ test("duplicate companies match without legal forms", () => {
   for (const company of ["Acme", "ACME GmbH", "Acme Deutschland GmbH", "Acme Ltd."])
     assert.equal(
       store.ingest(
-        posting({ company, externalId: company, url: "https://c.example/" + company }),
+        posting({ company, source: `board-${company}`, externalId: company, url: "https://c.example/" + company }),
       ).jobId,
       id,
       company,
     );
   assert.equal(plainCompany("Verein für Daten e.V."), "verein-fur-daten");
   assert.notEqual(
-    store.ingest(posting({ company: "Acme Labs", externalId: "labs", url: "https://c.example/labs" })).jobId,
+    store.ingest(posting({ company: "Acme Labs", source: "other-board", externalId: "labs", url: "https://c.example/labs" })).jobId,
     id,
   );
   store.db.close();
@@ -879,8 +879,66 @@ test("duplicate places match when they overlap", () => {
   assert.notEqual(berlin, id);
   const unknown = add([], "f");
   assert.ok(![id, berlin].includes(unknown));
-  assert.equal(add(["Remote"], "g"), unknown);
+  assert.ok(![id, berlin, unknown].includes(add(["Remote"], "g")));
   store.db.close();
+});
+
+test("same-title openings keep separate IDs when their posting identity differs", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const original = seed(store, { description: "Maintain billing systems." });
+  const otherRole = seed(store, {
+    source: "other-board",
+    externalId: "robotics",
+    url: "https://other.example/robotics",
+    description: "Build robotics simulation software.",
+  });
+  assert.notEqual(otherRole, original);
+  assert.equal(store.job(original).description, "Maintain billing systems.");
+
+  const copy = seed(store, {
+    source: "other-board",
+    externalId: "billing",
+    url: "https://other.example/billing",
+    description: "Maintain\n  billing systems.",
+  });
+  assert.equal(copy, original);
+
+  const anotherOpening = seed(store, {
+    externalId: "billing-2",
+    url: "https://jobs.example.com/billing-2",
+    description: "Maintain billing systems.",
+  });
+  assert.notEqual(anotherOpening, original);
+  const ambiguous = seed(store, {
+    source: "third-board",
+    externalId: "billing",
+    url: "https://third.example/billing",
+    description: "Maintain billing systems.",
+  });
+  assert.ok(![original, anotherOpening].includes(ambiguous));
+});
+
+test("exact posting routes win and conflicting employer routes stay separate", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.db.close());
+  const first = seed(store, {
+    route: "https://careers.example/roles/1",
+  });
+  const second = seed(store, {
+    source: "second-board",
+    externalId: "2",
+    url: "https://second.example/roles/2",
+    route: "https://careers.example/roles/2",
+  });
+  assert.notEqual(first, second);
+  assert.equal(seed(store, {
+    source: "third-board",
+    externalId: "2",
+    url: "https://third.example/roles/2",
+    route: "https://careers.example/roles/2?utm_source=third",
+  }), second);
+  assert.equal(store.jobs().length, 2);
 });
 
 test("saved job keys are recomputed without places", async () => {
@@ -894,7 +952,7 @@ test("saved job keys are recomputed without places", async () => {
   const store = new Store(file);
   assert.equal(
     store.ingest(
-      posting({ title: "Data Engineer (m/w/d)", externalId: "new", url: "https://k.example/" }),
+      posting({ title: "Data Engineer (m/w/d)", source: "other-board", externalId: "new", url: "https://k.example/" }),
     ).jobId,
     id,
   );
