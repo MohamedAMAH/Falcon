@@ -88,6 +88,7 @@ export function parseApiModelCatalog(
       input: inputPrice,
       output: outputPrice,
       cacheRead: price(object(inputPricing.cache).read),
+      cacheWrite: price(object(inputPricing.cache).write),
     });
   }
   const labels = new Map<string, number>();

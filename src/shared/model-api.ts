@@ -43,6 +43,7 @@ export type ApiModelInfo = {
   input: number;
   output: number;
   cacheRead?: number;
+  cacheWrite?: number;
   supportsImages: boolean;
   maxOutput?: number;
   efforts?: readonly ReasoningEffort[];

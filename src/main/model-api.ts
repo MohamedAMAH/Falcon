@@ -51,11 +51,14 @@ function estimateCost(
   input: number,
   output: number,
   cached: number,
+  written = 0,
 ) {
   const cacheRead = Math.min(input, cached);
+  const cacheWrite = Math.min(input - cacheRead, written);
   return Math.round(
-    (input - cacheRead) * model.input +
+    (input - cacheRead - cacheWrite) * model.input +
       cacheRead * (model.cacheRead ?? model.input) +
+      cacheWrite * (model.cacheWrite ?? model.input) +
       output * model.output,
   );
 }
@@ -115,7 +118,7 @@ function readResponse(provider: ApiProvider, data: Json) {
     .filter((block) => block.type === (anthropic ? "text" : "output_text"))
     .map((block) => (typeof block.text === "string" ? block.text : ""))
     .join("");
-  return { input, output, cached, text };
+  return { input, output, cached, written, text };
 }
 
 function nextRetry(response: Response, time: number) {
@@ -236,7 +239,8 @@ export class ModelApi {
       `SELECT json_extract(data,'$.model') AS model,
               SUM(json_extract(data,'$.usage.input')) AS input,
               SUM(json_extract(data,'$.usage.output')) AS output,
-              SUM(json_extract(data,'$.usage.cached')) AS cached
+              SUM(json_extract(data,'$.usage.cached')) AS cached,
+              SUM(json_extract(data,'$.usage.written')) AS written
        FROM sessions
        WHERE json_extract(data,'$.provider') = ?
          AND json_extract(data,'$.at') LIKE ?
@@ -253,7 +257,13 @@ export class ModelApi {
       const input = tokens(row.input);
       const output = tokens(row.output);
       pricedTokens += input + output;
-      cost += estimateCost(model, input, output, tokens(row.cached));
+      cost += estimateCost(
+        model,
+        input,
+        output,
+        tokens(row.cached),
+        tokens(row.written),
+      );
     }
     const estimate = {
       estimatedCostNanos: pricedTokens > 0 ? cost : undefined,
@@ -407,7 +417,7 @@ export class ModelApi {
       );
 
     const data = object(await response.json());
-    const { input, output, cached, text } = readResponse(provider, data);
+    const { input, output, cached, written, text } = readResponse(provider, data);
     const previous = this.readUsage(provider, month);
     const estimate = this.estimateUsage(provider, previous);
     this.store.set(usageKey, {
@@ -416,7 +426,7 @@ export class ModelApi {
       output: previous.output + output,
       estimatedCostNanos:
         (estimate.estimatedCostNanos ?? 0) +
-        estimateCost(modelInfo, input, output, cached),
+        estimateCost(modelInfo, input, output, cached, written),
       unpricedTokens: estimate.unpricedTokens ?? 0,
     });
     return {
@@ -425,7 +435,7 @@ export class ModelApi {
           ? data.id
           : response.headers.get("request-id"),
       model: id,
-      usage: { input, output, cached },
+      usage: { input, output, cached, written },
       output: openai
         ? data.status === "completed"
           ? text

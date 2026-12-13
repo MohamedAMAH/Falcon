@@ -377,6 +377,8 @@ export const activityTaskPageSize = 50;
 export interface Usage {
   input: number | null;
   cached: number | null;
+  // Tokens saved to the provider's prompt cache, billed at its cache write price.
+  written?: number | null;
   output: number | null;
 }
 
