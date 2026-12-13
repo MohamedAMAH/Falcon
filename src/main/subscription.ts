@@ -683,7 +683,13 @@ export async function requestModel<T>(
   validate: (value: unknown) => T,
   runner: SessionRunner = subscription,
   acceptedVerdict?: (value: T) => Verdict | undefined,
-  routing?: { task: ApiTask; api?: ModelApi; images?: readonly Buffer[] },
+  routing?: {
+    task: ApiTask;
+    api?: ModelApi;
+    images?: readonly Buffer[];
+    // The opening of the prompt shared by every request of this task.
+    cachePrefix?: string;
+  },
 ): Promise<T> {
   const route = routing && modelRoute(settings.modelApi, routing.task);
   if (!route || (route.primary === "subscription" && !route.fallback))
@@ -744,7 +750,15 @@ export async function requestModel<T>(
         schema,
         validate,
         (_settings, input, format) =>
-          api.run(selected, input, format, routing?.task, routing?.images, effort),
+          api.run(
+            selected,
+            input,
+            format,
+            routing?.task,
+            routing?.images,
+            effort,
+            routing?.cachePrefix,
+          ),
         acceptedVerdict,
         selected,
       );

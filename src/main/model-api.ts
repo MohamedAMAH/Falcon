@@ -289,6 +289,7 @@ export class ModelApi {
     task: ApiTask = "sorting",
     images: readonly Buffer[] = [],
     effort?: ReasoningEffort,
+    cachePrefix?: string,
   ): Promise<SessionResult> {
     const identity = apiModelIdentity(model);
     if (!identity) throw new Error("Choose an API model.");
@@ -334,6 +335,18 @@ export class ModelApi {
     const turn = this.cacheTurns.get(task) ?? 0;
     this.cacheTurns.set(task, turn + 1);
     const promptCacheKey = `falcon-${task}-${turn % openAiCacheKeys}`;
+    // Claude caches only up to a marked block. The marker closes the part shared by
+    // every request, so the varying rest is never written to the cache.
+    const shared =
+      cachePrefix && prompt.startsWith(cachePrefix) && prompt.length > cachePrefix.length
+        ? cachePrefix
+        : "";
+    const claudeText = shared
+      ? [
+          { type: "text", text: shared, cache_control: { type: "ephemeral" } },
+          { type: "text", text: prompt.slice(shared.length) },
+        ]
+      : [{ type: "text", text: prompt }];
     const vision = images.map((image) => ({
       mediaType:
         image[0] === 0xff && image[1] === 0xd8 ? "image/jpeg" : "image/png",
@@ -369,15 +382,16 @@ export class ModelApi {
           messages: [
             {
               role: "user",
-              content: vision.length
-                ? [
-                    { type: "text", text: prompt },
-                    ...vision.map(({ mediaType, data }) => ({
-                      type: "image",
-                      source: { type: "base64", media_type: mediaType, data },
-                    })),
-                  ]
-                : prompt,
+              content:
+                vision.length || shared
+                  ? [
+                      ...claudeText,
+                      ...vision.map(({ mediaType, data }) => ({
+                        type: "image",
+                        source: { type: "base64", media_type: mediaType, data },
+                      })),
+                    ]
+                  : prompt,
             },
           ],
           max_tokens: maxOutput,

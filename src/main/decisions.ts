@@ -223,6 +223,9 @@ function postingPassages(description: string) {
   });
 }
 
+// Everything before this text is the same for every posting, so providers can cache it.
+const postingStart = "Posting metadata ";
+
 function sortingContext(
   job: Posting,
   settings: Settings,
@@ -232,7 +235,7 @@ function sortingContext(
   return [
     "Selected fields " + JSON.stringify(sortingFields(preferences)),
     "Candidate " + JSON.stringify(sortingCandidate(settings)),
-    "Posting metadata " +
+    postingStart +
       JSON.stringify({
         title: job.title,
         employer: job.company,
@@ -312,12 +315,13 @@ export async function sortJob(
     }
   }
   const candidateGerman = documentedGerman(settings);
+  const prompt = sortingPrompt(job, settings, preferences, passages);
   const result = await requestModel(
     store,
     settings,
     "Sort posting",
     id,
-    sortingPrompt(job, settings, preferences, passages),
+    prompt,
     schema,
     (value) => {
       const decision = value as Pick<Decision, "verdict" | "reason"> & {
@@ -393,7 +397,11 @@ export async function sortJob(
     },
     runner,
     (decision) => decision?.verdict,
-    { task: "sorting", api },
+    {
+      task: "sorting",
+      api,
+      cachePrefix: prompt.slice(0, Math.max(0, prompt.indexOf(postingStart))),
+    },
   );
   if (store.job(id).decision?.method === "user") return;
   store.decide(

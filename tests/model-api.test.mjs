@@ -594,6 +594,48 @@ test("API sorting and inbox matching use independent routes and record token usa
   assert.equal(api.usage("anthropic").estimatedCostNanos, 155_000);
 });
 
+test("Claude sorting caches the shared prompt opening and prices cache writes", async (t) => {
+  const store = workspace(t);
+  const catalog = store.get("model-api-catalog-v2");
+  Object.assign(catalog.anthropic.models[0], { cacheRead: 10, cacheWrite: 125 });
+  store.set("model-api-catalog-v2", catalog);
+  const settings = {
+    ...store.settings(),
+    modelApi: { routes: { sorting: { primary: "claude-haiku-5-5" } } },
+  };
+  store.set("settings", settings);
+  const { jobId } = store.ingest(posting());
+  const bodies = [];
+  const api = new ModelApi(
+    store,
+    () => "fixture",
+    async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return claudeResponse({
+        verdict: "Possible match",
+        reason: "Works with data pipelines.",
+        passages: [1],
+      });
+    },
+    clock,
+  );
+  const cli = () => assert.fail("No subscription call is configured");
+  await sortJob(store, jobId, settings, settings.preferences, cli, undefined, api);
+
+  const [shared, rest] = bodies[0].messages[0].content;
+  assert.deepEqual(shared.cache_control, { type: "ephemeral" });
+  assert.match(shared.text, /Candidate /);
+  assert.doesNotMatch(shared.text, /Posting metadata|Software Engineer/);
+  assert.equal(rest.cache_control, undefined);
+  assert.match(rest.text, /^Posting metadata /);
+  assert.equal(store.sessions()[0].usage.written, 100);
+  // 1000 uncached + 200 read at 10 + 100 written at 125 + 50 output at 500.
+  assert.equal(api.usage("anthropic").estimatedCostNanos, 139_500);
+
+  await api.run("claude-haiku-5-5", "No shared opening.", {});
+  assert.equal(bodies[1].messages[0].content, "No shared opening.");
+});
+
 test("Falcon estimates earlier API spend by model and preserves missing pricing across new requests", async (t) => {
   const store = workspace(t);
   const catalog = store.get("model-api-catalog-v2");
