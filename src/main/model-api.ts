@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   apiModelIdentity,
   apiModelInfo,
@@ -26,6 +27,7 @@ const outputLimits: Record<ApiTask, number> = {
   cv: 16_384,
 };
 const openAiCacheKeys = 4;
+const claudeCacheTtl = 5 * 60_000;
 const endpoints = {
   openai: "https://api.openai.com/v1",
   anthropic: "https://api.anthropic.com/v1",
@@ -45,6 +47,7 @@ type UsageEstimate = Pick<
   ModelApiUsage,
   "estimatedCostNanos" | "unpricedTokens"
 >;
+type ClaudeCacheEntry = { expiresAt: number; pending?: Promise<SessionResult> };
 
 function estimateCost(
   model: ApiModelInfo,
@@ -55,10 +58,13 @@ function estimateCost(
 ) {
   const cacheRead = Math.min(input, cached);
   const cacheWrite = Math.min(input - cacheRead, written);
+  // Saved catalogs may predate the five-minute cache write price.
+  const writeRate =
+    model.cacheWrite ?? model.input * (model.provider === "anthropic" ? 1.25 : 1);
   return Math.round(
     (input - cacheRead - cacheWrite) * model.input +
       cacheRead * (model.cacheRead ?? model.input) +
-      cacheWrite * (model.cacheWrite ?? model.input) +
+      cacheWrite * writeRate +
       output * model.output,
   );
 }
@@ -140,6 +146,7 @@ export class ModelApi {
   }>();
   private savedCatalog: ApiModelCatalog;
   private readonly cacheTurns = new Map<ApiTask, number>();
+  private readonly claudeCaches = new Map<string, ClaudeCacheEntry>();
 
   constructor(
     private readonly store: Store,
@@ -282,6 +289,40 @@ export class ModelApi {
     };
   }
 
+  private async withClaudeCache(
+    key: string,
+    send: () => Promise<SessionResult>,
+  ): Promise<SessionResult> {
+    const now = this.clock();
+    for (const [id, entry] of this.claudeCaches) {
+      if (!entry.pending && entry.expiresAt <= now) this.claudeCaches.delete(id);
+    }
+    const existing = this.claudeCaches.get(key);
+    if (existing?.pending) {
+      // Other jobs can proceed once the first response has had a chance to warm the cache.
+      await existing.pending.catch(() => undefined);
+      return this.withClaudeCache(key, send);
+    }
+    if (existing) {
+      const result = await send();
+      if (result.usage.cached || result.usage.written)
+        existing.expiresAt = Math.max(existing.expiresAt, now + claudeCacheTtl);
+      return result;
+    }
+
+    const pending = send();
+    const entry: ClaudeCacheEntry = { expiresAt: now + claudeCacheTtl, pending };
+    this.claudeCaches.set(key, entry);
+    try {
+      return await pending;
+    } catch (error) {
+      this.claudeCaches.delete(key);
+      throw error;
+    } finally {
+      delete entry.pending;
+    }
+  }
+
   async run(
     model: ApiModel,
     prompt: string,
@@ -296,8 +337,6 @@ export class ModelApi {
     const { provider, id } = identity;
     const label = apiProviderNames[provider];
     const time = this.clock();
-    const month = monthOf(time);
-    const usageKey = `model-api-usage:${provider}:${month}`;
     const block = this.coolDown(provider);
     if (block) throw new ModelApiUnavailable(block.message, block.until);
     const key = this.credential(provider);
@@ -397,6 +436,28 @@ export class ModelApi {
           max_tokens: maxOutput,
           output_config: { format, ...(selectedEffort && { effort: selectedEffort }) },
         };
+    const send = () => this.sendRequest(provider, id, key, task, body, modelInfo);
+    if (openai || !shared) return send();
+    const cacheKey = createHash("sha256")
+      .update(JSON.stringify([key, id, selectedEffort, schema, shared]))
+      .digest("hex");
+    return this.withClaudeCache(cacheKey, send);
+  }
+
+  private async sendRequest(
+    provider: ApiProvider,
+    id: string,
+    key: string,
+    task: ApiTask,
+    body: Json,
+    modelInfo: ApiModelInfo,
+  ): Promise<SessionResult> {
+    const block = this.coolDown(provider);
+    if (block) throw new ModelApiUnavailable(block.message, block.until);
+    const label = apiProviderNames[provider];
+    const month = monthOf(this.clock());
+    const usageKey = `model-api-usage:${provider}:${month}`;
+    const openai = provider === "openai";
     const path = openai ? "responses" : "messages";
     const response = await this.transport(`${endpoints[provider]}/${path}`, {
       method: "POST",

@@ -591,14 +591,29 @@ test("API sorting and inbox matching use independent routes and record token usa
   assert.equal(api.usage("openai").input, 1100);
   assert.equal(api.usage("openai").estimatedCostNanos, 135_000);
   assert.equal(api.usage("anthropic").input, 1300);
-  assert.equal(api.usage("anthropic").estimatedCostNanos, 155_000);
+  assert.equal(api.usage("anthropic").estimatedCostNanos, 157_500);
 });
 
 test("Claude sorting caches the shared prompt opening and prices cache writes", async (t) => {
-  const store = workspace(t);
-  const catalog = store.get("model-api-catalog-v2");
-  Object.assign(catalog.anthropic.models[0], { cacheRead: 10, cacheWrite: 125 });
-  store.set("model-api-catalog-v2", catalog);
+  const store = workspace(t, false);
+  const providerCatalog = {
+    id: "anthropic",
+    models: {
+      "claude-haiku-5-5": {
+        id: "claude-haiku-5-5",
+        type: "chat",
+        api: { messages: {} },
+        capabilities: { structured_output: true },
+        modalities: { input: ["text"], output: ["text"] },
+        cost: {
+          text: {
+            input: { price: 0.1, cache: { read: 0.01, write: { "5m": 0.125, "1h": 0.2 } } },
+            output: { price: 0.5 },
+          },
+        },
+      },
+    },
+  };
   const settings = {
     ...store.settings(),
     modelApi: { routes: { sorting: { primary: "claude-haiku-5-5" } } },
@@ -609,7 +624,9 @@ test("Claude sorting caches the shared prompt opening and prices cache writes", 
   const api = new ModelApi(
     store,
     () => "fixture",
-    async (_url, init) => {
+    async (url, init) => {
+      if (new URL(url).hostname === "models.dev")
+        return Response.json(providerCatalog);
       bodies.push(JSON.parse(init.body));
       return claudeResponse({
         verdict: "Possible match",
@@ -622,6 +639,7 @@ test("Claude sorting caches the shared prompt opening and prices cache writes", 
   const cli = () => assert.fail("No subscription call is configured");
   await sortJob(store, jobId, settings, settings.preferences, cli, undefined, api);
 
+  assert.equal(api.catalog().anthropic.models[0].cacheWrite, 125);
   const [shared, rest] = bodies[0].messages[0].content;
   assert.deepEqual(shared.cache_control, { type: "ephemeral" });
   assert.match(shared.text, /Candidate /);
@@ -634,6 +652,37 @@ test("Claude sorting caches the shared prompt opening and prices cache writes", 
 
   await api.run("claude-haiku-5-5", "No shared opening.", {});
   assert.equal(bodies[1].messages[0].content, "No shared opening.");
+});
+
+test("Claude sorting waits for one request to warm an expired cache before sending the rest", async (t) => {
+  const store = workspace(t);
+  let time = clock();
+  let calls = 0;
+  let gate;
+  const api = new ModelApi(store, () => "fixture", async () => {
+    calls++;
+    const pending = gate;
+    gate = undefined;
+    await pending;
+    return claudeResponse({});
+  }, () => time);
+  const prefix = "Shared sorting instructions and candidate context.\n";
+  const sort = (job) => api.run(
+    "claude-haiku-5-5", prefix + job, {}, "sorting", [], undefined, prefix,
+  );
+
+  for (const [phase, priorCalls] of [["first", 0], ["expired", 3]]) {
+    const release = Promise.withResolvers();
+    gate = release.promise;
+    const jobs = [sort("Posting A"), sort("Posting B"), sort("Posting C")];
+    await new Promise((done) => setImmediate(done));
+    const callsBeforeRelease = calls;
+    release.resolve();
+    await Promise.all(jobs);
+    assert.equal(callsBeforeRelease, priorCalls + 1, phase);
+    assert.equal(calls, priorCalls + 3, phase);
+    time += 5 * 60_000;
+  }
 });
 
 test("Falcon estimates earlier API spend by model and preserves missing pricing across new requests", async (t) => {
