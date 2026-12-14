@@ -5,6 +5,7 @@ import { sortJob } from "../dist/desktop/main/features/jobs/decisions.js";
 import { agencyQueries } from "../dist/desktop/main/integrations/job-sources/agency.js";
 import { xingSearchPlan } from "../dist/desktop/main/integrations/job-sources/xing.js";
 import { Engine } from "../dist/desktop/main/workflow/engine.js";
+import { collectSource } from "../dist/desktop/main/integrations/job-sources/sources.js";
 import { ModelApi } from "../dist/desktop/main/integrations/models/model-api.js";
 import {
   normalizeFields,
@@ -65,6 +66,12 @@ const cases = [
     "data-engineering",
   ],
   [
+    "Embedded Softwareentwickler",
+    "Entwickeln Sie Firmware und Bootloader für STM32-Mikrocontroller.",
+    "adjacent",
+    "systems-and-embedded",
+  ],
+  [
     "Datenanalyst",
     "Analyse Daten und entwickle KPIs und Dashboards.",
     "direct",
@@ -111,6 +118,86 @@ const cases = [
 
 const store = new Store(":memory:");
 try {
+  const searchStartedAt = new Date().toISOString();
+  const daysAgo = (days) => new Date(Date.parse(searchStartedAt) - days * 86_400_000).toISOString();
+  const datePreferences = {
+    ...store.settings().preferences,
+    occupations: ["full-stack-development"],
+  };
+  assert.equal(createTitleRoleClassifier(datePreferences)({ title: "Fullstack Developer" }).match, "full-stack-development");
+  assert(!occupationSearchTerms(datePreferences.occupations).includes("Fullstack Developer"));
+  const discovered = [];
+  let detailCalls = 0;
+  const freshnessResult = await collectSource(
+    { id: "ba", label: "BA", enabled: true, paid: false, budget: 0 },
+    datePreferences,
+    (posting) => discovered.push(posting),
+    () => {},
+    {
+      searchStartedAt,
+      fetch: async (target) => {
+        if (target.includes("/jobdetails/")) {
+          detailCalls++;
+          return Response.json({ stellenangebotsBeschreibung: "Develop APIs and interfaces." });
+        }
+        assert.equal(new URL(target).searchParams.get("veroeffentlichtseit"), "14");
+        return Response.json({
+          maxErgebnisse: 2,
+          ergebnisliste: [1, 120].map((age) => ({
+            referenznummer: String(age),
+            titel: "Fullstack Developer",
+            externeURL: `https://example.com/jobs/${age}`,
+            datumErsteVeroeffentlichung: daysAgo(age),
+            aktuelleVeroeffentlichungsdatum: daysAgo(1),
+          })),
+        });
+      },
+    },
+  );
+  assert.deepEqual(discovered.map(({ externalId }) => externalId), ["1"]);
+  assert.equal(detailCalls, 1, "Skip stale BA records before fetching details");
+  assert.equal(freshnessResult.skippedOlder, 1);
+  const recent = store.ingest(discovered[0]).jobId;
+  const expired = store.ingest({
+    ...discovered[0],
+    validThrough: daysAgo(1),
+    externalId: "expired",
+    url: "https://example.com/expired",
+    route: "https://example.com/expired",
+    title: "Data Engineer",
+  }).jobId;
+  store.enqueue("sorting", expired);
+  store.enqueue("sorting", recent, { sortingPriority: 4 });
+  assert.equal(store.claim("sorting").jobId, recent);
+  assert.equal(store.claim("sorting").jobId, expired);
+  await sortJob(store, expired, store.settings(), datePreferences, async () => {
+    assert.fail("Expired postings must not reach a model");
+  });
+  assert.match(store.job(expired).review, /deadline passed/);
+
+  const paidQueries = [];
+  let cursor = 0;
+  for (let i = 0; i < 2; i++) {
+    const result = await collectSource(
+      { id: "indeed", label: "Indeed", enabled: true, paid: true, budget: 10 },
+      { ...datePreferences, occupations },
+      () => {},
+      () => {},
+      {
+        apify: "mock",
+        allowPaid: true,
+        queryProgress: { read: () => cursor, write: (value) => { cursor = value; } },
+        fetch: async (_, init) => {
+          paidQueries.push(JSON.parse(init.body));
+          return Response.json([]);
+        },
+      },
+    );
+    assert.equal(result.pages, 3);
+  }
+  assert.equal(new Set(paidQueries.map(({ position }) => position)).size, 6);
+  assert.equal(paidQueries.reduce((sum, { maxItemsPerSearch }) => sum + maxItemsPerSearch, 0), 20);
+
   store.set("model-api-catalog-v2", {
     openai: {
       updatedAt: Date.now(),
@@ -218,8 +305,8 @@ try {
         usage: { input: 0, cached: 0, output: 0 },
         output: JSON.stringify({
           verdict: "Strong match",
-          relevance: expected,
-          occupation,
+          relevance: title === "Embedded Softwareentwickler" ? "direct" : expected,
+          occupation: title === "Embedded Softwareentwickler" ? "software-development" : occupation,
           reason: description,
           passages: [1],
           blockers: [],
@@ -237,6 +324,8 @@ try {
     await sortJob(store, jobId, settings, preferences, model, jev);
     const { decision } = store.job(jobId);
     assert.equal(decision.relevance, expected, title);
+    if (title === "Embedded Softwareentwickler")
+      assert.equal(decision.occupation, "systems-and-embedded");
     assert.equal(
       decision.verdict,
       expected === "direct"
@@ -316,6 +405,42 @@ try {
     requests.some((params) => !firstSearch.includes(params)),
     "Rotate specialty queries across searches",
   );
+  const deepStore = new Store(":memory:");
+  try {
+    let expectedWindow = "90";
+    deepStore.set("settings", {
+      ...deepStore.settings(),
+      preferences: datePreferences,
+      sources: deepStore.settings().sources
+        .filter(({ id }) => id === "ba" || id === "indeed")
+        .map((source) => ({ ...source, enabled: true, budget: 10 })),
+    });
+    const deepEngine = new Engine(
+      deepStore,
+      { tailoring: async () => {}, applying: async () => {} },
+      {
+        credential: () => "mock",
+        paid: true,
+        transport: async (target) => {
+          const url = new URL(target);
+          assert.equal(url.host, "rest.arbeitsagentur.de");
+          assert.equal(url.searchParams.get("veroeffentlichtseit"), expectedWindow);
+          return Response.json({ maxErgebnisse: 0 });
+        },
+      },
+    );
+    await deepEngine.search(true);
+    assert.equal(deepStore.searches()[0].criteria.deep, true);
+    assert.deepEqual(deepStore.searches()[0].results.map(({ source, state }) => [source, state]), [["ba", "complete"]]);
+    assert.equal(deepStore.lastSuccessfulSourceSearch("ba"), undefined);
+    expectedWindow = "14";
+    await deepEngine.search(false, "ba");
+    const single = deepStore.searches()[0];
+    assert(single.retry);
+    assert.deepEqual(single.results.map(({ source }) => source), ["ba"]);
+  } finally {
+    deepStore.db.close();
+  }
   console.log(
     `${queries.length} targeted queries across ${occupations.length} specialties. ${cases.length} labelled workflow fixtures passed with mocked model responses.`,
   );

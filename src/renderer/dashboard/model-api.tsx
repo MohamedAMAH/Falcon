@@ -131,6 +131,11 @@ export function AiAccounts({
           <ApiKeyRow key={key} provider={key} />
         ))}
       </ul>
+      <details>
+        <summary>Estimated API spending limits</summary>
+        <p>Set daily or monthly limits in US dollars. Requests reserve an estimate before sending, and the totals use reported token usage. Leave a field blank for no limit.</p>
+        {apiProviders.map((key) => <ApiBudget key={key} provider={key} />)}
+      </details>
       {!checking &&
         unready.map((key) => {
           const state = authState(data.providers[key]);
@@ -168,6 +173,51 @@ export function AiAccounts({
           );
         })}
     </Section>
+  );
+}
+
+function ApiBudget({ provider }: { provider: ApiProvider }) {
+  const { data, run } = useDash();
+  const config = data.settings.modelApi;
+  const saved = config?.spending?.[provider];
+  const [values, setValues] = useState({ dailyCents: "", monthlyCents: "" });
+  const [editing, setEditing] = useState(false);
+  const usage = data.modelApiUsage?.[provider];
+  const format = (value: number | undefined) => value === undefined ? "" : (value / 100).toFixed(2);
+  const cost = (value: number | undefined) => `$${((value ?? 0) / 1e9).toFixed(3)}`;
+  const fields = [["dailyCents", "Daily"], ["monthlyCents", "Monthly"]] as const;
+  return (
+    <div>
+      <h4>{apiProviderNames[provider]}</h4>
+      <p>{cost(usage?.todayCostNanos)} today · {cost(usage?.estimatedCostNanos)} this month · UTC</p>
+      {editing ? (
+        <form onSubmit={async (event) => {
+          event.preventDefault();
+          const limits = Object.fromEntries(fields.map(([field]) => [
+            field, values[field] === "" ? undefined : Math.round(Number(values[field]) * 100),
+          ]));
+          if (await run({ type: "settings", patch: { modelApi: {
+            ...config,
+            spending: { ...config?.spending, [provider]: limits },
+          } } })) setEditing(false);
+        }}>
+          {fields.map(([field, label]) => (
+            <label key={field}>
+              {label} limit (USD)
+              <input type="number" min="0" step="0.01" value={values[field]}
+                onChange={(event) => setValues({ ...values, [field]: event.currentTarget.value })} />
+            </label>
+          ))}
+          <button type="submit" className="db-button">Save limits</button>
+          <button type="button" className="db-button" onClick={() => setEditing(false)}>Cancel</button>
+        </form>
+      ) : (
+        <button type="button" className="db-button" onClick={() => {
+          setValues({ dailyCents: format(saved?.dailyCents), monthlyCents: format(saved?.monthlyCents) });
+          setEditing(true);
+        }}>Edit {apiProviderNames[provider]} limits</button>
+      )}
+    </div>
   );
 }
 

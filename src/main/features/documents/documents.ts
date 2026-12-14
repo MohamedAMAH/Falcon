@@ -30,7 +30,8 @@ import { cvAppearanceSkill, tailorLatexSkill } from "./prompt-cv-layout.js";
 import { readCvLayoutSource, rewriteCvTex } from "./cv-latex.js";
 import { compileTex, texCompiler } from "../../integrations/latex/tectonic.js";
 import { uploadedCvLayout } from "../../../shared/setup-cv.js";
-import { plain, recheckPosting, type Transport } from "../../integrations/job-sources/sources.js";
+import { plain, type Transport } from "../../integrations/job-sources/sources.js";
+import { verifyPosting } from "../jobs/availability.js";
 
 const scalar = { type: "string" };
 const array = (items: object) => ({ type: "array", items });
@@ -1219,7 +1220,7 @@ export async function tailor(
   if (profile.cvMode === "latex" && !cvLayout)
     throw new Error("A LaTeX CV is needed to tailor this application.");
   const job = store.job(task.jobId);
-  const live = await recheckPosting(job, options.transport);
+  const live = await verifyPosting(store, job.id, options.transport);
   if (live.description) {
     job.description = plain(live.description);
     job.sourceText = live.description;

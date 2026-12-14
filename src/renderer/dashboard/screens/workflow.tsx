@@ -885,7 +885,28 @@ export function WorkflowScreen() {
           <h1>Workflow</h1>
           <p>Control each step from search to inbox.</p>
         </div>
+        <button type="button" className="db-button"
+          onClick={() => void run({ type: "backup-workspace" })}>
+          Back up database
+        </button>
+        <button type="button" className="db-button"
+          onClick={() => void run({ type: "queue-unsorted" })}>
+          Queue unassessed jobs
+        </button>
       </header>
+
+      <label>
+        Archive jobs without applications after
+        <select value={settings.archiveAfterDays ?? 0}
+          onChange={(event) => void run({ type: "settings", patch: {
+            archiveAfterDays: Number(event.currentTarget.value),
+          } })}>
+          <option value="0">Keep all posting ages</option>
+          <option value="30">30 days</option>
+          <option value="60">60 days</option>
+          <option value="90">90 days</option>
+        </select>
+      </label>
 
       <section className="db-panel wf-line-panel">
         <ol className="wf-line">

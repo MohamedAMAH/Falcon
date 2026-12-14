@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { employers, type Employer } from "../../../shared/employers.js";
 import { germanPostingCity } from "../../../shared/places.js";
 import type { Posting } from "../../../shared/types.js";
+import { dayMs, discoveryCutoff, pastDeadline, publishedBefore } from "../../../shared/posting-freshness.js";
 import { htmlFeeds } from "./employer-html.js";
 import { jsonFeeds } from "./employer-json.js";
 import { additionalEmployerFeeds } from "./employer-additional.js";
@@ -20,7 +21,6 @@ const feeds = {
   ...additionalEmployerFeeds,
   pwc: { ...jsonFeeds.pwc, ...htmlFeeds.pwc },
 } satisfies Record<Employer, EmployerFeed>;
-const day = 86_400_000;
 
 function employerReader(
   searchStart: number,
@@ -48,6 +48,7 @@ export async function collectEmployer(
   employer: Employer,
   options: {
     searchStart: number;
+    deep?: boolean;
     previous?: (id: string) => Posting | undefined;
     previousSuccessfulAt?: string;
     request: EmployerReader["text"];
@@ -65,11 +66,7 @@ export async function collectEmployer(
     return options.request(url, init);
   }
   const reader = employerReader(options.searchStart, text);
-  const last = Date.parse(options.previousSuccessfulAt ?? "");
-  const since = Math.max(
-    options.searchStart - 30 * day,
-    Number.isFinite(last) ? last - day : 0,
-  );
+  const since = options.deep ? options.searchStart - 90 * dayMs : discoveryCutoff(options.searchStart, options.previousSuccessfulAt);
   const checkedAt = new Date(options.searchStart).toISOString();
   const seen = new Set<string>();
   const signatures = new Set<string>();
@@ -93,12 +90,7 @@ export async function collectEmployer(
     for (const job of listing.jobs) {
       if (!job.id || !job.title || !job.url || seen.has(job.id)) continue;
       seen.add(job.id);
-      if (
-        !feed.includeOlder &&
-        job.postedAt &&
-        Date.parse(job.postedAt) < since
-      )
-        continue;
+      if (publishedBefore({ postedAt: job.postedAt ?? null }, since)) continue;
       const previous = options.previous?.(job.id);
       let detail: Partial<EmployerJob> = {};
       let updated: string | undefined;
@@ -139,7 +131,8 @@ export async function collectEmployer(
       if (detail.inGermany === false) continue;
       const dated = detail.postedAt || job.postedAt;
       const deadline = detail.validThrough || job.validThrough;
-      if (deadline && Date.parse(deadline) < options.searchStart) continue;
+      if (pastDeadline({ validThrough: deadline ?? null }, options.searchStart) ||
+        publishedBefore({ postedAt: dated ?? null }, since)) continue;
       const locations = (
         detail.places?.length ? detail.places : (job.places ?? [])
       )

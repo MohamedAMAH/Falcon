@@ -17,6 +17,7 @@ import {
   type IpcMainInvokeEvent,
 } from "electron";
 import { existsSync } from "node:fs";
+import { backup } from "node:sqlite";
 import {
   copyFile,
   mkdir,
@@ -116,6 +117,8 @@ import {
   syncMailbox,
 } from "./features/inbox/mail.js";
 import { publicAddress } from "./integrations/job-sources/sources.js";
+import { verifyPosting } from "./features/jobs/availability.js";
+import { jobFeedbackReasons, type JobFeedback } from "../shared/types.js";
 import { loadTestFixture } from "./testing/test-fixture.js";
 import { jevClient, checkJevKey } from "./integrations/models/jev.js";
 import { checkApifyToken, readApifyUsage } from "./integrations/job-sources/apify-usage.js";
@@ -767,6 +770,7 @@ async function run(command: Command) {
     case "retry-source":
     case "search":
     case "source-config":
+    case "career-source":
     case "pause":
     case "pause-all":
     case "pause-stage":
@@ -792,6 +796,18 @@ async function run(command: Command) {
     }
     case "weekly-application-goal":
       return setWeeklyApplicationGoal(store, command.goal);
+    case "backup-workspace": {
+      const { canceled, filePath } = await dialog.showSaveDialog(window, {
+        title: "Back up Falcon's workspace database",
+        defaultPath: `falcon-${new Date().toISOString().replaceAll(":", "-")}.sqlite`,
+        filters: [{ name: "SQLite Database", extensions: ["sqlite"] }],
+      });
+      if (canceled || !filePath) return;
+      if (existsSync(filePath)) throw new Error("Choose a new file for this database backup.");
+      await backup(store.db, filePath);
+      store.event("Workspace database backup saved.");
+      return;
+    }
     case "launch-at-login":
       if (process.platform !== "win32" || !app.isPackaged)
         throw new Error("Start with Windows is available in installed Falcon.");
@@ -821,6 +837,14 @@ async function run(command: Command) {
         method: "user",
         ...(assessment && { assessment }),
       });
+      return;
+    }
+    case "job-feedback": {
+      const { decision, review } = store.reviewableJob(command.id);
+      if (decision?.method !== "user" || decision.verdict !== "Filtered out" ||
+        !jobFeedbackReasons.some((reason) => reason === command.reason))
+        throw new Error("Choose a reason for a posting you excluded.");
+      store.decide(command.id, { ...decision, feedback: command.reason as JobFeedback }, review);
       return;
     }
     case "import": {
@@ -1162,6 +1186,9 @@ async function run(command: Command) {
     }
     case "open-posting":
       return shell.openExternal(await publicAddress(store.job(command.id).url));
+    case "verify-posting":
+      await verifyPosting(store, command.id);
+      return;
     case "open-entry": {
       const item = store.application(command.id);
       if (item?.state !== "entry-point" || item.autoSubmit)
@@ -1369,6 +1396,18 @@ async function run(command: Command) {
             }
           : { ...item, dismissed: true },
       );
+      return;
+    }
+    case "retry-sorting-group": {
+      const count = store.retrySortingGroup(command.group);
+      store.event(`Queued ${count} failed sorting tasks for retry.`);
+      engine.tick();
+      return;
+    }
+    case "queue-unsorted": {
+      const count = store.enqueueUnsortedPostings();
+      store.event(`Queued ${count} unassessed postings for sorting.`);
+      engine.tick();
       return;
     }
     case "retry": {

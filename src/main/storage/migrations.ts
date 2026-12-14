@@ -9,7 +9,7 @@ import { employerSources } from "../../shared/employers.js";
 import { normalizeResume, normalizeSections } from "../../shared/resume.js";
 import { preferredOpportunityTypes } from "../../shared/opportunities.js";
 import { normalizeFields } from "../../shared/occupations.js";
-import { jobKey } from "../features/jobs/job-identity.js";
+import { atsRequisition, jobKey } from "../features/jobs/job-identity.js";
 import type { Store } from "./store.js";
 
 export function migrateWorkspace(
@@ -545,6 +545,18 @@ export function migrateWorkspace(
           Number(row.id),
         );
       storage.db.exec("PRAGMA user_version=28");
+    });
+  }
+  if (storage.row("PRAGMA user_version")?.user_version === 28) {
+    storage.atomic(() => {
+      storage.db.exec("ALTER TABLE jobs ADD COLUMN requisition TEXT; CREATE INDEX jobs_requisition ON jobs(requisition) WHERE requisition IS NOT NULL;");
+      for (const row of storage.rows("SELECT id, route, json_extract(data,'$.url') AS url FROM jobs")) {
+        const requisition = atsRequisition(row.route ? String(row.route) : null) ??
+          atsRequisition(row.url ? String(row.url) : null);
+        if (requisition)
+          storage.run("UPDATE jobs SET requisition=? WHERE id=?", requisition, Number(row.id));
+      }
+      storage.db.exec("PRAGMA user_version=29");
     });
   }
 }

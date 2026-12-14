@@ -1,8 +1,9 @@
 import type { FitBlocker, RoleRelevance } from "../../shared/types";
 
 export type Verdict = "strong" | "possible" | "filtered" | "pending";
-export function isPrimaryMatch(job: Pick<DashboardJob, "verdict" | "relevance">) {
-  return (job.verdict === "strong" || job.verdict === "possible") &&
+export function isPrimaryMatch(job: Pick<DashboardJob, "verdict" | "relevance" | "expired" | "closed" | "agedOut" | "outsidePreferences">) {
+  return !job.expired && !job.closed && !job.agedOut && !job.outsidePreferences &&
+    (job.verdict === "strong" || job.verdict === "possible") &&
     job.relevance !== "adjacent" && job.relevance !== "uncertain" && job.relevance !== "outside";
 }
 
@@ -29,6 +30,10 @@ export interface DashboardJob {
   hoursAgo: number;
   postedHoursAgo: number;
   isNew: boolean;
+  expired?: boolean;
+  closed?: boolean;
+  agedOut?: boolean;
+  outsidePreferences?: boolean;
   verdict: Verdict;
   relevance?: RoleRelevance;
   sorting: boolean;
@@ -69,6 +74,10 @@ export interface Source {
   note: string;
   error?: string;
   budget: number;
+  chargeLimitCents?: number;
+  dailyChargeLimitCents?: number | null;
+  monthlyChargeLimitCents?: number | null;
+  actorId?: string;
 }
 
 export interface ActivityItem {

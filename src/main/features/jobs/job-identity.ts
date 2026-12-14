@@ -107,6 +107,21 @@ export function jobKey(company: string, title: string) {
   return key.every(Boolean) ? key.join("|") : "";
 }
 
+export function atsRequisition(raw: string | null) {
+  if (!raw || !URL.canParse(raw)) return;
+  const url = new URL(raw);
+  const [board, middle, id] = url.pathname.split("/").filter(Boolean);
+  if (!board) return;
+  if (["boards.greenhouse.io", "job-boards.greenhouse.io", "job-boards.eu.greenhouse.io"].includes(url.hostname) &&
+    middle === "jobs" && /^\d+$/.test(id ?? "")) {
+    return `greenhouse:${url.hostname.includes(".eu.") ? "eu:" : ""}${board}:${id}`;
+  }
+  if (["jobs.lever.co", "jobs.eu.lever.co"].includes(url.hostname) &&
+    /^[a-f0-9-]{36}$/i.test(middle ?? "")) {
+    return `lever:${url.hostname.includes(".eu.") ? "eu:" : ""}${board}:${middle.toLowerCase()}`;
+  }
+}
+
 const nowhere =
   /^(?:remote|hybrid|home-?office|mobil(?:es-arbeiten)?|deutschland|germany|bundesweit|deutschlandweit|de|europe|europa|eu)$/;
 

@@ -30,6 +30,7 @@ import {
   type Verdict,
 } from "../data";
 import type { Draft, FitBlocker, JobSummary } from "../../../shared/types";
+import { jobFeedbackReasons } from "../../../shared/types";
 import { applicationPdfKind } from "../../../shared/documents";
 import {
   opportunityLabel,
@@ -52,12 +53,13 @@ import {
   SegPill,
 } from "../ui";
 
-type View = "new" | "matches" | "related" | "all" | "filtered";
+type View = "new" | "matches" | "related" | "all" | "filtered" | "archived";
 const views: { id: View; label: string }[] = [
   { id: "new", label: "New" },
   { id: "matches", label: "Matches" },
   { id: "related", label: "Related and uncertain" },
   { id: "all", label: "All" },
+  { id: "archived", label: "Archived" },
   { id: "filtered", label: "Filtered out" },
 ];
 const order: Verdict[] = ["strong", "possible", "pending", "filtered"];
@@ -95,6 +97,7 @@ function byBest(a: DashboardJob, b: DashboardJob) {
       (b.relevance ? relevanceOrder[b.relevance] : 1) ||
     order.indexOf(a.verdict) - order.indexOf(b.verdict) ||
     a.place - b.place ||
+    a.postedHoursAgo - b.postedHoursAgo ||
     a.hoursAgo - b.hoursAgo
   );
 }
@@ -106,15 +109,16 @@ const toggle = <T,>(list: T[], value: T) =>
 
 const inView = (job: DashboardJob, id: View) =>
   id === "new"
-    ? job.isNew && (isPrimaryMatch(job) || job.verdict === "pending")
+    ? job.isNew && !job.expired && !job.closed && !job.agedOut && !job.outsidePreferences &&
+      (isPrimaryMatch(job) || job.verdict === "pending")
     : id === "matches"
       ? isPrimaryMatch(job)
       : id === "related"
-        ? job.verdict !== "filtered" &&
+        ? !job.expired && !job.closed && !job.agedOut && job.verdict !== "filtered" &&
           (job.relevance === "adjacent" || job.relevance === "uncertain")
         : id === "filtered"
           ? job.verdict === "filtered"
-          : true;
+          : id === "archived" ? !!(job.expired || job.closed || job.agedOut) : true;
 
 /* A filter group with a quiet title and a Clear link once something is on. */
 function Group({
@@ -305,6 +309,7 @@ export function Jobs() {
         related: jobs.filter((job) => inView(job, "related")).length,
         filtered: verdicts.get("filtered") ?? 0,
         all: jobs.length,
+        archived: jobs.filter((job) => inView(job, "archived")).length,
       },
     };
   }, [jobs]);
@@ -592,7 +597,7 @@ function Reader({
   original: JobSummary;
   section?: "drafts" | "application";
 }) {
-  const { run, data } = useDash();
+  const { run, data, rankedPlaces } = useDash();
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [startingApplication, setStartingApplication] = useState(false);
@@ -603,17 +608,19 @@ function Reader({
   const { profile } = data.settings;
   const sorting = job.sorting;
   const needsVerdict = !original.decision && !sorting;
+  const fit = original.decision?.assessment ?? original.decision;
+  const available = !job.closed && !job.expired;
   const originalCv = data.documents.find(
     ({ id, kind }) => kind === "cv" && id === profile.source,
   );
   const canStartApplication =
-    !sorting &&
+    available && !sorting &&
     job.verdict !== "filtered" &&
     (!application ||
       (!application.autoSubmit &&
         ["entry-point", "needs-input"].includes(application.state)));
   const canApplyWithOriginal =
-    !sorting &&
+    available && !sorting &&
     profile.cvMode !== "latex" &&
     !!originalCv &&
     job.verdict !== "filtered" &&
@@ -629,7 +636,7 @@ function Reader({
       uploadedCvLayout(profile) && profile.approved.en && profile.approved.de,
     );
   const canApplyAfterReview =
-    needsVerdict &&
+    available && needsVerdict &&
     !application &&
     (data.settings.profile.cvMode !== "original-pdf" || !!originalCv);
   const applyWithOriginal = profile.cvMode !== "latex" && !!originalCv;
@@ -679,6 +686,11 @@ function Reader({
       <div className="db-reader-tags">
         <NewDot on={job.isNew} />
         <VerdictTag verdict={job.verdict} />
+        {job.expired && <Tag>Deadline passed</Tag>}
+        {job.closed && <Tag>Closed by employer</Tag>}
+        {job.agedOut && !job.closed && !job.expired && <Tag>Archived by age</Tag>}
+        {job.outsidePreferences && <Tag>Outside stated preferences</Tag>}
+        {!job.closed && !job.expired && original.availability?.status === "active" && <Tag>Availability verified</Tag>}
         {job.blockers?.map((kind) => (
           <Tag key={kind}>{blockerLabels[kind]}</Tag>
         ))}
@@ -694,7 +706,30 @@ function Reader({
         {original.postedAt &&
           ` · Posted ${ago(job.postedHoursAgo).toLowerCase()}`}
       </p>
+      <details>
+        <summary>Fit and requirements</summary>
+        <dl>
+          <dt>Role relevance</dt>
+          <dd>{fit?.relevance ?? "Awaiting assessment"}</dd>
+          <dt>CV fit</dt>
+          <dd>{fit?.candidateVerdict ?? fit?.verdict ?? "Awaiting assessment"}</dd>
+          <dt>Location</dt>
+          <dd>{rankedPlaces[job.place]?.name ?? "Unspecified"} · {job.mode ?? "Arrangement unspecified"}</dd>
+          <dt>Experience and language</dt>
+          <dd>{fit?.blockers?.length
+            ? fit.blockers.map(({ kind }) => blockerLabels[kind]).join(", ")
+            : "No verified experience or German-language blocker recorded"}</dd>
+          <dt>Application deadline</dt>
+          <dd>{original.validThrough ? stamp(original.validThrough) : "Unspecified"}</dd>
+        </dl>
+      </details>
       <div className="db-actions">
+        {!job.expired && (
+          <button type="button" className="db-button"
+            onClick={() => void run({ type: "verify-posting", id: job.id })}>
+            Check availability
+          </button>
+        )}
         <button
           type="button"
           className="db-primary"
@@ -819,6 +854,17 @@ function Reader({
               onChange={(verdict) => {
                 if (verdict)
                   void run({ type: "decision", id: job.id, verdict });
+              }}
+            />
+          </Field>
+        )}
+        {original.decision?.method === "user" && original.decision.verdict === "Filtered out" && (
+          <Field label="Why did you exclude this job?">
+            <Dropdown
+              value={original.decision.feedback ?? ""}
+              options={[{ value: "", label: "Choose an optional reason" }, ...jobFeedbackReasons]}
+              onChange={(reason) => {
+                if (reason) void run({ type: "job-feedback", id: job.id, reason });
               }}
             />
           </Field>

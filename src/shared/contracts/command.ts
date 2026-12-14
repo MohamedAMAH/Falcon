@@ -12,6 +12,7 @@ import type {
   SetupSecretKind,
   DocumentRecord,
   AttachmentChanges,
+  ActivityTaskGroupKey,
   Connection,
 } from "../types.js";
 import type { ApiProvider } from "../model-api.js";
@@ -26,14 +27,18 @@ export type Command =
   | { type: "detect-browser" }
   | { type: "finish-browser-setup"; skip: boolean }
   | { type: "browser-download" }
-  | { type: "search" }
+  | { type: "search"; deep?: true; sourceId?: string }
   | { type: "retry-source"; id: string }
   | {
       type: "source-config";
       id: string;
-      patch: Partial<Pick<SourceConfig, "enabled" | "budget">>;
+      patch: Partial<Pick<SourceConfig, "enabled" | "budget" | "chargeLimitCents" | "dailyChargeLimitCents" | "monthlyChargeLimitCents" | "actorId">>;
     }
   | { type: "pause"; lane: Lane; paused: boolean }
+  | { type: "retry-sorting-group"; group: ActivityTaskGroupKey }
+  | { type: "queue-unsorted" }
+  | { type: "backup-workspace" }
+  | { type: "career-source"; url: string }
   | { type: "pause-all"; paused: boolean }
   | { type: "pause-stage"; stage: "search" | "inbox"; paused: boolean }
   | { type: "stage-off"; stage: SwitchableStage; off: boolean }
@@ -43,6 +48,7 @@ export type Command =
   | { type: "weekly-application-goal"; goal: number }
   | { type: "launch-at-login"; enabled: boolean }
   | { type: "decision"; id: number; verdict: Verdict | "Fits" }
+  | { type: "job-feedback"; id: number; reason: string }
   | { type: "import"; kind: DocumentRecord["kind"] }
   | { type: "stage-attachment"; id: string }
   | { type: "open-staged-attachment"; id: string }
@@ -78,6 +84,7 @@ export type Command =
   | { type: "application-uncertain"; id: number }
   | { type: "application-receipt"; id: number }
   | { type: "open-posting"; id: number }
+  | { type: "verify-posting"; id: number }
   | { type: "open-entry"; id: number; browser?: "neo" | "system" }
   | { type: "folder"; id: number }
   | {

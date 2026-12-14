@@ -1,4 +1,5 @@
-import { createTitleRoleClassifier } from "../../shared/role-relevance";
+import { createTitleRoleClassifier, seniorTitle } from "../../shared/role-relevance";
+import { dayMs, pastDeadline } from "../../shared/posting-freshness";
 import { normalizeFields } from "../../shared/occupations";
 import {
   areaCityNames,
@@ -347,6 +348,14 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
       sourceIds: origins,
       hoursAgo: hoursSince(job.firstSeen, now),
       postedHoursAgo: hoursSince(job.postedAt ?? job.firstSeen, now),
+      expired: pastDeadline(job, now),
+      closed: job.availability?.status === "closed",
+      agedOut: Boolean(!application && data.settings.archiveAfterDays &&
+        Date.parse(job.postedAt ?? job.firstSeen) < now - data.settings.archiveAfterDays * dayMs),
+      outsidePreferences: Boolean(
+        (preferences.strictLocation && choices.length && (normalPlace === choices.length || !job.mode)) ||
+        (preferences.preferEarlyCareer && seniorTitle(job.title)),
+      ),
       isNew:
         job.id > (data.jobsSeenThrough ?? 0) &&
         types.every((type) => job.id > (data.jobsSeenByType?.[type] ?? 0)),
@@ -425,13 +434,17 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     return {
       id: source.id,
       name: source.label,
-      kind: isEmployer(source.id)
+      kind: isEmployer(source.id) || source.careerUrl
         ? "Company careers"
         : source.paid
           ? "Apify"
           : "Free job board",
       paid: source.paid,
       budget: source.budget,
+      chargeLimitCents: source.chargeLimitCents,
+      dailyChargeLimitCents: source.dailyChargeLimitCents,
+      monthlyChargeLimitCents: source.monthlyChargeLimitCents,
+      actorId: source.actorId,
       state,
       found,
       fresh,

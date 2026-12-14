@@ -24,7 +24,8 @@ import type {
 import { activityTaskPageSize } from "../../shared/types.js";
 import { defaultSettings } from "../features/settings/defaults.js";
 import { isEmployer } from "../../shared/employers.js";
-import { jobKey, sameJob } from "../features/jobs/job-identity.js";
+import { createTitleRoleClassifier, sortingPriority } from "../../shared/role-relevance.js";
+import { atsRequisition, jobKey, sameJob } from "../features/jobs/job-identity.js";
 
 const encode = JSON.stringify;
 const decode = <T>(value: unknown): T => JSON.parse(String(value)) as T;
@@ -213,9 +214,13 @@ export class Store {
     this.run("DELETE FROM connections WHERE id=?", id);
   }
   hasOtherApplicationAtRoute(route: string, jobId: number) {
+    const stored = this.row("SELECT requisition FROM jobs WHERE id=?", jobId)?.requisition;
+    const requisition = atsRequisition(route) ?? (typeof stored === "string" ? stored : null);
     return Boolean(this.row(
-      "SELECT job_id FROM applications WHERE route=? AND job_id<>?",
+      `SELECT applications.job_id FROM applications JOIN jobs ON jobs.id=applications.job_id
+       WHERE (applications.route=? OR jobs.requisition=?) AND applications.job_id<>?`,
       route,
+      requisition,
       jobId,
     ));
   }
@@ -325,6 +330,7 @@ export class Store {
   ingest(posting: Posting) {
     const route = posting.route ? canonicalRoute(posting.route) : null;
     const url = canonicalRoute(posting.url);
+    const requisition = atsRequisition(route) ?? atsRequisition(url);
     const fingerprint = jobKey(posting.company ?? "", posting.title ?? "");
     const origin = this.row(
       "SELECT job_id FROM origins WHERE source=? AND external_id=?",
@@ -337,8 +343,11 @@ export class Store {
           "SELECT id FROM jobs WHERE route=? ORDER BY id LIMIT 1",
           route ?? url,
         )?.id;
+    const sameRequisition = !origin && sameRoute === undefined && requisition
+      ? this.rows("SELECT id FROM jobs WHERE requisition=? LIMIT 2", requisition)
+      : [];
     const sameKey =
-      !origin && sameRoute === undefined && fingerprint &&
+      !origin && sameRoute === undefined && !sameRequisition.length && fingerprint &&
       posting.complete && posting.description.trim()
       ? sameJob(
           posting.places,
@@ -363,19 +372,21 @@ export class Store {
           })),
         )
       : undefined;
-    const id = Number(origin?.job_id ?? sameRoute ?? sameKey ?? 0);
+    const id = Number(origin?.job_id ?? sameRoute ??
+      (sameRequisition.length === 1 ? sameRequisition[0].id : undefined) ?? sameKey ?? 0);
     let jobId = id;
     const normalized = { ...posting, route, url };
     let completed = posting.complete && !id;
     if (!id) {
       jobId = Number(
         this.run(
-          "INSERT INTO jobs(posted,first_seen,route,fingerprint,data) VALUES (?,?,?,?,?)",
+          "INSERT INTO jobs(posted,first_seen,route,fingerprint,data,requisition) VALUES (?,?,?,?,?,?)",
           posting.postedAt,
           now(),
           route ?? url,
           fingerprint,
           encode(normalized),
+          requisition ?? null,
         ).lastInsertRowid,
       );
     } else {
@@ -397,7 +408,14 @@ export class Store {
           posting.postedAt,
           route ?? current.route ?? url,
           fingerprint,
-          encode({ ...normalized, route: route ?? current.route }),
+          encode({
+            ...normalized,
+            route: route ?? current.route,
+            availability: current.route === (route ?? current.route) &&
+              current.url === normalized.url &&
+              current.sourceUpdatedAt === normalized.sourceUpdatedAt
+              ? current.availability : undefined,
+          }),
           id,
         );
         if (
@@ -418,6 +436,8 @@ export class Store {
         );
       }
     }
+    if (requisition)
+      this.run("UPDATE jobs SET requisition=? WHERE id=? AND requisition IS NULL", requisition, jobId);
     this.run(
       "INSERT INTO origins VALUES (?,?,?,?) ON CONFLICT(source,external_id) DO UPDATE SET data=excluded.data",
       posting.source,
@@ -503,6 +523,18 @@ export class Store {
       id,
     );
   }
+  recordAvailability(posting: Job, status: NonNullable<Posting["availability"]>["status"]) {
+    const current = this.job(posting.id);
+    if (posting.route !== current.route || posting.url !== current.url ||
+      posting.sourceUpdatedAt !== current.sourceUpdatedAt) return;
+    if (status === "unverified" && current.availability?.status === "closed") return;
+    this.summaries.delete(posting.id);
+    this.run(
+      "UPDATE jobs SET data=json_set(data,'$.availability',json(?)) WHERE id=?",
+      encode({ status, checkedAt: now() }),
+      posting.id,
+    );
+  }
   enqueue(lane: Lane, jobId: number, payload: QueueItem["payload"] = {}) {
     return Boolean(
       this.run(
@@ -515,16 +547,28 @@ export class Store {
     );
   }
   enqueueUnsortedPostings() {
-    this.run(
-      `INSERT OR IGNORE INTO tasks(lane,job_id,state,payload,message,available_at)
-       SELECT 'sorting', job.id, 'queued', '{}', '', ?
-       FROM jobs job
+    const at = Date.now();
+    const classify = createTitleRoleClassifier(this.settings().preferences);
+    return this.atomic(() => {
+      const candidates = this.rows(
+        `SELECT job.id, job.posted, json_extract(job.data, '$.title') AS title FROM jobs job
        WHERE job.decision IS NULL AND (job.review IS NULL OR job.review = '')
          AND json_extract(job.data, '$.complete') = 1
          AND length(trim(json_extract(job.data, '$.description'))) > 0
+         AND COALESCE(json_extract(job.data, '$.availability.status'), '')<>'closed'
+         AND (json_extract(job.data, '$.validThrough') IS NULL OR json_extract(job.data, '$.validThrough')>?)
          AND job.id NOT IN (SELECT job_id FROM tasks WHERE lane = 'sorting')`,
-      now(),
-    );
+        new Date(at).toISOString(),
+      );
+      let queued = 0;
+      for (const candidate of candidates) {
+        const job = { title: String(candidate.title ?? ""), postedAt: candidate.posted ? String(candidate.posted) : null };
+        if (this.enqueue("sorting", Number(candidate.id), {
+          sortingPriority: sortingPriority(job, classify, at),
+        })) queued++;
+      }
+      return queued;
+    });
   }
   private task(row: Record<string, unknown>): QueueItem {
     return {
@@ -578,6 +622,23 @@ export class Store {
       page * activityTaskPageSize,
     ).map((row) => this.task(row));
   }
+  retrySortingGroup(group: ActivityTaskGroupKey, at = now()) {
+    if (group.lane !== "sorting") return 0;
+    const filter = "runId" in group ? `${taskRun}=?` : `${taskRun} IS NULL AND ${taskDay}=?`;
+    return this.run(
+      `INSERT OR IGNORE INTO tasks(lane,job_id,state,payload,message,available_at)
+       SELECT 'sorting', tasks.job_id, 'queued', tasks.payload, '', ?
+       FROM tasks JOIN jobs ON jobs.id=tasks.job_id
+       WHERE tasks.lane='sorting' AND tasks.state='failed' AND ${filter}
+         AND COALESCE(json_extract(jobs.decision,'$.method'),'')<>'user'
+         AND COALESCE(json_extract(jobs.data,'$.availability.status'),'')<>'closed'
+         AND (json_extract(jobs.data,'$.validThrough') IS NULL OR json_extract(jobs.data,'$.validThrough')>?)
+         AND tasks.id=(SELECT MAX(t.id) FROM tasks AS t WHERE t.lane='sorting' AND t.job_id=tasks.job_id)`,
+      at,
+      "runId" in group ? group.runId : group.day,
+      at,
+    ).changes;
+  }
   runningTaskCount() {
     return Number(
       this.row("SELECT count(*) AS total FROM tasks WHERE state='running'")
@@ -587,9 +648,14 @@ export class Store {
   claim(lane: Lane, at = now()) {
     return this.atomic(() => {
       const row = this.row(
-        "SELECT * FROM tasks WHERE lane=? AND state IN ('queued','waiting') AND available_at<=? ORDER BY id LIMIT 1",
+        lane === "sorting"
+          ? `SELECT * FROM tasks WHERE lane=? AND state IN ('queued','waiting') AND available_at<=?
+             ORDER BY COALESCE(json_extract(payload,'$.sortingPriority'),1)
+               + (julianday(?) - julianday(available_at)) * 2 DESC, id LIMIT 1`
+          : "SELECT * FROM tasks WHERE lane=? AND state IN ('queued','waiting') AND available_at<=? ORDER BY id LIMIT 1",
         lane,
         at,
+        ...(lane === "sorting" ? [at] : []),
       );
       if (!row) return null;
       this.run("UPDATE tasks SET state='running' WHERE id=?", Number(row.id));
@@ -682,11 +748,16 @@ export class Store {
     );
   }
   saveApplication(value: Application) {
+    const previous = this.application(value.jobId);
+    const firstInterviewAt = previous?.firstInterviewAt ?? value.firstInterviewAt ??
+      (value.state === "interview" ? now() : undefined);
+    const firstOfferAt = previous?.firstOfferAt ?? value.firstOfferAt ??
+      (value.state === "offer" ? now() : undefined);
     this.run(
       "INSERT INTO applications VALUES (?,?,?) ON CONFLICT(job_id) DO UPDATE SET route=excluded.route,data=excluded.data",
       value.jobId,
       value.route,
-      encode(value),
+      encode({ ...value, firstInterviewAt, firstOfferAt }),
     );
   }
   documents() {
@@ -730,7 +801,7 @@ export class Store {
     const row = this.row("SELECT secret FROM connections WHERE id=?", id);
     return row ? Buffer.from(row.secret as Uint8Array) : null;
   }
-  startSearch(criteria: Preferences, results: SourceResult[], retry?: true) {
+  startSearch(criteria: SearchRun["criteria"], results: SourceResult[], retry?: true) {
     return Number(
       this.run(
         "INSERT INTO searches(started,criteria,results,retry) VALUES (?,?,?,?)",
@@ -768,7 +839,7 @@ export class Store {
       : [];
     const result = this.row(
       `SELECT started FROM searches
-       WHERE finished IS NOT NULL AND EXISTS (
+       WHERE finished IS NOT NULL AND json_extract(criteria,'$.deep') IS NULL AND EXISTS (
          SELECT 1 FROM json_each(results) WHERE json_extract(value,'$.source')=?
            AND json_extract(value,'$.state')='complete'
        ) ${filters} ORDER BY id DESC LIMIT 1`,

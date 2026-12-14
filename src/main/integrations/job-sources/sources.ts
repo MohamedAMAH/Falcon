@@ -24,7 +24,9 @@ import {
 } from "../../../shared/opportunities.js";
 import { isGermanCity } from "../../../shared/places.js";
 import { isEmployer } from "../../../shared/employers.js";
+import { dayMs, discoveryCutoff, pastDeadline, publishedBefore } from "../../../shared/posting-freshness.js";
 import { checkEmployer, collectEmployer } from "./employer-collect.js";
+import { readCareerBoard } from "./career-boards.js";
 import {
   agencyLocationKey,
   agencyLocations,
@@ -60,8 +62,6 @@ import {
 const board = "https://www.arbeitnow.com/api/job-board-api";
 const agency = "https://rest.arbeitsagentur.de/jobboerse/jobsuche-service";
 const agencyHeaders = { "X-API-Key": "jobboerse-jobsuche" };
-const dayMs = 86_400_000;
-const maxSearchAge = 30 * dayMs;
 class SourceHttpError extends Error {
   constructor(readonly status: number) {
     super(`Source returned HTTP ${status}.`);
@@ -80,6 +80,11 @@ const object = (value: unknown): Json =>
   value && typeof value === "object" ? (value as Json) : {};
 const list = (value: unknown) => (Array.isArray(value) ? value : []);
 const first = (...values: unknown[]) => values.map(text).find(Boolean) ?? "";
+function paidActor(source: SourceConfig) {
+  const override = source.actorId;
+  return override && /^[\w-]+(?:~[\w-]+)?$/.test(override)
+    ? override : actorIds[source.id as keyof typeof actorIds];
+}
 const iso = (value: unknown) => {
   const parsed =
     typeof value === "number" ? value * 1000 : Date.parse(text(value));
@@ -754,22 +759,24 @@ async function hydrate(
   return result;
 }
 
+export class PostingClosed extends Error {}
+
 export async function recheckPosting(
   post: Posting,
   transport: Transport = fetch,
 ) {
-  if (post.validThrough && Date.parse(post.validThrough) < Date.now())
+  if (pastDeadline(post))
     throw new Error("The employer's application deadline has passed.");
   const { response, href } = await publicGet(post.route ?? post.url, transport);
   if ([404, 410].includes(response.status))
-    throw new Error("The posting is no longer available.");
+    throw new PostingClosed("The posting is no longer available.");
   if (!response.ok)
     throw new Error(
       `The public posting could not be verified (HTTP ${response.status}).`,
     );
   const detail = inspectHtml(await response.text(), href);
   if (detail.closed)
-    throw new Error("The employer marked this posting closed.");
+    throw new PostingClosed("The employer marked this posting closed.");
   return { href, ...detail };
 }
 
@@ -831,7 +838,9 @@ export async function checkSource(
     );
   }
 
-  if (source.id === "arbeitnow") {
+  if (source.careerUrl) {
+    await readCareerBoard(source.careerUrl, async (href) => (await get(href)).json());
+  } else if (source.id === "arbeitnow") {
     arbeitnowPage(await (await get(board)).json());
   } else if (source.id === "ba") {
     const [query] = agencyQueries(criteria.occupations);
@@ -890,7 +899,7 @@ export async function checkSource(
     if (!apify) throw new Error("Connect Apify before checking this source.");
     if (source.budget < 1)
       throw new Error("Set a positive results-per-run limit before checking this source.");
-    const actor = actorIds[source.id as keyof typeof actorIds];
+    const actor = paidActor(source);
     const response = await get(`https://api.apify.com/v2/acts/${actor}`, {
       Authorization: `Bearer ${apify}`,
     });
@@ -912,8 +921,12 @@ export async function collectSource(
     apify?: string | null;
     allowPaid?: boolean;
     searchStartedAt?: string;
+    deep?: boolean;
     previousSuccessfulSearchAt?: string;
     previousPosting?: (id: string) => Posting | undefined;
+    queryProgress?: { read(): number; write(cursor: number): void };
+    reserveCharge?: (cents: number) => boolean;
+    agencyCheckpoint?: { read(key: string): string | undefined; write(key: string, value: string): void };
     xingProgress?: {
       read(): XingSearchPosition | undefined;
       write(position: XingSearchPosition): void;
@@ -933,21 +946,31 @@ export async function collectSource(
     message: "",
   };
   const seen = new Set<string>();
+  const started = Date.parse(options.searchStartedAt ?? "");
+  const searchStart = Number.isFinite(started) ? started : Date.now();
+  const initialCutoff = options.deep ? searchStart - 90 * dayMs : discoveryCutoff(searchStart);
+  const since = options.deep ? initialCutoff : discoveryCutoff(searchStart, options.previousSuccessfulSearchAt);
+  const cutoff = source.id === "ba" || source.id === "arbeitnow" ? since : initialCutoff;
   const emit = () => onProgress({ ...result });
+  function passesFreshness(job: Posting) {
+    if (pastDeadline(job, searchStart)) {
+      result.skippedExpired = (result.skippedExpired ?? 0) + 1;
+      return false;
+    }
+    if (!isEmployer(job.source) && publishedBefore(job, cutoff)) {
+      result.skippedOlder = (result.skippedOlder ?? 0) + 1;
+      return false;
+    }
+    return true;
+  }
   async function save(job: Posting | null, hydratePosting = true) {
     signal?.throwIfAborted();
-    if (
-      !job ||
-      seen.has(job.externalId) ||
-      ((job.source === "xing" || job.source === "stellenwerk") &&
-        job.validThrough &&
-        Date.parse(job.validThrough) < Date.now())
-    )
-      return;
+    if (!job || seen.has(job.externalId)) return;
     seen.add(job.externalId);
+    if (!passesFreshness(job)) return;
     const full = hydratePosting ? await hydrate(job, transport, signal) : job;
     signal?.throwIfAborted();
-    if (!full) return;
+    if (!full || (full !== job && !passesFreshness(full))) return;
     onJob(full);
     result.count++;
   }
@@ -1006,17 +1029,22 @@ export async function collectSource(
   }
   emit();
   try {
-    const started = Date.parse(options.searchStartedAt ?? "");
-    const previous = Date.parse(options.previousSuccessfulSearchAt ?? "");
-    const searchStart = Number.isFinite(started) ? started : Date.now();
-    const defaultAge = source.id === "ba" ? maxSearchAge : dayMs;
-    const since = Math.max(
-      searchStart - maxSearchAge,
-      Number.isFinite(previous) && previous <= searchStart
-        ? previous
-        : searchStart - defaultAge,
-    );
-    if (source.id === "arbeitnow") {
+    if (source.careerUrl) {
+      const feed = await readCareerBoard(source.careerUrl, get);
+      result.pages++;
+      for (const job of feed.jobs) {
+        const description = plain(job.sourceText);
+        await save(posting(source.id, job.externalId, job.url, {
+          ...job,
+          ...opportunityFields(job.title, job.opportunity),
+          postedAt: iso(job.postedAt),
+          route: url(job.url),
+          description,
+          complete: Boolean(description),
+        }), false);
+      }
+      if (feed.capped) capped("This careers board reached the listing limit.");
+    } else if (source.id === "arbeitnow") {
       let next = board;
       const visited = new Set<string>();
       while (next) {
@@ -1029,8 +1057,7 @@ export async function collectSource(
         let allOlder = Boolean(items.length);
         for (const item of items) {
           const published = Date.parse(iso(object(item).created_at) ?? "");
-          if (published < since) continue;
-          allOlder = false;
+          if (!(published < since)) allOlder = false;
           await save(parseArbeitnow(item));
         }
         result.pages++;
@@ -1056,16 +1083,19 @@ export async function collectSource(
       const locations = agencyLocations(criteria.places);
       if (!locations.length)
         result.message = "BA skips nationwide searches for fully remote jobs.";
-      const publishedWithin = String(
-        Math.max(1, Math.ceil((searchStart - since) / dayMs)),
-      );
       async function searchAgency(
         [parameter, value]: (typeof queries)[number],
         { location, radius }: AgencyLocation,
       ) {
         const size = 100;
+        const checkpointKey = JSON.stringify([parameter, value, location, radius]);
+        const checkpoint = options.agencyCheckpoint?.read(checkpointKey);
+        const windowStart = options.deep || !checkpoint ? since :
+          Math.max(since, discoveryCutoff(searchStart, checkpoint));
+        const publishedWithin = String(Math.max(1, Math.ceil((searchStart - windowStart) / dayMs)));
         const pages = new Set<string>();
-        for (let page = 1; ; page++) {
+        for (let page = 1; page <= 3; page++) {
+          if (result.pages >= 45) return "BA reached this run's page limit.";
           if (result.pages && transport === fetch) await wait(150);
           const params = new URLSearchParams({
             size: String(size),
@@ -1089,6 +1119,12 @@ export async function collectSource(
           for (const item of items) {
             const post = parseAgency(item);
             if (!post || seen.has(post.externalId)) continue;
+            if (publishedBefore(post, windowStart) && !publishedBefore(post, cutoff))
+              continue;
+            if (!passesFreshness(post)) {
+              seen.add(post.externalId);
+              continue;
+            }
             const prior = options.previousPosting?.(post.externalId);
             if (
               prior?.complete &&
@@ -1104,12 +1140,17 @@ export async function collectSource(
             if (total > (page - 1) * size + items.length || total >= 10_000) {
               return "The agency reports a result cap or returned fewer rows than advertised.";
             }
+            options.agencyCheckpoint?.write(checkpointKey, new Date(searchStart).toISOString());
             return null;
           }
         }
+        return "BA reached the page limit for a query and location.";
       }
       let unresolved: string | null = null;
-      for (const query of queries) {
+      const startQuery = (options.queryProgress?.read() ?? 0) % (queries.length || 1);
+      for (let offset = 0; offset < queries.length && result.pages < 45; offset++) {
+        const index = (startQuery + offset) % queries.length;
+        const query = queries[index];
         const outcomes = new Map<string, string | null>();
         async function searchOnce(location: AgencyLocation) {
           const key = agencyLocationKey(location);
@@ -1131,7 +1172,9 @@ export async function collectSource(
             unresolved ??= fallbackIssue;
           }
         }
+        options.queryProgress?.write((index + 1) % queries.length);
       }
+      if (result.pages >= 45) unresolved ??= "BA reached this run's page limit.";
       if (unresolved) capped(unresolved);
     } else if (source.id === "xing") {
       const plan = xingSearchPlan(criteria.occupations, criteria.places);
@@ -1184,13 +1227,16 @@ export async function collectSource(
           if (
             !post ||
             seen.has(post.externalId) ||
-            Date.parse(post.validThrough ?? "") < Date.now() ||
             (query.remote && post.mode && post.mode !== "remote")
           )
             continue;
           const locations = xingLocations(row);
           if (locations.length && !xingMatchesPlaces(locations, query.places))
             continue;
+          if (!passesFreshness(post)) {
+            seen.add(post.externalId);
+            continue;
+          }
           if (!details.has(post.externalId))
             details.set(
               post.externalId,
@@ -1368,7 +1414,7 @@ export async function collectSource(
             work,
             page,
             progress,
-            started,
+            searchStart,
           );
           if (continuation) next.push(continuation);
           emit();
@@ -1391,6 +1437,7 @@ export async function collectSource(
     } else if (isEmployer(source.id)) {
       const collected = await collectEmployer(source.id, {
         searchStart,
+        deep: options.deep,
         previous: options.previousPosting,
         previousSuccessfulAt: options.previousSuccessfulSearchAt,
         pace: transport === fetch,
@@ -1414,25 +1461,37 @@ export async function collectSource(
       });
       Object.assign(result, collected);
     } else if (Object.hasOwn(actorIds, source.id)) {
-      if (!options.allowPaid || !options.apify || source.budget < 1) {
+      const chargeLimit = source.chargeLimitCents ?? 100;
+      if (!options.allowPaid || !options.apify || source.budget < 1 || chargeLimit < 1) {
         result.state = "budget";
         result.message =
           "No paid calls. Enable the source with a credential and a positive result budget.";
       } else {
-        const actor = actorIds[source.id as keyof typeof actorIds];
-        const location = "Germany";
+        const actor = paidActor(source);
         const budget = Math.floor(source.budget);
-        const queries = jobSearchTerms(
+        const terms = jobSearchTerms(
           criteria.occupations,
           typeTerms,
           "Softwareentwickler",
-        ).slice(0, budget);
+        );
+        const locations = [...new Set(criteria.places.map(({ name }) =>
+          /^(deutschland|germany)$/i.test(name) ? "Germany" : `${name}, Germany`,
+        ))];
+        const areas = locations.length ? locations : ["Germany"];
+        const combinations = areas.length * terms.length;
+        const cursor = (options.queryProgress?.read() ?? 0) % combinations;
+        const requestCount = Math.min(3, budget, chargeLimit, terms.length);
         let received = 0;
         result.queries = [];
-        for (const [index, query] of queries.entries()) {
+        for (let index = 0; index < requestCount; index++) {
+          const position = (cursor + index) % combinations;
+          const termIndex = position % terms.length;
+          const query = terms[termIndex];
+          const location = areas[(termIndex + Math.floor(position / terms.length)) % areas.length];
           const limit =
-            Math.floor(budget / queries.length) +
-            Number(index < budget % queries.length);
+            Math.floor(budget / requestCount) + Number(index < budget % requestCount);
+          const cents = Math.floor(chargeLimit / requestCount) +
+            Number(index < chargeLimit % requestCount);
           const body =
             source.id === "linkedin"
               ? {
@@ -1455,9 +1514,18 @@ export async function collectSource(
                     maxResults: limit,
                     includeDetails: true,
                   };
-          const params = new URLSearchParams({ maxItems: String(limit) });
+          const params = new URLSearchParams({
+            maxItems: String(limit), maxTotalChargeUsd: (cents / 100).toFixed(2),
+          });
           if (source.id === "linkedin")
             params.set("permissionLevel", "LIMITED_PERMISSIONS");
+          signal?.throwIfAborted();
+          if (options.reserveCharge && !options.reserveCharge(cents)) {
+            result.state = "budget";
+            result.message = "This source reached its daily or monthly charge allocation.";
+            break;
+          }
+          result.chargeLimitCents = (result.chargeLimitCents ?? 0) + cents;
           const data = await get(
             `https://api.apify.com/v2/acts/${actor}/run-sync-get-dataset-items?${params}`,
             {
@@ -1476,6 +1544,7 @@ export async function collectSource(
           for (const item of items)
             await save(parseApify(source.id, item), false);
           received += items.length;
+          options.queryProgress?.write((position + 1) % combinations);
           result.pages++;
           emit();
         }

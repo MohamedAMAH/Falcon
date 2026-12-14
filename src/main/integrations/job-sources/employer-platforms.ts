@@ -161,7 +161,6 @@ export function greenhouseFeed(board: string): EmployerFeed {
   const api = `https://boards-api.greenhouse.io/v1/boards/${board}/jobs`;
   return {
     pages: 1,
-    includeOlder: true,
     async list(reader) {
       const data = await reader.json(api);
       return result(

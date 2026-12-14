@@ -199,12 +199,14 @@ export type ModelRoute = {
 };
 export interface ModelApiSettings {
   routes?: Partial<Record<ApiTask, ModelRoute>>;
+  spending?: Partial<Record<ApiProvider, { dailyCents?: number; monthlyCents?: number }>>;
 }
 export interface ModelApiUsage {
   month: string;
   input: number;
   output: number;
   estimatedCostNanos?: number;
+  todayCostNanos?: number;
   unpricedTokens?: number;
   blocked?: { message: string; until: string };
 }

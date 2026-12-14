@@ -2644,6 +2644,28 @@
   box-shadow: inset 0 0 0 1px var(--moss);
 }
 
+.db-career-form label,
+.db-source-card .db-source-budget-options label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.db-career-form input[type="url"],
+.db-source-card .db-source-budget-options input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.db-source-budget-options {
+  flex-basis: 100%;
+}
+
+.db-source-budget-options label {
+  margin-top: 8px;
+}
+
 /* Segmented switches: the white highlight slides between options */
 .db-seg {
   @apply relative;

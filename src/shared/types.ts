@@ -65,6 +65,9 @@ export interface Place {
 export interface Preferences {
   occupations: string[];
   avoidOccupations?: string[];
+  secondaryOccupations?: string[];
+  strictLocation?: boolean;
+  preferEarlyCareer?: boolean;
   opportunities: Opportunity[];
   places: Place[];
   intervalMinutes: number;
@@ -174,6 +177,11 @@ export interface SourceConfig {
   paid: boolean;
   enabled: boolean;
   budget: number;
+  chargeLimitCents?: number;
+  dailyChargeLimitCents?: number | null;
+  monthlyChargeLimitCents?: number | null;
+  careerUrl?: string;
+  actorId?: string;
 }
 
 export interface Settings {
@@ -186,6 +194,7 @@ export interface Settings {
   inboxModels: Record<Provider, string>;
   cvModels: Record<Provider, string>;
   modelApi?: ModelApiSettings;
+  archiveAfterDays?: number;
   jev?: { sorting: boolean; inbox: boolean };
   contextChars: number;
   concurrency: number;
@@ -267,6 +276,7 @@ export interface Posting {
   sourceText: string;
   complete: boolean;
   validThrough: string | null;
+  availability?: { status: "active" | "closed" | "unverified"; checkedAt: string };
 }
 
 export type FitBlocker = "seniority" | "german";
@@ -277,6 +287,7 @@ export type RoleRelevance = typeof roleRelevanceLevels[number];
 export interface FitAssessment {
   relevance?: RoleRelevance;
   jevRelevance?: RoleRelevance;
+  jevObservations?: { seniority?: string; employment?: string; german?: string; focus?: string };
   occupation?: string;
   candidateVerdict?: Verdict;
   verdict: Verdict;
@@ -288,7 +299,14 @@ export interface FitAssessment {
 
 export interface Decision extends FitAssessment {
   assessment?: FitAssessment;
+  feedback?: JobFeedback;
 }
+
+export const jobFeedbackReasons = [
+  "Wrong specialty", "Too much consulting", "Too senior", "Wrong location",
+  "German requirement", "Salary", "Staffing agency", "Already seen", "Other",
+] as const;
+export type JobFeedback = (typeof jobFeedbackReasons)[number];
 
 export interface Job extends Posting {
   id: number;
@@ -339,6 +357,8 @@ export interface Application {
   reference: string | null;
   thread: string | null;
   submittedAt: string | null;
+  firstInterviewAt?: string;
+  firstOfferAt?: string;
   remindedOn: string | null;
   snoozedUntil: string | null;
   dismissed: boolean;
@@ -358,6 +378,7 @@ export interface QueueItem {
     comments?: string;
     draftId?: number;
     runId?: number;
+    sortingPriority?: number;
     tailoringTaskId?: number;
     reviewDraft?: true;
   };
@@ -447,6 +468,9 @@ export interface SourceResult {
     | "failed";
   count: number;
   alreadySaved?: number;
+  skippedOlder?: number;
+  skippedExpired?: number;
+  chargeLimitCents?: number;
   queries?: { term: string; results: number }[];
   pages: number;
   message: string;
@@ -462,7 +486,7 @@ export interface SearchRun {
   id: number;
   started: string;
   finished: string | null;
-  criteria: Preferences;
+  criteria: Preferences & { deep?: true };
   results: SourceResult[];
   retry?: true;
 }

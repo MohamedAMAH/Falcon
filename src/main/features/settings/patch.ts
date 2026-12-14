@@ -65,6 +65,11 @@ export function patchSettings(
       "Setup is already complete. Use the sidebar to make changes.",
     );
   const updated = { ...current, ...patch };
+  if (patch.archiveAfterDays !== undefined &&
+    (!Number.isSafeInteger(patch.archiveAfterDays) || patch.archiveAfterDays < 0))
+    throw new Error("Choose an archive age in whole days.");
+  if (patch.modelApi)
+    updated.modelApi = { ...current.modelApi, ...patch.modelApi };
   const providers = store.get<Partial<Record<Provider, Detection>>>(
     "providers",
     {},
@@ -73,6 +78,12 @@ export function patchSettings(
     const config = patch.modelApi;
     if (!config || typeof config !== "object" || Array.isArray(config))
       throw new Error("Check the API routing settings.");
+    for (const [provider, limits] of Object.entries(config.spending ?? {})) {
+      if (!["openai", "anthropic"].includes(provider) || !limits ||
+        [limits.dailyCents, limits.monthlyCents].some((amount) =>
+          amount !== undefined && (!Number.isSafeInteger(amount) || amount < 0)))
+        throw new Error("Set API spending limits in whole US cents.");
+    }
     const catalog = modelApi.catalog();
     for (const [task, route] of Object.entries(config.routes ?? {})) {
       if (

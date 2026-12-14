@@ -20,10 +20,13 @@ import {
 } from "../integrations/models/subscription.js";
 import { ModelApiUnavailable, type ModelApi } from "../integrations/models/model-api.js";
 import { sortJob } from "../features/jobs/decisions.js";
+import { verifyPosting } from "../features/jobs/availability.js";
 import type { Jev } from "../integrations/models/jev.js";
 import { checkSource, collectSource, type Transport } from "../integrations/job-sources/sources.js";
 import type { XingSearchPosition } from "../integrations/job-sources/xing.js";
 import { isEmployer } from "../../shared/employers.js";
+import { createTitleRoleClassifier, sortingPriority } from "../../shared/role-relevance.js";
+import { dayMs, pastDeadline } from "../../shared/posting-freshness.js";
 import {
   customIntervalMinutes,
   searchSchedule,
@@ -265,6 +268,7 @@ export class Engine {
     this.checkingSources.delete(id);
     this.store.atomic(() => {
       this.store.set("source-checks", { ...this.sourceChecks(), [id]: result });
+      if (!result.error) this.store.removeValue("source-cooldown:" + id);
       this.store.event(
         result.error
           ? `Source check failed for ${source.label}. ${result.error}`
@@ -278,15 +282,21 @@ export class Engine {
     return this.store.get<Record<string, SourceCheck>>("source-checks", {});
   }
 
-  async search() {
+  async search(deep = false, sourceId?: string) {
     if (this.searchRunning) return;
     if (this.stagesOff().search)
       throw new Error("Turn search on to start one.");
     if (this.store.get("searchPaused", false))
       throw new Error("Resume search to start one.");
     const settings = this.store.settings();
-    const sources = settings.sources.filter((source) => source.enabled);
     const last = this.store.searches()[0];
+    const deepRun = last && !last.finished ? last.criteria.deep === true : deep;
+    const onlySource = last && !last.finished
+      ? last.retry ? last.results[0]?.source : undefined
+      : sourceId;
+    const sources = settings.sources.filter((source) =>
+      (onlySource ? source.id === onlySource : source.enabled) && (!deepRun || !source.paid),
+    );
     if ((!last || last.finished) && !sources.length)
       throw new Error("Enable at least one source first.");
     this.searchRunning = true;
@@ -295,7 +305,7 @@ export class Engine {
     try {
       if (!last || last.finished)
         this.store.startSearch(
-          settings.preferences,
+          deepRun ? { ...settings.preferences, deep: true } : settings.preferences,
           sources.map((source) => ({
             source: source.id,
             state: "pending",
@@ -303,9 +313,11 @@ export class Engine {
             pages: 0,
             message: "",
           })),
+          onlySource ? true : undefined,
         );
       const current = this.store.searches()[0];
       if (!current) throw new Error("The search could not be created.");
+      const classifyTitle = createTitleRoleClassifier(current.criteria);
       this.store.event("Search started.");
       const collections = await Promise.allSettled(
         current.results.map(async (result) => {
@@ -319,6 +331,14 @@ export class Engine {
             this.store.updateSearch(current);
             return;
           }
+          const cooldownKey = "source-cooldown:" + source.id;
+          const cooldown = this.store.get(cooldownKey, "");
+          if (Date.parse(cooldown) > Date.now()) {
+            result.state = "partial";
+            result.message = `Waiting until ${cooldown} after a source rate limit.`;
+            this.store.updateSearch(current);
+            return;
+          }
           const xingCriteria =
             source.id === "xing"
               ? JSON.stringify([
@@ -326,6 +346,12 @@ export class Engine {
                   current.criteria.places,
                 ])
               : null;
+          const queryCursorKey = `source-query-progress:${source.id}:${JSON.stringify([
+            current.criteria.occupations, current.criteria.opportunities, current.criteria.places, deepRun,
+          ])}`;
+          const agencyCheckpointKey = queryCursorKey + ":checkpoints";
+          const agencyCheckpoints = source.id === "ba" && !deepRun
+            ? this.store.get<Record<string, string>>(agencyCheckpointKey, {}) : undefined;
           await collectSource(
             source,
             current.criteria,
@@ -336,12 +362,15 @@ export class Engine {
                 const job = this.store.job(jobId);
                 if (
                   !job.decision &&
-                  (completed ||
-                    (job.complete && !job.review) ||
-                    (added && !isEmployer(source.id))) &&
+                  job.complete &&
+                  !pastDeadline(job) &&
+                  (completed || !job.review) &&
                   !this.stagesOff().sorting
-                )
-                  this.store.enqueue("sorting", jobId, { runId: current.id });
+                ) {
+                  this.store.enqueue("sorting", jobId, {
+                    runId: current.id, sortingPriority: sortingPriority(job, classifyTitle, Date.now()),
+                  });
+                }
               });
             },
             (progress) => {
@@ -353,10 +382,40 @@ export class Engine {
               apify: source.paid ? this.options.credential() : null,
               allowPaid: this.options.paid,
               fetch: this.options.transport,
+              searchStartedAt: current.started,
+              deep: deepRun,
+              ...(source.paid && {
+                reserveCharge: (cents: number) => this.store.atomic(() => {
+                  const date = now();
+                  const keys = [date.slice(0, 10), date.slice(0, 7)].map(
+                    (period) => `apify-allocated:${source.id}:${period}`,
+                  );
+                  const current = keys.map((key) => this.store.get(key, 0));
+                  const limits = [source.dailyChargeLimitCents, source.monthlyChargeLimitCents];
+                  if (limits.some((limit, index) => limit != null && current[index] + cents > limit))
+                    return false;
+                  keys.forEach((key, index) => this.store.set(key, current[index] + cents));
+                  return true;
+                }),
+              }),
+              ...(agencyCheckpoints && {
+                agencyCheckpoint: {
+                  read: (key: string) => agencyCheckpoints[key],
+                  write: (key: string, value: string) => {
+                    agencyCheckpoints[key] = value;
+                    this.store.set(agencyCheckpointKey, agencyCheckpoints);
+                  },
+                },
+              }),
+              ...((source.id === "ba" || source.paid) && {
+                queryProgress: {
+                  read: () => this.store.get(queryCursorKey, 0),
+                  write: (cursor: number) => this.store.set(queryCursorKey, cursor),
+                },
+              }),
               ...((source.id === "arbeitnow" ||
                 source.id === "ba" ||
                 isEmployer(source.id)) && {
-                searchStartedAt: current.started,
                 previousSuccessfulSearchAt:
                   this.store.lastSuccessfulSourceSearch(
                     source.id,
@@ -369,7 +428,7 @@ export class Engine {
                 previousPosting: (id) =>
                   this.store.sourcePosting(source.id, id),
               }),
-              ...(source.id === "stellenwerk" && {
+              ...(source.id === "stellenwerk" && !deepRun && {
                 stellenwerkProgress: {
                   read: (key) =>
                     this.store.get(`stellenwerk-crawl/${key}`, null),
@@ -377,7 +436,7 @@ export class Engine {
                     this.store.set(`stellenwerk-crawl/${key}`, checkpoint),
                 },
               }),
-              ...(xingCriteria && {
+              ...(xingCriteria && !deepRun && {
                 xingProgress: {
                   read: () => {
                     const saved = this.store.get<{
@@ -397,6 +456,8 @@ export class Engine {
               }),
             },
           );
+          if (/\bHTTP 429\b/.test(result.message))
+            this.store.set(cooldownKey, new Date(Date.now() + 30 * 60_000).toISOString());
         }),
       );
       const failed = collections.find(
@@ -455,6 +516,14 @@ export class Engine {
   private async perform(task: QueueItem) {
     try {
       const settings = this.store.settings();
+      if (task.lane === "sorting") {
+        const job = this.store.job(task.jobId);
+        const at = Date.now();
+        if (job.complete && !job.decision && !pastDeadline(job, at) &&
+          !job.availability && Date.parse(job.postedAt ?? "") < at - 14 * dayMs) {
+          await verifyPosting(this.store, job.id, this.options.transport).catch(() => undefined);
+        }
+      }
       const recorded = task.payload.runId
         ? this.store.search(task.payload.runId)
         : null;

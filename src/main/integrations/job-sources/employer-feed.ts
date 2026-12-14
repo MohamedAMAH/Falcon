@@ -122,7 +122,6 @@ export interface EmployerReader {
 export interface EmployerFeed {
   pages: number;
   dateOrdered?: boolean;
-  includeOlder?: boolean;
   list(reader: EmployerReader, page: number): Promise<EmployerPage>;
   detail?(
     reader: EmployerReader,

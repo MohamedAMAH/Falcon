@@ -45,7 +45,8 @@ const chips = [
 ] as const;
 
 export function Sources() {
-  const { data, sources, jobs } = useDash();
+  const { data, sources, jobs, run, searching } = useDash();
+  const [careerUrl, setCareerUrl] = useState("");
   const schedule = searchSchedule(data.settings);
   const [show, setShow] = useState<(typeof chips)[number]["id"]>("all");
   const filtered = (id: typeof show) =>
@@ -87,6 +88,7 @@ export function Sources() {
         }
         if (application?.submittedAt) row.sent++;
         if (
+          application?.firstInterviewAt || application?.firstOfferAt ||
           application?.state === "interview" ||
           application?.state === "offer"
         )
@@ -96,6 +98,34 @@ export function Sources() {
     }
     return bySource;
   }, [jobs, data.applications]);
+  const applicationOutcomes = useMemo(() => {
+    const jobsById = new Map(data.jobs.map((job) => [job.id, job]));
+    const documents = new Map(data.documents.map((document) => [document.id, document.filename]));
+    const drafts = new Map(data.drafts.map((draft) => [draft.id, draft]));
+    const groups = new Map<string, { sent: number; interviews: number; offers: number }>();
+    for (const application of data.applications) {
+      if (!application.submittedAt) continue;
+      const decision = jobsById.get(application.jobId)?.decision;
+      const specialty = decision?.occupation ?? decision?.assessment?.occupation;
+      const draft = drafts.get(application.draftId ?? 0);
+      const cv = application.originalCvId
+        ? documents.get(application.originalCvId) ?? "Original CV"
+        : application.approvedCv
+          ? `${application.approvedCv.language.toUpperCase()} layout ${application.approvedCv.layoutId}`
+          : draft ? `${draft.language.toUpperCase()} tailored CV` : "CV unspecified";
+      for (const category of [
+        `Specialty · ${specialty ? fieldFor(specialty)?.label ?? specialty : "Unspecified"}`,
+        `CV · ${cv}`,
+      ]) {
+        const totals = groups.get(category) ?? { sent: 0, interviews: 0, offers: 0 };
+        totals.sent++;
+        if (application.firstInterviewAt || application.state === "interview") totals.interviews++;
+        if (application.firstOfferAt || application.state === "offer") totals.offers++;
+        groups.set(category, totals);
+      }
+    }
+    return [...groups].sort(([a], [b]) => a.localeCompare(b));
+  }, [data.applications, data.documents, data.drafts, data.jobs]);
   const roleChecks = data.jobs.flatMap(({ decision }) => {
     const assessment =
       decision?.method === "user" ? decision.assessment : decision;
@@ -141,6 +171,16 @@ export function Sources() {
           </p>
         </div>
         <div className="db-head-actions">
+          <button
+            type="button"
+            className="db-button"
+            title="Search up to 90 days back using enabled free sources"
+            disabled={searching || data.searchPaused || data.stagesOff?.search ||
+              !data.settings.sources.some((source) => source.enabled && !source.paid)}
+            onClick={() => void run({ type: "search", deep: true })}
+          >
+            Deep search
+          </button>
           <div className="db-seg" aria-label="Show sources">
             <SegPill />
             {chips.map((chip) => (
@@ -159,10 +199,24 @@ export function Sources() {
         </div>
       </header>
       <details>
+        <summary>Add an employer careers board</summary>
+        <form className="db-inline-form db-career-form" onSubmit={async (event) => {
+          event.preventDefault();
+          if (await run({ type: "career-source", url: careerUrl })) setCareerUrl("");
+        }}>
+          <label>
+            Public Greenhouse or Lever board URL
+            <input type="url" required value={careerUrl}
+              onChange={(event) => setCareerUrl(event.currentTarget.value)} />
+          </label>
+          <button type="submit" className="db-button">Add source</button>
+        </form>
+      </details>
+      <details>
         <summary>Source outcomes and sorting usage</summary>
         <p>
-          Saved postings can appear under multiple sources. Interview counts
-          reflect current application status.
+          Saved postings can appear under multiple sources. Interview and offer milestones
+          are kept when an application moves to another stage.
         </p>
         <table>
           <thead>
@@ -203,6 +257,18 @@ export function Sources() {
             })}
           </tbody>
         </table>
+        {applicationOutcomes.length > 0 && (
+          <table>
+            <thead><tr>
+              <th scope="col">Application group</th><th scope="col">Sent</th>
+              <th scope="col">Interviews</th><th scope="col">Offers</th>
+            </tr></thead>
+            <tbody>{applicationOutcomes.map(([group, totals]) => (
+              <tr key={group}><th scope="row">{group}</th><td>{totals.sent}</td>
+                <td>{totals.interviews}</td><td>{totals.offers}</td></tr>
+            ))}</tbody>
+          </table>
+        )}
         {!!sortingUsage.length && (
           <p>
             Recent sorting sessions used {input.toLocaleString()} input tokens,
@@ -323,7 +389,7 @@ function SearchHistory() {
                     </span>
                     <span className="db-search-main">
                       <strong>
-                        {search.retry ? "Source retry" : "Search"}
+                        {search.retry ? "Source retry" : search.criteria.deep ? "Deep search" : "Search"}
                       </strong>
                       <span className="db-search-status db-lane">
                         <i className={cx("db-health-dot", status.dot)} />
@@ -380,6 +446,15 @@ function SearchHistory() {
                           {!!result.alreadySaved && (
                             <small>{result.alreadySaved} already saved</small>
                           )}
+                          {!!result.skippedOlder && (
+                            <small>{result.skippedOlder} outside the search window</small>
+                          )}
+                          {!!result.skippedExpired && (
+                            <small>{result.skippedExpired} past deadline</small>
+                          )}
+                          {result.chargeLimitCents !== undefined && (
+                            <small>${(result.chargeLimitCents / 100).toFixed(2)} maximum requested spend</small>
+                          )}
                           {!!result.queries?.length && (
                             <details>
                               <summary>Paid search phrases</summary>
@@ -411,8 +486,15 @@ function SearchHistory() {
 }
 
 function SourceCard({ source }: { source: Source }) {
-  const { searching, browseSource, run } = useDash();
+  const { data, searching, browseSource, run } = useDash();
   const [budget, setBudget] = useState<string>();
+  const [chargeLimit, setChargeLimit] = useState<string>();
+  const [dailyLimit, setDailyLimit] = useState<string>();
+  const [monthlyLimit, setMonthlyLimit] = useState<string>();
+  const [actorId, setActorId] = useState<string>();
+  const usdInput = (cents: number | null | undefined) => cents == null ? "" : (cents / 100).toFixed(2);
+  const toCents = (input: string | undefined) => input === undefined
+    ? undefined : input === "" ? null : Math.round(Number(input) * 100);
   const [busy, setBusy] = useState(false);
   const [retryPending, setRetryPending] = useState(false);
   const on = source.state !== "off";
@@ -502,10 +584,16 @@ function SourceCard({ source }: { source: Source }) {
               await run({
                 type: "source-config",
                 id: source.id,
-                patch: { budget: Number(budget) },
+                patch: {
+                  budget: Number(budget ?? source.budget),
+                  chargeLimitCents: chargeLimit === undefined ? undefined : Math.round(Number(chargeLimit) * 100),
+                  dailyChargeLimitCents: toCents(dailyLimit),
+                  monthlyChargeLimitCents: toCents(monthlyLimit),
+                  actorId: actorId?.trim(),
+                },
               })
             )
-              setBudget(undefined);
+              { setBudget(undefined); setChargeLimit(undefined); setDailyLimit(undefined); setMonthlyLimit(undefined); setActorId(undefined); }
             setBusy(false);
           }}
         >
@@ -520,7 +608,35 @@ function SourceCard({ source }: { source: Source }) {
               onChange={(event) => setBudget(event.target.value)}
             />
           </label>
-          <SaveReveal show={budget !== undefined || busy}>
+          <details className="db-source-budget-options">
+            <summary>Spending and actor settings</summary>
+          <label>
+            <span>Charge limit per search (USD)</span>
+            <input type="number" min="0" step="0.01" required
+              value={chargeLimit ?? ((source.chargeLimitCents ?? 100) / 100).toFixed(2)}
+              onChange={(event) => setChargeLimit(event.target.value)} />
+          </label>
+          <label>
+            <span>Daily allocation (USD)</span>
+            <input type="number" min="0" step="0.01" placeholder="No limit"
+              value={dailyLimit ?? usdInput(source.dailyChargeLimitCents)}
+              onChange={(event) => setDailyLimit(event.currentTarget.value)} />
+          </label>
+          <label>
+            <span>Monthly allocation (USD)</span>
+            <input type="number" min="0" step="0.01" placeholder="No limit"
+              value={monthlyLimit ?? usdInput(source.monthlyChargeLimitCents)}
+              onChange={(event) => setMonthlyLimit(event.currentTarget.value)} />
+          </label>
+          <label>
+            <span>Compatible actor override</span>
+            <input type="text" placeholder="Use Falcon's default"
+              value={actorId ?? source.actorId ?? ""}
+              onChange={(event) => setActorId(event.currentTarget.value)} />
+          </label>
+          </details>
+          <SaveReveal show={budget !== undefined || chargeLimit !== undefined ||
+            dailyLimit !== undefined || monthlyLimit !== undefined || actorId !== undefined || busy}>
             <SaveActions>
               <SaveButton
                 type="submit"
@@ -535,6 +651,11 @@ function SourceCard({ source }: { source: Source }) {
         </form>
       )}
       <footer>
+        <button type="button" className="db-link"
+          disabled={searching || data.searchPaused || data.stagesOff?.search || busy}
+          onClick={() => void run({ type: "search", sourceId: source.id })}>
+          Run this source
+        </button>
         <button
           type="button"
           className="db-link"
@@ -830,6 +951,7 @@ function ActivityRunTasks({
   group: ActivityTaskGroup;
   titles: Map<number, JobSummary>;
 }) {
+  const { run } = useDash();
   const [page, setPage] = useState(0);
   const pageCount = Math.max(1, Math.ceil(group.total / activityTaskPageSize));
   const currentPage = Math.min(page, pageCount - 1);
@@ -840,6 +962,12 @@ function ActivityRunTasks({
   });
   return (
     <>
+      {group.key.lane === "sorting" && group.failed > 0 && (
+        <button type="button" className="db-button db-button-small"
+          onClick={() => void run({ type: "retry-sorting-group", group: group.key })}>
+          Retry eligible sorting failures
+        </button>
+      )}
       {pageCount > 1 && (
         <div className="db-log-pagination" aria-label="Jobs in this group">
           <small>

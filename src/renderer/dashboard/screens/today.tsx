@@ -33,6 +33,7 @@ const rank = (a: DashboardJob, b: DashboardJob) =>
   ["strong", "possible", "pending", "filtered"].indexOf(a.verdict) -
     ["strong", "possible", "pending", "filtered"].indexOf(b.verdict) ||
   a.place - b.place ||
+  a.postedHoursAgo - b.postedHoursAgo ||
   a.hoursAgo - b.hoursAgo;
 
 function greeting() {

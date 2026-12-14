@@ -24,13 +24,13 @@ import { ModelApiUnavailable, type ModelApi } from "../../integrations/models/mo
 import { applyingSkill } from "./prompt-applying.js";
 import { applicantAnswer, applicantFacts } from "./application-facts.js";
 import { expectedPay } from "../jobs/advertised-pay.js";
+import { verifyPosting } from "../jobs/availability.js";
 import { writeJobCoverLetter } from "../documents/documents.js";
 import { cvLayoutPdfPath } from "../documents/cv-latex.js";
 import {
   inspectHtml,
   publicAddress,
   publicGet,
-  recheckPosting,
   type Transport,
 } from "../../integrations/job-sources/sources.js";
 
@@ -325,7 +325,7 @@ export async function prepareApplication(
     return block("Approve a tailored CV for this job before applying.");
   if (job.decision?.verdict === "Filtered out")
     return block("Review or reverse the job’s exclusion before applying.");
-  const live = await recheckPosting(job, transport);
+  const live = await verifyPosting(store, job.id, transport);
   const route = canonicalRoute(live.entry ?? live.route ?? live.href);
   if (!transport) await publicAddress(route);
   if (

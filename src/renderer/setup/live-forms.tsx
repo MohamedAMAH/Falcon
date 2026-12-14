@@ -443,12 +443,14 @@ export function LiveSearch({
   );
   const [tried, setTried] = useState(false);
   const fields = normalizeFields(prefs.occupations);
+  const secondaryFields = normalizeFields(prefs.secondaryOccupations ?? []);
   const dismissed = new Map<string, number>();
   for (const { decision } of data.jobs) {
     const occupation = decision?.assessment?.occupation;
     if (
       decision?.method === "user" &&
       decision.verdict === "Filtered out" &&
+      (!decision.feedback || ["Wrong specialty", "Too much consulting"].includes(decision.feedback)) &&
       occupation &&
       !fields.includes(occupation) &&
       !prefs.avoidOccupations?.includes(occupation)
@@ -461,6 +463,9 @@ export function LiveSearch({
   const preferences = {
     ...data.settings.preferences,
     occupations: fields,
+    secondaryOccupations: prefs.secondaryOccupations === undefined ? undefined : secondaryFields,
+    strictLocation: prefs.strictLocation,
+    preferEarlyCareer: prefs.preferEarlyCareer,
     avoidOccupations: prefs.avoidOccupations,
     opportunities: prefs.opportunities,
     places: prefs.places,
@@ -530,12 +535,32 @@ export function LiveSearch({
                   avoidOccupations: prefs.avoidOccupations?.filter(
                     (id) => !chosen.includes(id),
                   ),
+                  secondaryOccupations: prefs.secondaryOccupations?.filter(
+                    (id) => !chosen.includes(id),
+                  ),
                 })
               }
             />
           </details>
         ))}
       </Question>
+      <details data-own-enter>
+        <summary>Secondary specialties</summary>
+        <Question
+          title="What other work would you consider?"
+          hint="Falcon recognizes these specialties in jobs it collects. Primary specialties drive search queries."
+        >
+          <MultiChoices
+            label="Secondary specialties"
+            layout="grid"
+            options={fieldGroups.flatMap(({ fields: options }) => options)
+              .filter(({ id }) => !fields.includes(id) && !prefs.avoidOccupations?.includes(id))
+              .map(({ id, label, hint }) => ({ value: id, label, hint }))}
+            values={secondaryFields}
+            onChange={(secondaryOccupations) => patch({ secondaryOccupations })}
+          />
+        </Question>
+      </details>
       {suggestions.map(([id, count]) => (
         <button
           type="button"
@@ -562,7 +587,10 @@ export function LiveSearch({
               .filter(({ id }) => !fields.includes(id))
               .map(({ id, label, hint }) => ({ value: id, label, hint }))}
             values={prefs.avoidOccupations ?? []}
-            onChange={(avoidOccupations) => patch({ avoidOccupations })}
+            onChange={(avoidOccupations) => patch({
+              avoidOccupations,
+              secondaryOccupations: prefs.secondaryOccupations?.filter((id) => !avoidOccupations.includes(id)),
+            })}
           />
         </Question>
       </details>
@@ -576,6 +604,16 @@ export function LiveSearch({
         places={prefs.places}
         onChange={(places) => patch({ places })}
       />
+      <label>
+        <input type="checkbox" checked={!!prefs.strictLocation}
+          onChange={(event) => patch({ strictLocation: event.currentTarget.checked })} />
+        Keep recommendations within my selected locations and work arrangements
+      </label>
+      <label>
+        <input type="checkbox" checked={!!prefs.preferEarlyCareer}
+          onChange={(event) => patch({ preferEarlyCareer: event.currentTarget.checked })} />
+        Deprioritize postings with explicitly senior titles
+      </label>
     </form>
   );
 }

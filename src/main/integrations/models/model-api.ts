@@ -147,6 +147,7 @@ export class ModelApi {
   private savedCatalog: ApiModelCatalog;
   private readonly cacheTurns = new Map<ApiTask, number>();
   private readonly claudeCaches = new Map<string, ClaudeCacheEntry>();
+  private readonly reserved = new Map<string, number>();
 
   constructor(
     private readonly store: Store,
@@ -270,9 +271,11 @@ export class ModelApi {
 
   usage(provider: ApiProvider): ModelApiUsage {
     const usage = this.readUsage(provider, monthOf(this.clock()));
+    const day = new Date(this.clock()).toISOString().slice(0, 10);
     return {
       ...usage,
       ...this.estimateUsage(provider, usage),
+      todayCostNanos: this.store.get(`model-api-cost:${provider}:${day}`, 0),
       blocked: this.coolDown(provider),
     };
   }
@@ -432,12 +435,54 @@ export class ModelApi {
           max_tokens: maxOutput,
           output_config: { format, ...(selectedEffort && { effort: selectedEffort }) },
         };
-    const send = () => this.sendRequest(provider, id, key, task, body, modelInfo);
+    const budgetedInput = Buffer.byteLength(prompt) + Buffer.byteLength(JSON.stringify(schema)) +
+      vision.reduce((sum, image) => sum + image.data.length, 0) + 128;
+    const reservation = estimateCost(modelInfo, budgetedInput, maxOutput, 0,
+      provider === "anthropic" && shared ? budgetedInput : 0);
+    const send = () => this.withBudget(provider, reservation, () =>
+      this.sendRequest(provider, id, key, task, body, modelInfo),
+    );
     if (openai || !shared) return send();
     const cacheKey = createHash("sha256")
       .update(JSON.stringify([key, id, selectedEffort, schema, shared]))
       .digest("hex");
     return this.withClaudeCache(cacheKey, send);
+  }
+
+  private async withBudget(provider: ApiProvider, cost: number, send: () => Promise<SessionResult>) {
+    const limits = this.store.settings().modelApi?.spending?.[provider];
+    const start = new Date(this.clock());
+    const day = start.toISOString().slice(0, 10);
+    const month = monthOf(start.getTime());
+    const usage = limits ? this.usage(provider) : undefined;
+    const windows = [
+      { key: day, limit: limits?.dailyCents, used: usage?.todayCostNanos ?? 0,
+        retry: Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate() + 1), name: "daily" },
+      { key: month, limit: limits?.monthlyCents, used: usage?.estimatedCostNanos ?? 0,
+        retry: Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1), name: "monthly" },
+    ];
+    for (const { key, limit, used, retry, name } of windows) {
+      if (limit === undefined) continue;
+      const reserved = this.reserved.get(provider + key) ?? 0;
+      if (limit === 0 || used + reserved + cost > limit * 10_000_000) {
+        const until = reserved ? Math.min(retry, start.getTime() + 15_000) : retry;
+        throw new ModelApiUnavailable(
+          `${apiProviderNames[provider]} would exceed its estimated ${name} spending limit.`,
+          new Date(until).toISOString(),
+        );
+      }
+    }
+    for (const { key } of windows)
+      this.reserved.set(provider + key, (this.reserved.get(provider + key) ?? 0) + cost);
+    try {
+      return await send();
+    } finally {
+      for (const { key } of windows) {
+        const balance = (this.reserved.get(provider + key) ?? 0) - cost;
+        if (balance > 0) this.reserved.set(provider + key, balance);
+        else this.reserved.delete(provider + key);
+      }
+    }
   }
 
   private async sendRequest(
@@ -451,7 +496,8 @@ export class ModelApi {
     const block = this.coolDown(provider);
     if (block) throw new ModelApiUnavailable(block.message, block.until);
     const label = apiProviderNames[provider];
-    const month = monthOf(this.clock());
+    const requestTime = new Date(this.clock()).toISOString();
+    const month = requestTime.slice(0, 7);
     const usageKey = `model-api-usage:${provider}:${month}`;
     const openai = provider === "openai";
     const path = openai ? "responses" : "messages";
@@ -491,14 +537,19 @@ export class ModelApi {
     const { input, output, cached, written, text } = readResponse(provider, data);
     const previous = this.readUsage(provider, month);
     const estimate = this.estimateUsage(provider, previous);
+    const actual = estimateCost(modelInfo, input, output, cached, written);
+    const dailyKey = `model-api-cost:${provider}:${requestTime.slice(0, 10)}`;
+    this.store.atomic(() => {
     this.store.set(usageKey, {
       month,
       input: previous.input + input,
       output: previous.output + output,
       estimatedCostNanos:
         (estimate.estimatedCostNanos ?? 0) +
-        estimateCost(modelInfo, input, output, cached, written),
+        actual,
       unpricedTokens: estimate.unpricedTokens ?? 0,
+    });
+    this.store.set(dailyKey, this.store.get(dailyKey, 0) + actual);
     });
     return {
       id:
