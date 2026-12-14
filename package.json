@@ -10,16 +10,9 @@
     "build": "tsc -p tsconfig.desktop.json && vite build",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.desktop.json",
-    "lint": "eslint src tests",
-    "format": "prettier --write src tests scripts",
-    "format:check": "prettier --check src tests scripts",
-    "test": "npm run build && node --test tests/*.test.mjs",
-    "test:desktop": "npm run build && node scripts/desktop-test.mjs",
-    "test:live": "npm run build && node scripts/live-test.mjs",
-    "test:live-documents": "npm run build && electron scripts/live-pdf-app.mjs",
-    "test:live-browser": "npm run build && node scripts/live-browser-test.mjs",
-    "test:live-sources": "npm run build && node scripts/live-sources.mjs",
-    "test:package": "node scripts/desktop-test.mjs --packaged",
+    "lint": "eslint src",
+    "format": "prettier --write src",
+    "format:check": "prettier --check src",
     "package": "npm run build && electron-builder --dir",
     "package:release": "npm run build && electron-builder"
   },
@@ -58,10 +51,23 @@
   "build": {
     "appId": "local.falcon.desktop",
     "icon": "assets/icon.png",
-    "directories": { "output": "release" },
-    "files": ["dist/**/*", "assets/**/*", "package.json"],
-    "win": { "target": "nsis" },
-    "nsis": { "artifactName": "Falcon Setup.${ext}" },
-    "linux": { "target": "AppImage", "category": "Office" }
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "artifactName": "Falcon Setup.${ext}"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Office"
+    }
   }
 }

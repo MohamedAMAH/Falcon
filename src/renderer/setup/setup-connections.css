@@ -1,0 +1,464 @@
+@reference "../theme.css";
+
+html[data-setup-motion] .sp-main {
+  @apply overflow-x-hidden;
+}
+
+html[data-setup-motion="back"] {
+  --setup-slide: calc(-1 * min(8vw, 96px));
+}
+
+.sp-desktop .sp-skip-link {
+  @apply fixed;
+  z-index: 20;
+  top: 12px;
+  left: 12px;
+  padding: 8px 12px;
+  @apply bg-lime text-ink;
+  transform: translateY(-160%);
+}
+.sp-desktop .sp-skip-link:focus {
+  transform: none;
+}
+.sp-desktop .sp-picker-trigger[aria-expanded="true"] > svg {
+  rotate: 180deg;
+}
+.sp-desktop .sp-picker-value {
+  font-weight: 560;
+}
+.sp-live-menu.sp-picker-menu {
+  @apply fixed;
+  z-index: 10;
+  right: auto;
+  font-size: 0.84rem;
+  animation: none;
+}
+
+.sp-documents .sp-drop[data-dragging],
+.sp-documents .sp-file[data-dragging] {
+  @apply bg-lime-soft;
+}
+.sp-cv-file strong {
+  @apply wrap-anywhere;
+}
+.sp-cv-file {
+  @apply flex-wrap;
+}
+.sp-cv-name {
+  @apply grid;
+  gap: 1px;
+  @apply flex-1;
+  min-width: 9rem;
+  @apply text-ink;
+}
+.sp-cv-name .sp-picker-trigger {
+  justify-content: flex-start;
+  justify-self: start;
+  width: auto;
+  @apply max-w-full;
+  min-height: 30px;
+  padding: 0 7px;
+  background: transparent;
+}
+.sp-cv-name .sp-picker-value {
+  @apply block overflow-hidden text-ellipsis whitespace-nowrap;
+}
+.sp-cv-status {
+  @apply m-0 text-muted;
+  font-size: 0.84rem;
+}
+.sp-cv-previews h2 {
+  @apply m-0;
+  font-size: 1.08rem;
+}
+.sp-cv-previews p {
+  margin: 4px 0 0;
+  @apply text-muted;
+}
+.sp-cv-pdfs {
+  @apply grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.sp-cv-pdf {
+  @apply min-w-0 m-0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  @apply bg-card;
+}
+.sp-cv-pdf figcaption {
+  @apply flex items-baseline justify-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.sp-cv-pdf figcaption small {
+  @apply text-muted;
+}
+.sp-cv-pdf p[role="status"] {
+  @apply flex items-center;
+  gap: 7px;
+}
+.sp-cv-pdf-pages {
+  @apply grid;
+  justify-items: center;
+  gap: 8px;
+  max-height: 65vh;
+  @apply overflow-auto;
+  scrollbar-gutter: stable both-edges;
+}
+.sp-cv-pdf-pages canvas {
+  @apply block;
+  width: auto;
+  height: auto;
+  @apply max-w-full;
+  max-height: 62vh;
+  object-fit: contain;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+@media (max-width: 620px) {
+  .sp-cv-pdfs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.sp-attachments h2 {
+  @apply m-0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+.sp-cv-progress {
+  @apply flex items-center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  @apply bg-card;
+  font-size: 0.92rem;
+}
+.sp-cv-progress .sp-drop-progress {
+  @apply flex-none m-0 bg-well;
+}
+.cv-aligned-row {
+  @apply grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.cv-source-divider-dashed {
+  border-top-style: dashed;
+}
+
+textarea.bullets {
+  resize: none;
+  field-sizing: content;
+  min-height: 4.6em;
+}
+.link-rows {
+  @apply grid;
+  gap: 6px;
+}
+.link-row {
+  @apply grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.6fr) auto;
+  gap: 6px;
+  @apply items-center;
+}
+
+.sp-documents .sp-drop.is-loading {
+  @apply bg-well;
+  cursor: progress;
+  @apply justify-center;
+}
+.sp-drop-progress {
+  @apply grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  @apply bg-card text-moss;
+}
+.sp-attachment-actions {
+  @apply flex flex-wrap;
+  gap: 8px;
+}
+.sp-upload-row {
+  --upload-action-height: 35px;
+  --upload-button-width: 6.75rem;
+  --upload-row-gap: 8px;
+  --empty-actions-width: calc(
+    var(--upload-button-width) + var(--upload-action-height) +
+      var(--upload-row-gap)
+  );
+  @apply grid;
+  grid-template-columns:
+    minmax(
+      0,
+      calc((100% - var(--empty-actions-width)) / 2 - var(--upload-row-gap))
+    )
+    minmax(0, 1fr) auto;
+  @apply items-end;
+  gap: var(--upload-row-gap);
+}
+.sp-upload-row > .sp-field {
+  @apply min-w-0;
+}
+.sp-upload-actions {
+  @apply flex;
+}
+.sp-upload-actions .sp-upload-action {
+  @apply flex-none;
+  inline-size: var(--upload-button-width);
+  @apply justify-center;
+  min-block-size: var(--upload-action-height);
+  margin-inline-end: var(--upload-row-gap);
+  padding: 0 11px;
+  font-size: 0.82rem;
+  transition:
+    inline-size 200ms var(--out),
+    margin-inline-end 200ms var(--out),
+    padding-inline 200ms var(--out),
+    background 160ms;
+}
+.sp-upload-actions[data-filled] .sp-upload-action {
+  inline-size: 0;
+  margin-inline-end: 0;
+  padding-inline: 0;
+  @apply overflow-hidden;
+  visibility: hidden;
+}
+.sp-upload-actions .sp-upload-remove {
+  @apply flex-none;
+  inline-size: var(--upload-action-height);
+  interpolate-size: allow-keywords;
+  min-block-size: var(--upload-action-height);
+  @apply justify-center overflow-hidden p-0;
+  background: var(--rust-soft);
+  @apply text-rust;
+  transition:
+    inline-size 200ms var(--out),
+    padding-inline 200ms var(--out),
+    background 160ms;
+}
+.sp-upload-remove svg {
+  @apply flex-none;
+}
+.sp-upload-remove span {
+  @apply overflow-hidden;
+  min-inline-size: 0;
+  @apply whitespace-nowrap;
+}
+.sp-upload-actions .sp-upload-remove.is-filled {
+  inline-size: max-content;
+  padding-inline: 11px;
+}
+.sp-upload-actions .sp-upload-remove:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rust) 12%, var(--rust-soft));
+}
+.sp-upload-filename {
+  @apply flex items-center;
+  gap: 8px;
+  @apply w-full;
+  min-height: 35px;
+  padding: 0 11px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: #fcfcf7;
+  @apply text-ink;
+  font-size: 0.84rem;
+  @apply text-left;
+}
+.sp-upload-filename.is-empty {
+  @apply text-muted;
+}
+.sp-upload-filename svg {
+  @apply flex-none text-moss;
+}
+.sp-upload-filename span {
+  @apply overflow-hidden text-ellipsis whitespace-nowrap;
+}
+button.sp-upload-filename:hover {
+  @apply border-sage;
+}
+@media (max-width: 650px) {
+  .sp-upload-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sp-upload-row .sp-upload-actions {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}
+
+/* Setup step 1: how Falcon applies, then the cover letter question */
+/* No gap: the question below grows its own space so nothing jumps. The
+   doubled class beats .sp-stack in setup.css, which loads after this file,
+   and align-content keeps the rows from stretching to fill the page. */
+.sp-stack.sp-applying {
+  @apply gap-0;
+  align-content: start;
+}
+/* Both rows share one padding so icons and text line up across them. */
+.sp-choice-tiles .sp-choice-tile {
+  align-content: start;
+  gap: 6px;
+  padding: 18px;
+}
+.sp-choice-tiles.is-large .sp-choice-tile {
+  min-height: 178px;
+}
+.sp-choice-tile .sp-choice-icon {
+  @apply grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  @apply bg-well text-forest;
+  transition:
+    background 220ms,
+    color 220ms;
+}
+.sp-choice-tile[aria-checked="true"] .sp-choice-icon {
+  @apply bg-forest text-lime;
+}
+.sp-choice-tile .sp-choice-text {
+  @apply text-muted;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.sp-choice-tile .sp-choice-need {
+  margin-top: auto;
+  padding-top: 10px;
+  @apply text-muted;
+  font-size: 0.78rem;
+}
+.sp-choice-tile .sp-choice-need b {
+  @apply text-ink;
+  font-weight: 600;
+}
+/* The cover letter question slides out from under the cards: its row grows
+   open while the content moves down from behind them. */
+.sp-letter-reveal {
+  @apply grid;
+  grid-template-rows: 1fr;
+}
+.sp-letter-question {
+  @apply grid;
+  gap: 0;
+  @apply min-h-0 overflow-hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sp-letter-reveal.is-animated {
+    animation: sp-reveal-row 900ms var(--out);
+  }
+  .sp-letter-reveal.is-animated .sp-letter-question > * {
+    animation: sp-slide-under 900ms var(--out);
+  }
+}
+@keyframes sp-reveal-row {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes sp-slide-under {
+  from {
+    opacity: 0;
+    translate: 0 -48px;
+  }
+  35% {
+    opacity: 0;
+  }
+}
+
+/* AI step, first screen: three cards in one row, the plan warning below.
+   The warning's top margin sits inside its collapse, so it slides too. */
+.sp-engine .sp-choice-tiles.is-large {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.sp-engine-note {
+  margin-top: var(--sp-attached-gap);
+}
+@media (max-width: 720px) {
+  .sp-engine .sp-choice-tiles.is-large {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* AI step, Jev screen: the key field opens under the switch */
+/* The key reads as one more question: same space above, same title */
+.sp-engine-jev-key {
+  @apply grid;
+  gap: 10px;
+  padding-top: var(--sp-question-gap);
+}
+.sp-engine-jev-key .sp-field {
+  gap: 10px;
+}
+.sp-engine-jev-key .sp-field-label {
+  @apply text-ink;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.sp-engine-jev-key > small {
+  @apply text-muted;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+/* A block that slides open and closed in place, like the reveal rows */
+.sp-collapse {
+  @apply grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 900ms var(--out);
+}
+.sp-collapse.is-open {
+  grid-template-rows: 1fr;
+}
+.sp-collapse-body {
+  @apply min-h-0 overflow-hidden;
+}
+.sp-collapse-body > * {
+  opacity: 0;
+  translate: 0 -48px;
+  transition:
+    opacity 500ms var(--out),
+    translate 900ms var(--out);
+}
+.sp-collapse.is-open .sp-collapse-body > * {
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity 600ms 300ms var(--out),
+    translate 900ms var(--out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-collapse,
+  .sp-collapse-body > * {
+    transition: none;
+  }
+}
+
+/* A notice whose icon sits in its title line */
+.sp-notice-title {
+  @apply flex items-center;
+  gap: 8px;
+}
+.sp-notice-title > svg {
+  @apply flex-none;
+}
+.sp-notice.is-warn .sp-notice-title > svg {
+  color: var(--amber);
+}
+
+/* A subscription that is not ready yet: install and recheck sit inside its tile */
+.sp-account-tile .sp-account-actions {
+  @apply flex flex-wrap items-center;
+  gap: 6px 10px;
+  padding-top: 6px;
+}
+.sp-account-tile .sp-account-actions .sp-quiet {
+  margin-top: 0;
+}

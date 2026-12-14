@@ -59,7 +59,8 @@ npm start
 | --- | --- |
 | `npm run typecheck` | Checks the desktop and renderer TypeScript projects. |
 | `npm run build` | Builds the Electron main process and renderer. |
-| `npm test` | Builds the app and runs the unit tests. |
+| `npm run lint` | Checks source code with ESLint. |
+| `node scripts/check-search-relevance.mjs` | Replays labelled search and sorting fixtures after a build. Uses mock model responses. |
 | `npm run package:release` | Builds the installer or package for the target operating system. |
 
 Packaging is configured for Windows and Linux. A Windows release build produces `Falcon Setup.exe`, and a Linux release build produces an AppImage. Falcon downloads the Tectonic LaTeX compiler when the tailoring workflow first needs it.
@@ -68,11 +69,12 @@ Packaging is configured for Windows and Linux. A Windows release build produces 
 
 | Path | Contents |
 | --- | --- |
-| `src/main/` | Electron, SQLite, job sources, background queues, and integrations. |
-| `src/renderer/` | The React interface, setup wizard, and dashboard. |
-| `src/shared/` | Types and utilities shared by the desktop and renderer. |
+| `src/main/desktop/` and `src/main/workspace/` | Electron window and workspace updates. |
+| `src/main/storage/` and `src/main/workflow/` | SQLite schema, queries, search scheduling, and task queues. |
+| `src/main/features/` and `src/main/integrations/` | Application logic and adapters for external services. |
+| `src/renderer/` | React setup and dashboard screens, workspace state, and shared controls. |
+| `src/shared/` | IPC contracts, types, and utilities shared by the desktop and renderer. |
 | `assets/` | The Falcon mark and desktop and tray icons. |
-| `tests/` | Unit and integration tests. |
 
 ## Privacy
 

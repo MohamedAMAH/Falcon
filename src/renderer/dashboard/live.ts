@@ -1,3 +1,5 @@
+import { createTitleRoleClassifier } from "../../shared/role-relevance";
+import { normalizeFields } from "../../shared/occupations";
 import {
   areaCityNames,
   foldPlace,
@@ -83,7 +85,9 @@ function matchingPlace(
   job: JobSummary,
   choices: ReturnType<typeof preparePlaces>,
 ) {
-  const names = job.places.map((name) => cleanLocation(germanPostingCity(name) ?? name));
+  const names = job.places.map((name) =>
+    cleanLocation(germanPostingCity(name) ?? name),
+  );
   const mode = job.mode;
   const rank = choices.findIndex(
     ({ place, names: included, nationwide }) =>
@@ -236,7 +240,9 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   ).map(opportunityLabel);
   const choices = preparePlaces(data.settings.preferences.places);
   const isFavorite = favoriteEmployers(data.settings.sources);
-  const hasFavorites = data.settings.sources.some(({ id, enabled }) => enabled && isEmployer(id));
+  const hasFavorites = data.settings.sources.some(
+    ({ id, enabled }) => enabled && isEmployer(id),
+  );
   const places = choices.map(({ place }, index) => ({
     name: placeLabel(place),
     hint: modeList(place.modes),
@@ -244,7 +250,15 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   }));
   const rankedPlaces = [
     ...places,
-    ...(hasFavorites ? [{ name: "Favorite employers", hint: "Anywhere in Germany", tone: "p-favorite" }] : []),
+    ...(hasFavorites
+      ? [
+          {
+            name: "Favorite employers",
+            hint: "Anywhere in Germany",
+            tone: "p-favorite",
+          },
+        ]
+      : []),
     { name: "Other", hint: "Outside your ranked places", tone: "p-other" },
   ];
   const applications = new Map(
@@ -263,6 +277,14 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
   const sourceNames = new Map(
     data.settings.sources.map((source) => [source.id, source.label]),
   );
+  const preferences = data.settings.preferences;
+  const classifyTitle = createTitleRoleClassifier(preferences);
+  const preferredOccupations = new Set(
+    normalizeFields(preferences.occupations),
+  );
+  const avoidedOccupations = new Set(
+    normalizeFields(preferences.avoidOccupations ?? []),
+  );
   const jobs: DashboardJob[] = data.jobs.map((job) => {
     const draft = drafts.get(job.id);
     const application = applications.get(job.id);
@@ -276,17 +298,48 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     const primary = primaryOpportunity(types);
     const origins = data.jobSources?.[job.id] ?? [job.source];
     const normalPlace = matchingPlace(job, choices);
-    const favorite = normalPlace === choices.length && hasFavorites && isFavorite(job.company, origins) &&
-      (origins.some(isEmployer) || job.places.some((name) =>
-        germanPostingCity(name) || /\b(?:Germany|Deutschland|DEU?)\b/i.test(name),
-      ) || job.sourceLocations?.some(({ country }) => /^(?:DE|DEU|Germany|Deutschland)$/i.test(country)));
+    const favorite =
+      normalPlace === choices.length &&
+      hasFavorites &&
+      isFavorite(job.company, origins) &&
+      (origins.some(isEmployer) ||
+        job.places.some(
+          (name) =>
+            germanPostingCity(name) ||
+            /\b(?:Germany|Deutschland|DEU?)\b/i.test(name),
+        ) ||
+        job.sourceLocations?.some(({ country }) =>
+          /^(?:DE|DEU|Germany|Deutschland)$/i.test(country),
+        ));
+    const decision = job.decision;
+    let relevance = decision?.relevance;
+    if (decision && decision.method !== "user") {
+      if (
+        decision.occupation &&
+        (avoidedOccupations.has(decision.occupation) ||
+          (relevance === "direct" &&
+            preferredOccupations.size > 0 &&
+            !preferredOccupations.has(decision.occupation)))
+      )
+        relevance = "adjacent";
+      else if (!relevance && decision.verdict !== "Filtered out") {
+        const role = classifyTitle(job);
+        if (role.focus && !role.focusSelected && !role.match)
+          relevance = "adjacent";
+      }
+    }
+
     const entry: DashboardJob = {
       id: job.id,
       title: job.title,
       company: job.company,
       city: job.places.join(" · "),
-      place: normalPlace < choices.length ? normalPlace
-        : favorite ? places.length : rankedPlaces.length - 1,
+      place:
+        normalPlace < choices.length
+          ? normalPlace
+          : favorite
+            ? places.length
+            : rankedPlaces.length - 1,
       mode: job.mode ? modes[job.mode] : null,
       kind: primary ? opportunityLabel(primary) : "Type unspecified",
       kinds: kinds.length ? kinds : ["Type unspecified"],
@@ -298,6 +351,7 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
         job.id > (data.jobsSeenThrough ?? 0) &&
         types.every((type) => job.id > (data.jobsSeenByType?.[type] ?? 0)),
       verdict: job.decision ? verdicts[job.decision.verdict] : "pending",
+      relevance,
       sorting: !job.decision && sorting.has(job.id),
       blockers: job.decision?.blockers?.map(({ kind }) => kind),
       reason: job.decision?.reason ?? job.review ?? "Waiting for sorting.",
@@ -340,9 +394,10 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
     const result = last?.result;
     const lastRunWasRetry = last?.run.retry === true;
     const savedCheck = data.sourceChecks?.[source.id];
-    const check = savedCheck && savedCheck.afterRun >= (last?.run.id ?? 0)
-      ? savedCheck
-      : undefined;
+    const check =
+      savedCheck && savedCheck.afterRun >= (last?.run.id ?? 0)
+        ? savedCheck
+        : undefined;
     const inProgress =
       result?.state === "pending" || result?.state === "running";
     const failed =
@@ -383,13 +438,17 @@ export function fromSnapshot(data: Snapshot, now = Date.now()) {
       lastRun: last ? stamp(last.run.started) : null,
       lastRunWasRetry,
       retrying: check?.state === "checking",
-      retryable: check?.state === "failed" || (check?.state !== "ready" && failed),
+      retryable:
+        check?.state === "failed" || (check?.state !== "ready" && failed),
       retryFailed: check?.state === "failed",
       retrySucceeded: check?.state === "ready",
       note: result
         ? `${result.count} ${result.count === 1 ? "result" : "results"} · ${result.pages} ${result.pages === 1 ? "page" : "pages"}`
         : "",
-      error: check?.state === "ready" ? undefined : check?.error ?? (result?.message || undefined),
+      error:
+        check?.state === "ready"
+          ? undefined
+          : (check?.error ?? (result?.message || undefined)),
     };
   });
 

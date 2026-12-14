@@ -1,15 +1,13 @@
 import type { ApplicationPdfNames, DocumentKind } from "./documents.js";
 import type {
-  ApiModelCatalog,
   ApiProvider,
   ApiTask,
   ModelApiSettings,
   ModelRoute,
-  ModelApiUsage,
   ReasoningEffort,
 } from "./model-api.js";
 import type { Opportunity } from "./opportunities.js";
-import type { SearchSchedule, SearchScheduleChange } from "./search-schedule.js";
+import type { SearchSchedule } from "./search-schedule.js";
 export type { Opportunity } from "./opportunities.js";
 
 export const SETUP_STEP = {
@@ -66,6 +64,7 @@ export interface Place {
 
 export interface Preferences {
   occupations: string[];
+  avoidOccupations?: string[];
   opportunities: Opportunity[];
   places: Place[];
   intervalMinutes: number;
@@ -272,7 +271,14 @@ export interface Posting {
 
 export type FitBlocker = "seniority" | "german";
 
+export const roleRelevanceLevels = ["direct", "adjacent", "outside", "uncertain"] as const;
+export type RoleRelevance = typeof roleRelevanceLevels[number];
+
 export interface FitAssessment {
+  relevance?: RoleRelevance;
+  jevRelevance?: RoleRelevance;
+  occupation?: string;
+  candidateVerdict?: Verdict;
   verdict: Verdict;
   reason: string;
   evidence: string[];
@@ -440,6 +446,8 @@ export interface SourceResult {
     | "budget"
     | "failed";
   count: number;
+  alreadySaved?: number;
+  queries?: { term: string; results: number }[];
   pages: number;
   message: string;
 }
@@ -492,192 +500,6 @@ export interface Connection {
   gmailReconnectReason?: string;
 }
 
-export interface Snapshot {
-  revision: number;
-  jobsVersion: number;
-  settings: Settings;
-  setupDrafts?: SetupDrafts;
-  jobs: JobSummary[];
-  drafts: Draft[];
-  applications: Application[];
-  queues: QueueItem[];
-  paused: Record<Lane, boolean>;
-  /** Scheduled searches and the hourly inbox check pause on their own. */
-  searchPaused?: boolean;
-  inboxPaused?: boolean;
-  /** Steps taken out of the pipeline; Resume all leaves them off. */
-  stagesOff?: Partial<Record<SwitchableStage, boolean>>;
-  inboxChecking?: boolean;
-  nextInboxAt?: string | null;
-  providerPause: string | null;
-  documents: DocumentRecord[];
-  stagedAttachments?: StagedAttachment[];
-  attachmentChanges?: AttachmentChanges;
-  connections: Connection[];
-  providers: Partial<Record<Provider, Detection>>;
-  browser: BrowserStatus | null;
-  quota: QuotaWindow[] | null;
-  claudeUsage?: ClaudeUsage | null;
-  apifyUsage?: ApifyUsage | null;
-  modelApiUsage?: Partial<Record<ApiProvider, ModelApiUsage>>;
-  modelApiCatalog?: ApiModelCatalog;
-  jevInputTokens?: number;
-  activity: { message: string; at: string; error: boolean }[];
-  sessions: SessionLog[];
-  searches: SearchRun[];
-  sourceChecks?: Record<string, SourceCheck>;
-  reminders: number[];
-  jobsSeenThrough?: number;
-  jobsSeenByType?: Partial<Record<Opportunity, number>>;
-  jobSources?: Record<number, string[]>;
-  weeklyApplicationGoal?: number;
-  nextSearchAt?: string | null;
-  launchAtLogin?: boolean;
-}
-
-export type SnapshotUpdate = Omit<Snapshot, "jobs" | "queues"> & {
-  jobs?: JobSummary[];
-  queues?: QueueItem[];
-  changedJobs?: JobSummary[];
-  changedTasks?: QueueItem[];
-  oldestRecentTask?: number;
-};
-export type LiveUpdate = Partial<SnapshotUpdate> &
-  Pick<Snapshot, "revision" | "jobsVersion">;
-
-export type Command =
-  | { type: "settings"; patch: Partial<Settings> }
-  | { type: "setup-draft"; patch: Partial<SetupDrafts> }
-  | { type: "setup-secret"; kind: SetupSecretKind; value: string }
-  | { type: "detect" }
-  | { type: "provider-install"; provider: Provider }
-  | { type: "detect-browser" }
-  | { type: "finish-browser-setup"; skip: boolean }
-  | { type: "browser-download" }
-  | { type: "search" }
-  | { type: "retry-source"; id: string }
-  | {
-      type: "source-config";
-      id: string;
-      patch: Partial<Pick<SourceConfig, "enabled" | "budget">>;
-    }
-  | { type: "pause"; lane: Lane; paused: boolean }
-  | { type: "pause-all"; paused: boolean }
-  | { type: "pause-stage"; stage: "search" | "inbox"; paused: boolean }
-  | { type: "stage-off"; stage: SwitchableStage; off: boolean }
-  | { type: "search-schedule"; change: SearchScheduleChange }
-  | { type: "tailoring-mode"; enabled: boolean }
-  | { type: "mark-jobs-seen"; through: number }
-  | { type: "weekly-application-goal"; goal: number }
-  | { type: "launch-at-login"; enabled: boolean }
-  | { type: "decision"; id: number; verdict: Verdict | "Fits" }
-  | { type: "import"; kind: DocumentRecord["kind"] }
-  | { type: "stage-attachment"; id: string }
-  | { type: "open-staged-attachment"; id: string }
-  | { type: "open-cv-layout"; language: Language }
-  | { type: "edit-attachments"; changes: AttachmentChanges }
-  | { type: "finish-documents"; changes: AttachmentChanges }
-  | { type: "extract"; id?: string; language?: Language }
-  | { type: "translate" }
-  | { type: "upload-cv-latex" }
-  | { type: "rebuild-cv-layout" }
-  | { type: "accept-cv-layout"; layoutId: string }
-  | { type: "save-master"; resume: Resume; approved: boolean }
-  | { type: "tailor"; id: number; comments: string }
-  | { type: "approve-draft"; id: number }
-  | { type: "apply"; id: number; draftId?: number; reviewed?: true }
-  | { type: "apply-after-review"; id: number }
-  | { type: "apply-original"; id: number }
-  | { type: "apply-approved-cv"; id: number }
-  | {
-      type: "application-outcome";
-      id: number;
-      outcome: "interview" | "offer" | "rejected";
-    }
-  | {
-      type: "record-application";
-      id: number;
-      submittedAt: string;
-      reference: string;
-      actualAnswers?: string;
-    }
-  | { type: "application-answers"; id: number; answers: Record<string, string> }
-  | { type: "resume-application"; id: number }
-  | { type: "application-uncertain"; id: number }
-  | { type: "application-receipt"; id: number }
-  | { type: "open-posting"; id: number }
-  | { type: "open-entry"; id: number; browser?: "neo" | "system" }
-  | { type: "folder"; id: number }
-  | {
-      type: "open-file";
-      group: "originals" | "draft";
-      id: string | number;
-      file?: string;
-    }
-  | {
-      type: "connection";
-      kind: Connection["kind"];
-      label: string;
-      identity?: string;
-      secret: string;
-    }
-  | { type: "test-apify-token"; secret: string }
-  | { type: "test-key"; kind: TestedSetupKey; secret: string }
-  | { type: "gmail-connect"; clientId: string; clientSecret: string }
-  | { type: "save-model-api-key"; provider: ApiProvider; key: string }
-  | { type: "check-model-api-key"; provider: ApiProvider }
-  | {
-      type: "save-portal-login";
-      label: string;
-      identity: string;
-      secret: string;
-    }
-  | { type: "gmail-reconnect"; id: string }
-  | {
-      type: "open-gmail-setup";
-      page:
-        "personal" | "project" | "api" | "branding" | "audience" | "clients";
-      clientId?: string;
-    }
-  | { type: "disconnect"; id: string }
-  | { type: "reminder"; id: number; action: "dismiss" | "snooze" | "resolve" }
-  | { type: "retry"; id: number };
-
-export type CvProgress =
-  | "importing"
-  | "reading"
-  | "analyzing"
-  | "saving"
-  | "preparing-compiler"
-  | "compiling"
-  | "translating"
-  | "rendering-previews";
-
-export interface DesktopApi {
-  snapshot(): Promise<Snapshot>;
-  snapshotUpdate(jobsVersion: number, revision: number): Promise<LiveUpdate>;
-  onSnapshotChanged(listener: (revision: number) => void): () => void;
-  jobText(id: number): Promise<JobText>;
-  activityTaskGroups(): Promise<ActivityTaskGroup[]>;
-  activityTasks(
-    group: ActivityTaskGroupKey,
-    page: number,
-  ): Promise<QueueItem[]>;
-  run(command: Command): Promise<void | boolean>;
-  setupSecret(
-    kind: SetupSecretKind,
-  ): Promise<{ value: string; verified: boolean }>;
-  refreshApiModelCatalog(): Promise<ApiModelCatalog>;
-  /** A saved Apify token or Jev key, read only when the person asks to see it. */
-  connectionSecret(id: string): Promise<string>;
-  /** Falcon's own window buttons. Resolves to whether the window is maximized. */
-  windowControl(
-    action: "minimize" | "maximize" | "close" | "state",
-  ): Promise<boolean>;
-  onWindowState(listener: (maximized: boolean) => void): () => void;
-  onCvProgress(listener: (stage: CvProgress) => void): () => void;
-  dropCv(file: File): Promise<void>;
-  preview(id: number, file: string): Promise<Uint8Array>;
-  setupCvPdf(layoutId: string, language: Language): Promise<Uint8Array>;
-  profileCvPdf(id: string, language: Language): Promise<Uint8Array>;
-}
+export type { LiveUpdate, Snapshot, SnapshotUpdate } from "./contracts/snapshot.js";
+export type { Command } from "./contracts/command.js";
+export type { CvProgress, DesktopApi } from "./contracts/desktop-api.js";

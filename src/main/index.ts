@@ -1,6 +1,11 @@
+import { checkSubscriptionTarget, patchSettings } from "./features/settings/patch.js";
+import { runWorkflowCommand } from "./workflow/commands.js";
+import { createWorkspaceWindow } from "./desktop/window.js";
+import { createSnapshotReader } from "./workspace/snapshot.js";
+import { setWeeklyApplicationGoal } from "./features/settings/weekly-goal.js";
 import {
   app,
-  BrowserWindow,
+  type BrowserWindow,
   dialog,
   ipcMain,
   Menu,
@@ -26,9 +31,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   ActivityTaskGroupKey,
-  ApifyUsage,
   BrowserStatus,
-  ClaudeUsage,
   Command,
   Connection,
   CvProgress,
@@ -39,15 +42,12 @@ import type {
 } from "../shared/types.js";
 import {
   BROWSEROS_DOWNLOAD_URL,
-  MAX_CONCURRENCY,
-  modelKeys,
   ONBOARDING_COMPLETE,
   SETUP_STEP,
   PROVIDER_INSTALL_URLS,
 } from "../shared/types.js";
 import { appInfo } from "./app-info.js";
 import {
-  apiModelIdentity,
   apiModelInfo,
   apiProviders,
   apiProviderNames,
@@ -55,7 +55,6 @@ import {
   isApiModel,
   isApiProvider,
   readSubscriptionTarget,
-  routeEffortLevels,
   routedSubscriptions,
   subscriptionLabels,
   supportsApiTask,
@@ -64,14 +63,13 @@ import {
   type ModelRoute,
 } from "../shared/model-api.js";
 import { gmailActivity } from "../shared/gmail-activity.js";
-import { modelDefaults } from "./defaults.js";
-import { engineRoot, localFiles } from "./paths.js";
-import { Store, folderName, lanes, now } from "./store.js";
-import { Engine } from "./engine.js";
-import { claudeUsage, codexQuota, detectProvider } from "./subscription.js";
-import { detectBrowser, openApplicationInNeo } from "./browser.js";
-import { resumeApplication, runApplication } from "./portal.js";
-import { loginsForPortal } from "./portal-logins.js";
+import { engineRoot, localFiles } from "./storage/paths.js";
+import { Store, folderName, lanes, now } from "./storage/store.js";
+import { Engine } from "./workflow/engine.js";
+import { claudeUsage, codexQuota, detectProvider } from "./integrations/models/subscription.js";
+import { detectBrowser, openApplicationInNeo } from "./integrations/browseros/browser.js";
+import { resumeApplication, runApplication } from "./features/applications/portal.js";
+import { loginsForPortal } from "./features/applications/portal-logins.js";
 import {
   applicationLanguage,
   extractResume,
@@ -81,22 +79,21 @@ import {
   saveMaster,
   tailor,
   translateResume,
-} from "./documents.js";
+} from "./features/documents/documents.js";
 import {
   buildCvLayout,
   cvLayoutPdfPath,
   readCvLayoutPdf,
   readCvLayoutSource,
   validateCvTex,
-} from "./cv-latex.js";
-import { compileTex, texCompiler } from "./tectonic.js";
-import { chooseDocuments } from "./document-dialog.js";
-import { AttachmentDrafts } from "./attachment-drafts.js";
-import { pruneEmptyApplicationFolders } from "./application-folders.js";
-import { ModelApi, ModelApiUnavailable } from "./model-api.js";
+} from "./features/documents/cv-latex.js";
+import { compileTex, texCompiler } from "./integrations/latex/tectonic.js";
+import { chooseDocuments } from "./features/documents/document-dialog.js";
+import { AttachmentDrafts } from "./features/documents/attachment-drafts.js";
+import { pruneEmptyApplicationFolders } from "./features/applications/application-folders.js";
+import { ModelApi, ModelApiUnavailable } from "./integrations/models/model-api.js";
 import {
   cvSetupIssue,
-  matchingCvPageCounts,
   setupApplying,
   setupCvDocuments,
   uploadedCvLayout,
@@ -109,7 +106,7 @@ import {
   hasPreparedApplicationFiles,
   prepareApplication,
   queueApplication,
-} from "./applications.js";
+} from "./features/applications/applications.js";
 import {
   authorizeGmail,
   GmailReconnectError,
@@ -117,11 +114,11 @@ import {
   gmailMailbox,
   reconnectGmail,
   syncMailbox,
-} from "./mail.js";
-import { publicAddress } from "./sources.js";
-import { loadTestFixture } from "./test-fixture.js";
-import { jevClient, checkJevKey } from "./jev.js";
-import { checkApifyToken, readApifyUsage } from "./apify-usage.js";
+} from "./features/inbox/mail.js";
+import { publicAddress } from "./integrations/job-sources/sources.js";
+import { loadTestFixture } from "./testing/test-fixture.js";
+import { jevClient, checkJevKey } from "./integrations/models/jev.js";
+import { checkApifyToken, readApifyUsage } from "./integrations/job-sources/apify-usage.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const project = resolve(here, "../../..");
@@ -448,184 +445,8 @@ async function maintain() {
   }
 }
 
-function checkSubscriptionTarget(
-  selection: NonNullable<ReturnType<typeof readSubscriptionTarget>>,
-  detections: Partial<Record<Provider, Detection>>,
-  settings: Settings,
-) {
-  const { provider, model } = selection;
-  const attached = detections[provider];
-  if (attached?.signIn !== "subscription")
-    throw new Error(`Sign in to ${subscriptionLabels[provider]} and check again.`);
-  if (
-    model &&
-    !(attached.models?.length
-      ? attached.models.some(({ id }) => id === model)
-      : modelKeys.some(
-          (key) => settings[key][provider] === model || modelDefaults[key][provider].id === model,
-        ))
-  )
-    throw new Error(`Choose a model from the current ${subscriptionLabels[provider]} list.`);
-}
-
 function settingsPatch(patch: Partial<Settings>) {
-  const current = store.settings();
-  if (
-    current.step === ONBOARDING_COMPLETE &&
-    patch.step !== undefined &&
-    patch.step !== ONBOARDING_COMPLETE
-  )
-    throw new Error(
-      "Setup is already complete. Use the sidebar to make changes.",
-    );
-  const updated = { ...current, ...patch };
-  const providers = store.get<Partial<Record<Provider, Detection>>>(
-    "providers",
-    {},
-  );
-  if (patch.modelApi !== undefined) {
-    const config = patch.modelApi;
-    if (!config || typeof config !== "object" || Array.isArray(config))
-      throw new Error("Check the API routing settings.");
-    const catalog = modelApi.catalog();
-    for (const [task, route] of Object.entries(config.routes ?? {})) {
-      if (
-        !apiTasks.some((item) => item.task === task) ||
-        !route ||
-        route.primary === route.fallback
-      )
-        throw new Error("Choose a different fallback model for this task.");
-      const saved = current.modelApi?.routes?.[task as ApiTask];
-      if (
-        route.effort !== undefined &&
-        (route.primary !== saved?.primary || route.effort !== saved?.effort) &&
-        !routeEffortLevels(route.primary, catalog, providers).includes(route.effort)
-      )
-        throw new Error("Choose an effort level supported by the selected model.");
-      const targets =
-        route.fallback === undefined
-          ? [route.primary]
-          : [route.primary, route.fallback];
-      for (const target of targets) {
-        const selection = readSubscriptionTarget(target, updated.provider);
-        if (selection) {
-          if (selection.model && target !== saved?.primary && target !== saved?.fallback)
-            checkSubscriptionTarget(selection, providers, updated);
-          continue;
-        }
-        const model = apiModelIdentity(target);
-        if (!model)
-          throw new Error("Choose an available API model.");
-        const info = apiModelInfo(target, catalog);
-        if (
-          (!info || !supportsApiTask(info, task as ApiTask)) &&
-          target !== saved?.primary && target !== saved?.fallback
-        )
-          throw new Error("Choose an API model that supports this task.");
-        if (
-          !decrypt(model.provider) &&
-          !Object.values(current.modelApi?.routes ?? {}).some(
-            (saved) => saved.primary === target || saved.fallback === target,
-          )
-        )
-          throw new Error(
-            `Save an API key for ${apiProviderNames[model.provider]} first.`,
-          );
-      }
-    }
-  }
-  if (patch.jev) {
-    if (
-      typeof patch.jev.sorting !== "boolean" ||
-      typeof patch.jev.inbox !== "boolean"
-    )
-      throw new Error("Check the Jev settings before saving.");
-    if ((patch.jev.sorting || patch.jev.inbox) && !decrypt("typesafe"))
-      throw new Error("Save a Jev API key before turning Jev on.");
-  }
-  for (const provider of ["codex", "claude"] as const) {
-    for (const key of modelKeys) {
-      const model = updated[key][provider];
-      if (
-        model !== current[key][provider] &&
-        !providers[provider]?.models?.some((option) => option.id === model)
-      )
-        throw new Error("Choose a model from the subscription’s current list.");
-    }
-  }
-  if (
-    !["codex", "claude"].includes(updated.provider) ||
-    typeof updated.setupStarted !== "boolean" ||
-    !Number.isInteger(updated.step) ||
-    updated.step < 0 ||
-    updated.step > ONBOARDING_COMPLETE ||
-    (Object.keys(MAX_CONCURRENCY) as (keyof typeof MAX_CONCURRENCY)[]).some(
-      (field) =>
-        !Number.isInteger(updated[field]) ||
-        updated[field] < 1 ||
-        updated[field] > MAX_CONCURRENCY[field],
-    ) ||
-    !Number.isInteger(updated.contextChars) ||
-    updated.contextChars < 1000 ||
-    updated.contextChars > 2_000_000 ||
-    !Number.isInteger(updated.preferences.intervalMinutes) ||
-    updated.preferences.intervalMinutes < 15 ||
-    !["posting", "en", "de"].includes(updated.profile.preferredLanguage)
-  ) {
-    throw new Error("Check the settings values before saving.");
-  }
-  if (
-    current.step === SETUP_STEP.documents &&
-    updated.step > SETUP_STEP.documents
-  ) {
-    const drafts = store.setupDrafts();
-    const { mode, coverLetter } = setupApplying(
-      current.profile,
-      drafts.applying,
-    );
-    const issue = cvSetupIssue(
-      store.documents(),
-      current.profile,
-      drafts.cv,
-      mode,
-    );
-    if (issue) throw new Error(issue);
-    updated.profile = {
-      ...updated.profile,
-      cvMode: mode === "tailored" ? "latex" : "original-pdf",
-      coverLetter,
-      ...(mode === "as-is" && {
-        cvLayout: undefined,
-        approved: { [current.profile.originalLanguage]: true },
-      }),
-    };
-  }
-  if (
-    current.step === SETUP_STEP.approach &&
-    updated.step > SETUP_STEP.approach
-  ) {
-    const applying = store.setupDrafts().applying;
-    if (!applying?.mode || applying.coverLetter === undefined)
-      throw new Error("Choose how Falcon applies before continuing.");
-  }
-  if (patch.profile) {
-    const master = (settings: Settings) => ({
-      masters: settings.profile.masters,
-      library: settings.profile.library,
-      corrections: settings.profile.corrections,
-      preferredLanguage: settings.profile.preferredLanguage,
-    });
-    if (JSON.stringify(master(current)) !== JSON.stringify(master(updated)))
-      updated.profile = { ...updated.profile, updatedAt: now() };
-  }
-  store.set("settings", updated);
-  if (updated.step === ONBOARDING_COMPLETE) {
-    store.run(
-      "DELETE FROM kv WHERE key IN ('setup-drafts', 'setup-attachment-drafts') OR key GLOB 'setup-secret:*'",
-    );
-  } else if (patch.step !== undefined && store.setupDrafts().ready) {
-    store.saveSetupDraft({ ready: undefined });
-  }
+  patchSettings(store, modelApi, decrypt, patch);
 }
 
 function setupAiSelection() {
@@ -715,7 +536,7 @@ function saveAiSetup(patch: Partial<Settings>) {
     for (const provider of apiProviders) {
       if (keys[provider])
         connect(provider, apiProviderNames[provider], keys[provider]);
-      else store.run("DELETE FROM connections WHERE id=?", provider);
+      else store.removeConnection(provider);
     }
     if (jevKey) connect("typesafe", "Jev", jevKey);
     settingsPatch({
@@ -903,11 +724,7 @@ async function run(command: Command) {
       const key = setupSecretKey(command.kind);
       if (store.settings().step >= ONBOARDING_COMPLETE) return false;
       if (!command.value) {
-        store.run(
-          "DELETE FROM kv WHERE key IN (?,?)",
-          key,
-          `setup-secret:${command.kind}`,
-        );
+        store.clearSetupCredential(key, command.kind);
         return;
       }
       if (command.kind !== "gmail")
@@ -948,78 +765,15 @@ async function run(command: Command) {
     case "browser-download":
       return shell.openExternal(BROWSEROS_DOWNLOAD_URL);
     case "retry-source":
-      if (typeof command.id !== "string" || !command.id)
-        throw new Error("Choose a source to retry.");
-      return engine.retrySource(command.id);
     case "search":
-      if (engine.stagesOff().search)
-        throw new Error("Turn search on to start one.");
-      if (store.get("searchPaused", false))
-        throw new Error("Resume search to start one.");
-      if (!store.settings().sources.some((source) => source.enabled))
-        throw new Error("Enable at least one source first.");
-      void engine
-        .search()
-        .catch(() =>
-          store.event("The search failed. See Sources for details.", true),
-        );
-      return;
-    case "source-config": {
-      const { id, patch } = command;
-      const { sources } = store.settings();
-      const source = sources.find((item) => item.id === id);
-      if (!source) throw new Error("This source could not be found.");
-      if (
-        patch.budget !== undefined &&
-        (!source.paid ||
-          !Number.isInteger(patch.budget) ||
-          patch.budget < 0 ||
-          patch.budget > 500)
-      )
-        throw new Error("Choose a result limit between 0 and 500.");
-      if (patch.enabled !== undefined && typeof patch.enabled !== "boolean")
-        throw new Error("Choose whether this source is enabled.");
-      store.atomic(() =>
-        settingsPatch({
-          sources: sources.map((item) =>
-            item === source
-              ? {
-                  ...item,
-                  budget: patch.budget ?? item.budget,
-                  enabled: patch.enabled ?? item.enabled,
-                }
-              : item,
-          ),
-        }),
-      );
-      return;
-    }
+    case "source-config":
     case "pause":
-      return engine.pause(command.lane, command.paused);
     case "pause-all":
-      return engine.pauseAll(command.paused);
     case "pause-stage":
-      return engine.pauseStage(command.stage, command.paused);
     case "stage-off":
-      return engine.setStageOff(command.stage, command.off);
     case "search-schedule":
-      return engine.setSearchSchedule(command.change);
-    case "tailoring-mode": {
-      const { profile } = store.settings();
-      const layout = uploadedCvLayout(profile);
-      if (command.enabled &&
-        (!layout || !matchingCvPageCounts(layout) || !profile.approved.en || !profile.approved.de))
-        throw new Error("Tailoring needs an approved LaTeX CV.");
-      if (!command.enabled && !store.documents().some(({ id, kind }) => kind === "cv" && id === profile.source))
-        throw new Error("Upload a PDF CV in Profile before turning tailoring off.");
-      store.atomic(() =>
-        settingsPatch({
-          profile: { ...profile, cvMode: command.enabled ? "latex" : "original-pdf" },
-        }),
-      );
-      engine.tick();
-      return;
-    }
+    case "tailoring-mode":
+      return runWorkflowCommand(command, store, engine, settingsPatch);
     case "mark-jobs-seen": {
       store.job(command.through);
       const selected = store.settings().preferences.opportunities;
@@ -1037,14 +791,7 @@ async function run(command: Command) {
       return;
     }
     case "weekly-application-goal":
-      if (
-        !Number.isInteger(command.goal) ||
-        command.goal < 1 ||
-        command.goal > 100
-      )
-        throw new Error("Choose a weekly goal between 1 and 100.");
-      store.set("weekly-application-goal", command.goal);
-      return;
+      return setWeeklyApplicationGoal(store, command.goal);
     case "launch-at-login":
       if (process.platform !== "win32" || !app.isPackaged)
         throw new Error("Start with Windows is available in installed Falcon.");
@@ -1462,7 +1209,7 @@ async function run(command: Command) {
           setupSecretKey(command.kind),
           safeStorage.encryptString(secret).toString("base64"),
         );
-        store.run("DELETE FROM kv WHERE key=?", `setup-secret:${command.kind}`);
+        store.removeValue(`setup-secret:${command.kind}`);
       });
       return;
     }
@@ -1488,7 +1235,7 @@ async function run(command: Command) {
       if (kind === "typesafe") await checkJevKey(secret);
       connect(kind, label, secret, identity);
       if (kind !== "apify") return;
-      store.run("DELETE FROM kv WHERE key=?", setupSecretKey("apify"));
+      store.removeValue(setupSecretKey("apify"));
       store.set("apify-usage", null);
       nextApifyUsage = 0;
       return;
@@ -1568,7 +1315,7 @@ async function run(command: Command) {
           open,
         );
         connect("gmail", gmail.email, gmail.secret);
-        store.run("DELETE FROM kv WHERE key=?", setupSecretKey("gmail"));
+        store.removeValue(setupSecretKey("gmail"));
       } else {
         const account = store.connections().find(({ id }) => id === command.id);
         const encrypted = store.secret(command.id);
@@ -1596,7 +1343,7 @@ async function run(command: Command) {
     }
     case "disconnect":
       store.atomic(() => {
-        store.run("DELETE FROM connections WHERE id=?", command.id);
+        store.removeConnection(command.id);
         if (command.id === "apify") store.set("apify-usage", null);
         if (command.id === "typesafe") {
           store.set("settings", {
@@ -1713,71 +1460,30 @@ async function initialize() {
       return window.isMaximized();
     },
   );
-  let lastSnapshotRevision: number | undefined;
-  const metadata = new Map<string, string | undefined>();
-  const rowFields = new Set([
-    "jobs",
-    "queues",
-    "jobSources",
-    "changedJobs",
-    "changedTasks",
-    "oldestRecentTask",
-    "revision",
-    "jobsVersion",
-  ]);
+  const readSnapshot = createSnapshotReader({
+    store,
+    engine,
+    modelApi,
+    attachmentDrafts,
+    usageMonth,
+    readInbox: () => ({
+      inboxChecking,
+      nextInboxAt: nextMail ? new Date(nextMail).toISOString() : null,
+    }),
+    readLaunchAtLogin: () =>
+      process.platform === "win32" && app.isPackaged
+        ? {
+            launchAtLogin: app.getLoginItemSettings({
+              args: startupArgs,
+            }).executableWillLaunchAtLogin,
+          }
+        : {},
+  });
   ipcMain.handle(
     "falcon:snapshot",
     (event, jobsVersion?: number, revision?: number) => {
       requireMainFrame(event);
-      const snapshot = engine.snapshot([], jobsVersion);
-      const apifyUsage = store.get<ApifyUsage | null>("apify-usage", null);
-      const jevUsage = store.get<{ month: string; tokens: number } | null>(
-        "jev-usage",
-        null,
-      );
-      const snapshotFields = {
-        ...snapshot,
-        apifyUsage:
-          apifyUsage?.cycleEndsAt &&
-          Date.parse(apifyUsage.cycleEndsAt) < Date.now()
-            ? null
-            : apifyUsage,
-        jevInputTokens: jevUsage?.month === usageMonth() ? jevUsage.tokens : 0,
-        modelApiUsage: Object.fromEntries(
-          apiProviders.map((provider) => [
-            provider,
-            modelApi.usage(provider),
-          ]),
-        ),
-        modelApiCatalog: modelApi.catalog(),
-        claudeUsage: store.get<ClaudeUsage | null>("claude-usage", null),
-        reminders: dueReminders(snapshot.applications).map(
-          (item) => item.jobId,
-        ),
-        ...attachmentDrafts.snapshot(),
-        setupDrafts: store.setupDrafts(),
-        inboxChecking,
-        nextInboxAt: nextMail ? new Date(nextMail).toISOString() : null,
-        ...(process.platform === "win32" && app.isPackaged
-          ? {
-              launchAtLogin: app.getLoginItemSettings({
-                args: startupArgs,
-              }).executableWillLaunchAtLogin,
-            }
-          : {}),
-      };
-      const incremental =
-        revision !== undefined && revision === lastSnapshotRevision;
-      lastSnapshotRevision = snapshot.revision;
-      return Object.fromEntries(
-        Object.entries(snapshotFields).filter(([key, value]) => {
-          if (rowFields.has(key)) return true;
-          const encoded = JSON.stringify(value);
-          const changed = encoded !== metadata.get(key);
-          metadata.set(key, encoded);
-          return !incremental || changed;
-        }),
-      );
+      return readSnapshot(jobsVersion, revision);
     },
   );
   ipcMain.handle("falcon:job-text", (event, id: number) => {
@@ -1897,47 +1603,11 @@ async function initialize() {
       await readFile(localFiles(store, root, "draft", id, file)),
     );
   });
-  window = new BrowserWindow({
-    title: "Falcon",
-    icon: join(assets, "icon.png"),
-    width: 1420,
-    height: 920,
-    minWidth: 760,
-    minHeight: 540,
-    show: false,
-    backgroundColor: "#eceee3",
-    // Falcon draws its own title strip and window buttons (macOS keeps its own).
-    ...(process.platform !== "darwin" && { titleBarStyle: "hidden" as const }),
-    webPreferences: {
-      preload: join(here, "preload.cjs"),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-    },
-  });
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event) => event.preventDefault());
-  const desktop = window;
-  let snapshotNotice: ReturnType<typeof setTimeout> | undefined;
-  const isShowing = () =>
-    !desktop.isDestroyed() && desktop.isVisible() && !desktop.isMinimized();
-  const sendSnapshotNotice = () => {
-    if (isShowing())
-      desktop.webContents.send("falcon:snapshot-changed", store.revision);
-  };
-  const unsubscribe = store.onChange(() => {
-    if (snapshotNotice || !isShowing()) return;
-    snapshotNotice = setTimeout(() => {
-      snapshotNotice = undefined;
-      sendSnapshotNotice();
-    }, 150);
-  });
-  desktop.on("show", sendSnapshotNotice);
-  desktop.on("restore", sendSnapshotNotice);
-  desktop.once("closed", () => {
-    clearTimeout(snapshotNotice);
-    unsubscribe();
-  });
+  window = createWorkspaceWindow(
+    join(assets, "icon.png"),
+    join(here, "preload.cjs"),
+    store,
+  );
   window.on("close", (event) => {
     if (!quitting && tray) {
       event.preventDefault();

@@ -11,7 +11,7 @@ import {
   type ModelApiSettings,
 } from "../../shared/model-api";
 import type { Provider } from "../../shared/types";
-import { authLabels, authState, providers } from "../setup-connections";
+import { authLabels, authState, providers } from "../setup/setup-connections";
 import { CredentialInput, Notice, Section } from "../setup/steps";
 import { SaveButton } from "../ui";
 import { cx, useDash } from "./state";

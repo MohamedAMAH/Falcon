@@ -16,11 +16,16 @@ import type {
   Settings,
   Snapshot,
 } from "../../shared/types";
-import { fields as allFields, normalizeFields } from "../../shared/occupations";
+import {
+  fieldFor,
+  fieldGroups,
+  normalizeFields,
+  occupationSearchTerms,
+} from "../../shared/occupations";
 import { gmailApiDisabledMessage } from "../../shared/gmail-activity";
 import { recommendedSourceBudgets } from "../../shared/source-budgets";
 import { isEmployer } from "../../shared/employers";
-import { useSetupDraft, useSetupSecret } from "../setup-draft";
+import { useSetupDraft, useSetupSecret } from "./setup-draft";
 import type { Run } from "../ui";
 import {
   AmountChoices,
@@ -438,9 +443,25 @@ export function LiveSearch({
   );
   const [tried, setTried] = useState(false);
   const fields = normalizeFields(prefs.occupations);
+  const dismissed = new Map<string, number>();
+  for (const { decision } of data.jobs) {
+    const occupation = decision?.assessment?.occupation;
+    if (
+      decision?.method === "user" &&
+      decision.verdict === "Filtered out" &&
+      occupation &&
+      !fields.includes(occupation) &&
+      !prefs.avoidOccupations?.includes(occupation)
+    )
+      dismissed.set(occupation, (dismissed.get(occupation) ?? 0) + 1);
+  }
+  const suggestions = [...dismissed].filter(
+    ([id, count]) => count >= 3 && fieldFor(id),
+  );
   const preferences = {
     ...data.settings.preferences,
     occupations: fields,
+    avoidOccupations: prefs.avoidOccupations,
     opportunities: prefs.opportunities,
     places: prefs.places,
   };
@@ -475,21 +496,76 @@ export function LiveSearch({
         />
       )}
       <Question
-        title="Which fields do you work in?"
-        hint="Pick all that fit. Falcon also searches for related roles in each field."
+        title="What work do you want to find?"
+        hint={`Choose individual specialties. ${fields.length} selected with ${occupationSearchTerms(fields).length} search phrases before source limits.`}
       >
-        <MultiChoices
-          label="Fields of work"
-          layout="grid"
-          options={allFields.map(({ id, label, hint }) => ({
-            value: id,
-            label,
-            hint,
-          }))}
-          values={fields}
-          onChange={(occupations) => patch({ occupations })}
-        />
+        {fieldGroups.map((group) => (
+          <details
+            data-own-enter
+            key={group.id}
+            open={
+              group.fields.some(({ id }) => fields.includes(id)) || undefined
+            }
+          >
+            <summary>{group.label}</summary>
+            <MultiChoices
+              label={group.label}
+              layout="grid"
+              options={group.fields.map(({ id, label, hint }) => ({
+                value: id,
+                label,
+                hint,
+              }))}
+              values={fields.filter((id) =>
+                group.fields.some((item) => item.id === id),
+              )}
+              onChange={(chosen) =>
+                patch({
+                  occupations: [
+                    ...fields.filter(
+                      (id) => !group.fields.some((item) => item.id === id),
+                    ),
+                    ...chosen,
+                  ],
+                  avoidOccupations: prefs.avoidOccupations?.filter(
+                    (id) => !chosen.includes(id),
+                  ),
+                })
+              }
+            />
+          </details>
+        ))}
       </Question>
+      {suggestions.map(([id, count]) => (
+        <button
+          type="button"
+          className="db-button"
+          key={id}
+          onClick={() =>
+            patch({ avoidOccupations: [...(prefs.avoidOccupations ?? []), id] })
+          }
+        >
+          Deprioritize {fieldFor(id)?.label} · {count} postings you excluded
+        </button>
+      ))}
+      <details data-own-enter>
+        <summary>Work to avoid</summary>
+        <Question
+          title="Which work should Falcon deprioritize?"
+          hint="Applies to the main responsibilities. A developer at a consultancy can still be a direct match."
+        >
+          <MultiChoices
+            label="Work to avoid"
+            layout="grid"
+            options={fieldGroups
+              .flatMap((group) => group.fields)
+              .filter(({ id }) => !fields.includes(id))
+              .map(({ id, label, hint }) => ({ value: id, label, hint }))}
+            values={prefs.avoidOccupations ?? []}
+            onChange={(avoidOccupations) => patch({ avoidOccupations })}
+          />
+        </Question>
+      </details>
 
       <OpportunityChoices
         selected={prefs.opportunities}
@@ -500,7 +576,6 @@ export function LiveSearch({
         places={prefs.places}
         onChange={(places) => patch({ places })}
       />
-
     </form>
   );
 }
@@ -533,7 +608,11 @@ export function LiveSources({
     source.label.replace(/ through Apify$/, "");
   type Group = "paid" | "free" | "employers";
   const belongsTo = (source: (typeof sources)[number], group: Group) =>
-    isEmployer(source.id) ? group === "employers" : source.paid ? group === "paid" : group === "free";
+    isEmployer(source.id)
+      ? group === "employers"
+      : source.paid
+        ? group === "paid"
+        : group === "free";
   const choose = (group: Group, ids: string[]) =>
     setSources((current) =>
       current.map((source) => {
@@ -661,7 +740,10 @@ export function LiveSources({
                   value={token}
                   onChange={setToken}
                   onTest={async (secret) => {
-                    const accepted = await run({ type: "test-apify-token", secret });
+                    const accepted = await run({
+                      type: "test-apify-token",
+                      secret,
+                    });
                     if (accepted) setToken("");
                     return accepted;
                   }}

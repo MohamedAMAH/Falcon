@@ -15,7 +15,7 @@ import {
   type PlaceGroup,
   type PlaceOption,
 } from "../../shared/places";
-import { positionDropdown } from "../dropdown";
+import { positionDropdown } from "../ui/dropdown";
 
 export function PlacePicker({
   nationwide,

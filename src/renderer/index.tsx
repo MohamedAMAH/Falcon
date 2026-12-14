@@ -12,14 +12,14 @@ import "@fontsource-variable/geist";
 import "./theme.css";
 import workspaceCss from "./styles.css?url";
 import setupCss from "./setup/setup.css?url";
-import "./setup-connections.css";
+import "./setup/setup-connections.css";
 import "./dashboard/dashboard.css";
 import { Dashboard } from "./dashboard/Dashboard";
-import { TitleBar } from "./title-bar";
+import { TitleBar } from "./ui/title-bar";
 import type { Command, Settings } from "../shared/types";
 import { ONBOARDING_COMPLETE, SETUP_STEP } from "../shared/types";
 import { ErrorMessage, Loading } from "./ui";
-import { ConnectionSetup, SetupWelcome } from "./setup-connections";
+import { ConnectionSetup, SetupWelcome } from "./setup/setup-connections";
 import { Setup } from "./setup/Setup";
 import { animateNavigation, type Slide } from "./navigation-motion";
 import {
@@ -29,7 +29,7 @@ import {
   queryClient,
   readWorkspace,
   useWorkspace,
-} from "./workspace-query";
+} from "./workspace/workspace-query";
 
 function stylesheet(href: string, media: string) {
   const link = document.createElement("link");

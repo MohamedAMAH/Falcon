@@ -8,5 +8,16 @@ export default ts.config(
   js.configs.recommended,
   ...ts.configs.recommended,
   { languageOptions: { globals: { ...globals.node, ...globals.browser } } },
+  {
+    files: ["src/{renderer,shared}/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          regex: "(?:^|/)main/",
+          message: "Use shared contracts and the preload API for desktop access.",
+        }],
+      }],
+    },
+  },
   { files: ["src/renderer/**/*.tsx"], plugins: { "react-hooks": hooks }, rules: hooks.configs.recommended.rules },
 );

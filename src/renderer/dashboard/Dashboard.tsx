@@ -28,15 +28,15 @@ import {
 } from "./state";
 import { easeOut } from "../navigation-motion";
 import { searchSchedule } from "../../shared/search-schedule";
-import { Today } from "./today";
-import { Jobs } from "./jobs";
-import { Applications } from "./applications";
-import { Activity, Sources } from "./system";
-import { ConnectionsScreen } from "./connections";
-import { ProfileScreen } from "./profile";
-import { AnswersScreen, SearchScreen } from "./you";
-import { WorkflowScreen } from "./workflow";
-import { UsagePreview } from "./usage-preview";
+import { Today } from "./screens/today";
+import { Jobs } from "./screens/jobs";
+import { Applications } from "./screens/applications";
+import { Activity, Sources } from "./screens/system";
+import { ConnectionsScreen } from "./screens/connections";
+import { ProfileScreen } from "./screens/profile";
+import { AnswersScreen, SearchScreen } from "./screens/you";
+import { WorkflowScreen } from "./screens/workflow";
+import { UsagePreview } from "./screens/usage-preview";
 
 const nav = [
   { id: "today", label: "Today", icon: Sun, group: "WORK" },

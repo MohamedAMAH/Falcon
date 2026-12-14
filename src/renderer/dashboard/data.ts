@@ -1,6 +1,11 @@
-import type { FitBlocker } from "../../shared/types";
+import type { FitBlocker, RoleRelevance } from "../../shared/types";
 
 export type Verdict = "strong" | "possible" | "filtered" | "pending";
+export function isPrimaryMatch(job: Pick<DashboardJob, "verdict" | "relevance">) {
+  return (job.verdict === "strong" || job.verdict === "possible") &&
+    job.relevance !== "adjacent" && job.relevance !== "uncertain" && job.relevance !== "outside";
+}
+
 export type Stage =
   | "none"
   | "to-apply"
@@ -25,6 +30,7 @@ export interface DashboardJob {
   postedHoursAgo: number;
   isNew: boolean;
   verdict: Verdict;
+  relevance?: RoleRelevance;
   sorting: boolean;
   blockers?: FitBlocker[];
   reason: string;

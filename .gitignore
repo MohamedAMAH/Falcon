@@ -3,6 +3,7 @@ node_modules/
 dist/
 release/
 test-results/
+/graphify-out/
 coverage/
 playwright-report/
 *.tsbuildinfo
@@ -35,6 +36,7 @@ Thumbs.db
 *.[mM][dD][oO][wW][nN]
 *.[mM][aA][rR][kK][dD][oO][wW][nN]
 !/README.md
+!/AGENTS.md
 *.[pP][nN][gG]
 *.[aA][pP][nN][gG]
 *.[jJ][pP][gG]

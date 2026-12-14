@@ -455,8 +455,6 @@ function defineField(
   };
 }
 
-const generalFieldId = "software-engineering";
-
 const specialtiesByField = [
   {
     id: "software-engineering",
@@ -950,46 +948,229 @@ const specialtiesByField = [
   },
 ];
 
-export const fields = specialtiesByField.map(
-  ({ id, label, hint, aliases, options }) => {
-    const [primary] = options;
-    const first = primary.terms.slice(0, 2);
-    return {
-      id,
-      label,
-      hint,
-      aliases: aliases ?? [],
-      terms: interleaveTerms(
-        options.map(({ terms }) => terms),
-        first,
+const splitSpecialties: Record<string, ReturnType<typeof defineField>[]> = {
+  "software-engineering": [
+    defineField(
+      "software-development",
+      "General software engineering",
+      "Hands-on software development and design.",
+      ["Software Engineer", "Softwareentwickler", "Software Developer"],
+    ),
+    defineField(
+      "backend-development",
+      "Backend development",
+      "Server applications, services and APIs.",
+      ["Backend Engineer", "Backend-Entwickler", "Backend Developer"],
+    ),
+    defineField(
+      "frontend-development",
+      "Frontend development",
+      "Web interfaces and frontend applications.",
+      ["Frontend Developer", "Frontend-Entwickler", "Frontend Engineer"],
+    ),
+    defineField(
+      "full-stack-development",
+      "Full-stack development",
+      "Roles spanning frontend and backend development.",
+      ["Full Stack Developer", "Fullstack-Entwickler", "Full Stack Engineer"],
+    ),
+  ],
+  "web-engineering": [],
+  "ai-and-ml": [
+    defineField(
+      "machine-learning",
+      "Machine learning",
+      "Applied modelling, training and model evaluation.",
+      ["Machine Learning Engineer", "ML Engineer", "KI-Entwickler"],
+    ),
+    defineField(
+      "generative-ai",
+      "Generative AI and LLMs",
+      "Language model applications, retrieval and generative AI.",
+      ["LLM Engineer", "Generative AI Engineer", "KI-Entwickler Generative KI"],
+    ),
+    defineField(
+      "mlops",
+      "MLOps",
+      "Model deployment, monitoring and ML infrastructure.",
+      ["MLOps Engineer", "ML Platform Engineer", "Machine Learning Operations"],
+    ),
+  ],
+  "cloud-and-platform": [
+    defineField(
+      "cloud-engineering",
+      "Cloud engineering",
+      "Cloud architecture, infrastructure and deployment.",
+      ["Cloud Engineer", "Cloud-Ingenieur", "Cloud Infrastructure Engineer"],
+    ),
+    defineField(
+      "platform-engineering",
+      "Platform engineering",
+      "Internal developer platforms and deployment tooling.",
+      [
+        "Platform Engineer",
+        "Plattform-Entwickler",
+        "Developer Platform Engineer",
+      ],
+    ),
+  ],
+  "devops-and-reliability": [
+    defineField(
+      "devops",
+      "DevOps",
+      "Build, release and infrastructure automation.",
+      ["DevOps Engineer", "DevOps-Entwickler", "Build and Release Engineer"],
+    ),
+    defineField(
+      "site-reliability",
+      "Site reliability engineering",
+      "Production availability and operational reliability.",
+      ["Site Reliability Engineer", "SRE Engineer", "Production Engineer SRE"],
+    ),
+  ],
+  "application-development": [
+    defineField(
+      "mobile-development",
+      "Mobile development",
+      "Android, iOS and cross-platform apps.",
+      [
+        "Mobile Developer",
+        "Mobile-App-Entwickler",
+        "Android Developer",
+        "iOS Developer",
+      ],
+    ),
+    defineField(
+      "desktop-development",
+      "Desktop development",
+      "Native and cross-platform desktop applications.",
+      ["Desktop Developer", "Desktop-Entwickler", "Desktop Software Engineer"],
+    ),
+  ],
+};
+
+const extraFields = [
+  defineField(
+    "it-consulting",
+    "IT consulting",
+    "Technology advisory, implementation consulting and customer delivery.",
+    ["IT Consultant", "IT-Berater", "Technical Consultant"],
+  ),
+  defineField(
+    "technical-sales",
+    "Technical sales",
+    "Presales, demonstrations and customer solution design.",
+    ["Sales Engineer", "Presales Consultant", "Technischer Vertrieb"],
+  ),
+  defineField(
+    "business-analysis",
+    "Business analysis",
+    "Business requirements and process analysis.",
+    ["Business Analyst", "Business-Analyst", "Requirements Engineer"],
+  ),
+  defineField(
+    "project-management",
+    "IT project management",
+    "Technology project delivery and coordination.",
+    ["IT Project Manager", "IT-Projektleiter", "IT Projektmanager"],
+  ),
+];
+
+const focusedQueries: Record<string, string[]> = {
+  "data-engineering": [
+    "Data Engineer",
+    "Dateningenieur",
+    "Data Platform Engineer",
+  ],
+  "data-analytics": ["Data Analyst", "Datenanalyst", "Analytics Analyst"],
+  "data-science": ["Data Scientist", "Datenwissenschaftler", "Data Science"],
+  "enterprise-software": ["SAP Developer", "SAP-Entwickler", "ERP Developer"],
+};
+
+function searchableField(option: ReturnType<typeof defineField>) {
+  return {
+    ...option,
+    terms:
+      focusedQueries[option.id] ??
+      [...new Set(option.legacy.length ? option.legacy : option.terms)].slice(
+        0,
+        4,
       ),
-      keywords: foldOccupation(
-        [
-          label,
-          hint,
-          ...(aliases ?? []),
-          ...options.map(({ keywords }) => keywords),
-        ].join(" "),
-      ),
-    };
-  },
+  };
+}
+
+const extraSoftware = [
+  defineField(
+    "general-web",
+    "Web development",
+    "Web roles spanning application development and APIs.",
+    ["Web Developer", "Webentwickler", "Web Engineer"],
+  ),
+];
+const businessIntelligence = defineField(
+  "business-intelligence",
+  "Business intelligence",
+  "BI development, dashboards and reporting.",
+  ["BI Developer", "BI-Entwickler", "Business Intelligence Analyst"],
 );
+
+export const fieldGroups = [
+  ...specialtiesByField.map(({ id, label, options }) => ({
+    id,
+    label,
+    fields: [
+      ...options.flatMap((option) => splitSpecialties[option.id] ?? [option]),
+      ...(id === "software-engineering" ? extraSoftware : []),
+      ...(id === "data-and-analytics" ? [businessIntelligence] : []),
+    ].map(searchableField),
+  })),
+  {
+    id: "consulting-and-business",
+    label: "Consulting and business",
+    fields: extraFields.map(searchableField),
+  },
+];
+
+export const fields = fieldGroups.flatMap((group) => group.fields);
 const fieldByName = new Map(
   fields.flatMap((field) =>
-    [field.id, field.label, ...field.aliases].map(
+    [field.id, field.label, ...field.terms, ...field.legacy].map(
       (name) => [foldOccupation(name), field] as const,
     ),
   ),
 );
-const fieldBySpecialty = new Map(
-  specialtiesByField.flatMap(({ options }, index) =>
-    options.flatMap((specialty) =>
-      [specialty.id, specialty.label, ...specialty.legacy].map(
-        (name) => [foldOccupation(name), fields[index]] as const,
-      ),
-    ),
-  ),
+for (const field of fields) fieldByName.set(foldOccupation(field.id), field);
+
+const legacyGroups = new Map(
+  specialtiesByField.flatMap(({ id, label, aliases }) => {
+    const members = fieldGroups
+      .find((group) => group.id === id)!
+      .fields.map((field) => field.id);
+    return [id, label, ...(aliases ?? [])].map(
+      (name) => [foldOccupation(name), members] as const,
+    );
+  }),
 );
+const legacySpecialties = new Map<string, readonly string[]>([
+  ...Object.entries(splitSpecialties)
+    .filter(([, values]) => values.length)
+    .map(
+      ([id, values]) =>
+        [foldOccupation(id), values.map((value) => value.id)] as const,
+    ),
+
+  [
+    "web engineering",
+    [
+      "backend-development",
+      "frontend-development",
+      "full-stack-development",
+      "general-web",
+    ],
+  ],
+  ["application development", ["mobile-development", "desktop-development"]],
+]);
+
 const formerCombinedFields = new Map<string, string[]>([
   ["data and ai", ["data-and-analytics", "ai-and-perception"]],
   [
@@ -1007,35 +1188,41 @@ export function fieldFor(value: string) {
   const legacy = byTerm.get(key);
   return (
     fieldByName.get(key) ??
-    fieldBySpecialty.get(foldOccupation(legacy?.[1] ?? value)) ??
-    fields.find((field) =>
-      field.terms.some((term) => foldOccupation(term) === key),
-    )
+    (legacy ? fieldByName.get(foldOccupation(legacy[1])) : undefined)
   );
 }
 
-export function normalizeFields(values: readonly string[]) {
+export function normalizeFields(values: readonly string[]): string[] {
   return [
     ...new Set(
       values
         .filter((value) => value.trim())
-        .flatMap(
-          (value) =>
-            formerCombinedFields.get(foldOccupation(value)) ?? [
-              fieldFor(value)?.id ?? generalFieldId,
-            ],
-        ),
+        .flatMap((value) => {
+          const key = foldOccupation(value);
+          const combined = formerCombinedFields.get(key);
+          if (combined) return normalizeFields(combined);
+          const exact = fields.find((field) => field.id === value);
+          return exact
+            ? [exact.id]
+            : (legacyGroups.get(key) ??
+                legacySpecialties.get(key) ?? [
+                  fieldFor(value)?.id ?? value.trim(),
+                ]);
+        }),
     ),
   ];
 }
 
 export function primaryFieldSearchTerms(selected: readonly string[]) {
-  return selected.map((value) => fieldFor(value)?.terms[0] ?? value);
+  return normalizeFields(selected).map(
+    (value) => fieldFor(value)?.terms[0] ?? value,
+  );
 }
 
 export function occupationSearchTerms(selected: readonly string[]) {
-  const groups = selected.map((value) => fieldFor(value)?.terms ?? [value]);
-  return interleaveTerms(groups);
+  return interleaveTerms(
+    normalizeFields(selected).map((value) => fieldFor(value)?.terms ?? [value]),
+  );
 }
 
 function interleaveTerms(
