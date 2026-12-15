@@ -394,50 +394,20 @@ export function Today() {
   );
 
   return (
-    <div className={cx("db-page", !empty && "is-fit")}>
-      <header className="db-head">
-        <div>
-          <h1>{greeting()}</h1>
-          <p>
-            {empty
-              ? "Falcon has not searched yet. Your first search uses the places and fields from setup."
-              : `${fresh.length} new postings since your last look · ${matches.length} worth reading · ${items.length} need you`}
-          </p>
-        </div>
-      </header>
-
+    <div className={cx("db-page", empty ? "is-start" : "is-fit")}>
       {empty ? (
-        <section className="db-panel db-firstrun">
-          <div className="db-firstrun-text">
-            <h2>
-              {searching
-                ? "Your first search is running"
-                : "Ready for the first search"}
-            </h2>
-            <p>
-              Falcon searches {enabled} {enabled === 1 ? "source" : "sources"},
-              then sorts every posting against your approved CV. Strong matches
-              from your first choice come first.
-            </p>
-            <button
-              type="button"
-              className="db-primary"
-              onClick={search}
-              disabled={
-                searching || !!data.searchPaused || !!data.stagesOff?.search
-              }
-            >
-              <RefreshCw
-                size={15}
-                className={searching ? "db-spin" : undefined}
-              />
-              {searching ? "Searching…" : "Search now"}
-            </button>
-          </div>
-          <ol
-            className="db-firstrun-places"
-            aria-label="Places Falcon searches"
-          >
+        <section className="db-start" aria-live="polite">
+          <p className="db-start-kicker">{greeting()}</p>
+          <h1>
+            {searching
+              ? "Your first search is running"
+              : "Ready for the first search"}
+          </h1>
+          <p className="db-start-lede">
+            Falcon searches {enabled} {enabled === 1 ? "source" : "sources"} and
+            sorts every job against your CV.
+          </p>
+          <ol className="db-start-places" aria-label="Places Falcon searches">
             {places.map((place, index) => (
               <li key={place.name}>
                 <span className={cx("db-place", place.tone)}>
@@ -448,24 +418,45 @@ export function Today() {
               </li>
             ))}
           </ol>
+          <button
+            type="button"
+            className="db-primary db-start-go"
+            onClick={search}
+            disabled={
+              searching || !!data.searchPaused || !!data.stagesOff?.search
+            }
+          >
+            <RefreshCw
+              size={15}
+              className={searching ? "db-spin" : undefined}
+            />
+            {searching ? "Searching…" : "Search now"}
+          </button>
         </section>
       ) : (
-        <div className="db-fit">
-          <div className="db-col db-fit-main">
-            {needsPanel}
-            {newPanel}
+        <>
+          <header className="db-head">
+            <div>
+              <h1>{greeting()}</h1>
+              <p>{`${fresh.length} new postings since your last look · ${matches.length} worth reading · ${items.length} need you`}</p>
+            </div>
+          </header>
+          <div className="db-fit">
+            <div className="db-col db-fit-main">
+              {needsPanel}
+              {newPanel}
+            </div>
+            <div className="db-col db-fit-mid">
+              <Pipeline />
+              <WhereNew />
+              <SourcesCard />
+            </div>
+            <div className="db-col db-fit-side">
+              <SubscriptionUse />
+              <ActivityCard />
+            </div>
           </div>
-          <div className="db-col db-fit-mid">
-            <Pipeline />
-            <WhereNew />
-            <SourcesCard />
-            {/* <ComingUp /> */}
-          </div>
-          <div className="db-col db-fit-side">
-            <SubscriptionUse />
-            <ActivityCard />
-          </div>
-        </div>
+        </>
       )}
     </div>
   );

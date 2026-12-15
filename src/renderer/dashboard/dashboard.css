@@ -3957,3 +3957,72 @@
     animation: none;
   }
 }
+
+/* First search: centred on the page, no card */
+.db-main:has(.db-page.is-start) {
+  @apply overflow-hidden;
+  padding-bottom: 16px;
+}
+.db-page.is-start {
+  @apply h-full;
+  place-items: start center;
+  align-content: start;
+  padding-top: 9vh;
+}
+.db-start {
+  @apply grid;
+  justify-items: center;
+  text-align: center;
+  width: min(100%, 480px);
+}
+.db-start-kicker {
+  @apply text-muted;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.db-start h1 {
+  @apply m-0;
+  margin-top: 10px;
+  font-size: 2.1rem;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.db-start-lede {
+  @apply text-muted;
+  margin-top: 14px;
+  max-width: 48ch;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.db-start-places {
+  @apply list-none m-0 p-0 grid w-full;
+  margin-top: 32px;
+  border-block: 1px solid var(--line);
+  text-align: left;
+}
+.db-start-places li {
+  @apply flex items-center justify-between;
+  gap: 16px;
+  padding: 11px 2px;
+}
+.db-start-places li + li {
+  border-top: 1px solid var(--line);
+}
+.db-start-places .db-place {
+  font-size: 0.92rem;
+  @apply text-ink;
+}
+.db-start-places small {
+  @apply text-muted;
+  font-size: 0.8rem;
+}
+.db-start-go {
+  margin-top: 32px;
+  height: 42px;
+  padding: 0 24px;
+  font-size: 0.92rem;
+}

@@ -9,7 +9,7 @@ Use this file for repository guidance. Keep generated Graphify output in the ign
 - `src/main/index.ts` wires Electron startup and IPC. Keep the preload bridge in `src/main/preload.cts`. Define command, snapshot, and desktop API types in `src/shared/contracts/`.
 - `src/main/features/` contains application logic. `workflow/` handles scheduling and queues. `workspace/` builds the snapshots sent to the renderer. `integrations/` contains provider and source adapters.
 - `src/main/storage/` owns SQLite, migrations, and queries. Use named storage operations from features. Preserve existing workspace data and transaction boundaries.
-- `src/renderer/` contains React setup, dashboard screens, shared controls, and workspace state. Access desktop functions through the preload API. Shared code must also work in the renderer.
+- `src/renderer/` contains React setup, dashboard screens, shared controls, and workspace state. Access desktop functions through the preload API. Shared code must also work in the renderer. The Today first-search state is a centered, cardless `.db-start` block (`is-start` page); the old `.db-firstrun` card styles are unused.
 
 ## Search and Sorting
 
